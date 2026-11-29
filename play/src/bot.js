@@ -60,7 +60,7 @@ export function createBot(world, sim, style = 'average') {
       sc += Math.random() * 0.5;
       if (!best || sc > best.sc) best = { dir, sc };
     }
-    if (!best) { if (s.idle > 8.6) return 'up'; return null; }
+    if (!best) { if (s.idle > 7.2) return 'up'; return null; }
     if (best.dir === 'up') return 'up';
     if (!stayOk) return best.dir;
     if (s.chase?.phase === 'run' || s.o2 < 0.5) return best.dir; // no time to wait

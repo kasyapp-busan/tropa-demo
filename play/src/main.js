@@ -75,7 +75,7 @@ async function boot() {
     const d = save.get();
     const seed = from?.seed || params.get('seed') || (d.mode === 'daily' ? dailySeed() : 'free-' + Date.now());
     runSeed = seed;
-    world = createWorld(seed, { nogate: NOGATE });
+    world = createWorld(seed, { nogate: NOGATE, pickupSeed: params.get('seed') ? null : seed + ':' + Date.now() }); // pickups move every run
     sim = createSim(world);
     runCps = checkpointLanes(world);
     if (from) { sim.state.lane = sim.state.maxLane = from.lane; sim.state.x = world.pathAt(from.lane); }

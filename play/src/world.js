@@ -88,12 +88,12 @@ function difficulty(lane) {
 
 // Lane recipes per biome: [type, weight, params]
 const RECIPES = {
-  base_camp: [['safe', 5], ['yaks', 3], ['porters', 2], ['trekkers', 2], ['stream', 2]],
-  icefall: [['safe_ice', 4], ['crevasse', 4], ['serac', 2], ['sherpas', 1]],
-  cwm: [['safe', 4], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1], ['slide', 1]],
-  lhotse: [['rope', 4], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1], ['slide', 1]],
-  yellow_band: [['rope', 3], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
-  death_zone: [['safe', 4], ['headlamps', 2], ['serac', 2], ['wind', 2], ['rope', 3]],
+  base_camp: [['safe', 4], ['yaks', 3], ['porters', 2], ['trekkers', 2], ['stream', 2]],
+  icefall: [['safe_ice', 3], ['crevasse', 4], ['serac', 2], ['sherpas', 1]],
+  cwm: [['safe', 3], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1], ['slide', 1]],
+  lhotse: [['rope', 3], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1], ['slide', 1]],
+  yellow_band: [['rope', 2], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
+  death_zone: [['safe', 3], ['headlamps', 2], ['serac', 2], ['wind', 2], ['rope', 3]],
 };
 const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind', 'queue']);
 const PLATFORM = new Set(['stream', 'crevasse', 'crevasse_wide']);
@@ -115,6 +115,7 @@ const wrapX = (x) => ((((x + WRAP / 2) % WRAP) + WRAP) % WRAP) - WRAP / 2;
 export function createWorld(seed, opts = {}) {
   const lanes = new Map();
   const baseSeed = typeof seed === 'number' ? seed : hashSeed(String(seed));
+  const pickSeed = opts.pickupSeed == null ? baseSeed ^ 0x5bd1e995 : hashSeed(String(opts.pickupSeed));
   const now = opts.now || new Date();
   const summitOpen = opts.nogate || now >= SUMMIT_OPEN;
   const YETI_FROM = ((baseSeed >>> 3) & 1) ? 26 + ((baseSeed >>> 5) % 50) : -1;
@@ -184,7 +185,7 @@ export function createWorld(seed, opts = {}) {
       crevasse_wide:{ kinds: ['ladder'], len: 3.0, gap: [1.8, 3.0], speed: [0.65, 1.0], group: [1, 1], platform: true },
     }[type];
     if (!spec) return null;
-    const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d) * (spec.platform ? 1 : 0.85); // gentle at Base Camp, brisk up high (−15 % speed, 29 Nov)
+    const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d); // gentle at Base Camp, brisk up high
     if (spec.platform) {
       // Even spacing so a ladder/floe always comes by soon (fairness)
       const kind0 = rng.pick(spec.kinds);
@@ -210,7 +211,7 @@ export function createWorld(seed, opts = {}) {
         placed.push(len);
         x += len + (spec.queue ? rng.range(spec.gap[0], spec.gap[1]) : 0.25);
       }
-      x += spec.queue ? rng.range(2.8, 4.4) * (1.2 - 0.25 * d) * 1.12 : rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d) * 1.12;
+      x += spec.queue ? rng.range(2.8, 4.4) * (1.2 - 0.25 * d) : rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d);
       const used = x - movers[0].x0;
       if (used > WRAP - 3) break;
     }
@@ -237,6 +238,38 @@ export function createWorld(seed, opts = {}) {
     return { dir, movers, platform: false, speed: step / period, stepper: { period, move, step, phase: rng.range(0, period) } };
   }
 
+  // Pickups are rolled from a per-run seed, not the route seed: the daily route keeps its hazards,
+  // but flags, tea and gear land somewhere new every run. Uneven on purpose: little lines of flags,
+  // empty stretches, and now and then something tempting out in the traffic.
+  const PICKUPS = [ // [kind, chance per free cell, from lane]
+    ['token_flag', 0.032, 1], ['tea_thermos', 0.009, 1], ['litter', 0.018, 4],
+    ['sherpa_rope', 0.005, 31], ['crampons', 0.004, 111], ['o2_bottle', 0.01, O2_FROM],
+  ];
+  function placePickups(lane, n, type, path, calm) {
+    if (n <= 0 || PLATFORM.has(type) || type === 'queue' || type === 'gate_closed') return;
+    const pr = makeRng(pickSeed ^ Math.imul(n + 104729, 2654435761));
+    const k = calm ? 1 : 0.3;                        // hazard rows: fewer, riskier
+    const free = []; for (let c = -COLS; c <= COLS; c++) if (!lane.obstacles.has(c)) free.push(c);
+    if (pr.chance(0.045 * k) && free.length >= 3) {   // a short line of flags
+      const len = pr.int(2, 4), i0 = pr.int(0, Math.max(0, free.length - len));
+      for (let i = i0; i < i0 + len && i < free.length; i++) if (free[i] - free[i0] === i - i0) lane.pickups.set(free[i], 'token_flag');
+    }
+    const mood = 0.4 + pr.next() * 1.4;              // some rows are generous, some bare
+    for (const c of free) {
+      if (lane.pickups.has(c)) continue;
+      let r = pr.next();
+      for (const [kind, p, from] of PICKUPS) { if (n < from) continue; const q = p * k * (kind === 'token_flag' ? mood : 1); if (r < q) { lane.pickups.set(c, kind); break; } r -= q; }
+    }
+    // Death Zone: one oxygen bottle on the trodden route in every 10 lanes, on a random calm lane of the block
+    // (from a random offset 0–5; never 4 hazard rows in a row, so one always comes), and one in each queue gap
+    if (calm && n >= O2_FROM && n < SUMMIT_LANE) {
+      const b0 = O2_FROM + Math.floor((n - O2_FROM) / 10) * 10;
+      const from = b0 + makeRng(pickSeed ^ Math.imul(b0 + 3, 40503)).int(0, 5);
+      let earlier = false; for (let m = from; m < n; m++) if (!DEADLY.has(getLane(m).type)) { earlier = true; break; }
+      if ((n >= from && !earlier) || QUEUE_GAPS.has(n)) lane.pickups.set(path, 'o2_bottle');
+    }
+  }
+
   function getLane(n) {
     if (lanes.has(n)) return lanes.get(n);
     const rng = makeRng(baseSeed ^ Math.imul(n + 7919, 2246822519));
@@ -253,7 +286,7 @@ export function createWorld(seed, opts = {}) {
 
     if (type === 'serac') {
       // A serac collapse sweeps the lane fast; telegraphed by a warning flag + rumble.
-      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d) * 1.2;
+      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d);
       lane.phase = rng.range(0, lane.period);
       lane.warn = 1.25;        // seconds of warning before the sweep
       lane.sweepSpeed = 14;    // cells/s
@@ -291,22 +324,6 @@ export function createWorld(seed, opts = {}) {
           lane.obstacles.set(c, kind);
         }
       }
-      // pickups: tokens on free cells, occasional tea and litter
-      for (let c = -COLS; c <= COLS; c++) {
-        if (lane.obstacles.has(c)) continue;
-        if (rng.chance(0.06)) lane.pickups.set(c, 'token_flag');
-        else if (rng.chance(0.012)) lane.pickups.set(c, 'tea_thermos');
-        else if (rng.chance(0.02) && n > 3) lane.pickups.set(c, 'litter');
-        else if (n > 30 && type !== 'camp' && rng.chance(0.006)) lane.pickups.set(c, 'sherpa_rope');
-        else if (n > 110 && type !== 'camp' && rng.chance(0.006)) lane.pickups.set(c, 'crampons');
-        else if (n >= O2_FROM && rng.chance(0.01)) lane.pickups.set(c, 'o2_bottle');
-      }
-      // Death Zone: the first calm lane of every 10 has an oxygen bottle on the trodden route (and each queue gap)
-      if (n >= O2_FROM && n < SUMMIT_LANE) {
-        const b0 = O2_FROM + Math.floor((n - O2_FROM) / 10) * 10;
-        let earlier = false; for (let k = b0; k < n; k++) if (!DEADLY.has(getLane(k).type)) { earlier = true; break; }
-        if (!earlier || QUEUE_GAPS.has(n)) lane.pickups.set(path, 'o2_bottle');
-      }
     }
     // Banks: the rows right before/after a crevasse or stream stay clear, so stepping off a ladder or floe
     // (forward or back) is never blocked by a rock or ice block.
@@ -314,6 +331,7 @@ export function createWorld(seed, opts = {}) {
     if (!PLATFORM.has(type) && n > 0 && (PLATFORM.has(below) || PLATFORM.has(above) || (type !== 'slide' && (below === 'slide' || above === 'slide')))) {
       for (const c of [...lane.obstacles.keys()]) if (Math.abs(c) <= COLS) lane.obstacles.delete(c);
     }
+    placePickups(lane, n, type, path, !!staticKinds);
     if (type === 'rope_flag') lane.special = 'flag_6650';
     if (n === 3) lane.special = 'dog';
     if (n === -3) { lane.obstacles.set(2, 'snowman'); lane.pickups.delete(2); } // Easter egg: a snowman below Base Camp (hug = bump)
