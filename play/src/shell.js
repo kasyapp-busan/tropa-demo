@@ -1,4 +1,5 @@
 // Game shell (DOM): title, results card, tent (wardrobe + characters), expedition bag, gifts, settings.
+import { EGGS, EGG_REWARD } from './eggs.js';
 import { altitudeAt, biomeAt } from './world.js';
 import { factFor, deathLine } from './facts.js';
 import { save } from './save.js';
@@ -14,7 +15,8 @@ const CHARACTERS = [
 const SLOT_TITLES = { outer: 'Куртка', pants: 'Брюки', shoes: 'Обувь', head: 'Голова', ears: 'Уши', neck: 'Шарф', bag: 'Сумка' };
 const NONE_LABEL = { outer: 'Без куртки', pants: 'Без брюк', shoes: 'Босиком', head: 'Без банданы', ears: 'Без наушников', neck: 'Без шарфа', bag: 'Без сумки' };
 
-export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettings, sfx }) {
+export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettings, sfx, eggs, onEgg }) {
+  let logoTaps = 0, logoT = 0;
   const root = document.createElement('div');
   root.id = 'shell';
   document.body.appendChild(root);
@@ -63,6 +65,14 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
     root.className = 'on';
     root.querySelector('.title').addEventListener('click', (e) => {
       const a = e.target.closest('button')?.dataset.a;
+      if (e.target.closest('.logo')) {
+        // Easter egg: tap the logo five times quickly
+        e.stopPropagation();
+        const now = performance.now(); logoTaps = now - logoT < 900 ? logoTaps + 1 : 1; logoT = now;
+        const logo = root.querySelector('.logo'); logo.classList.remove('wiggle'); void logo.offsetWidth; logo.classList.add('wiggle');
+        if (logoTaps >= 5) { logoTaps = 0; logo.classList.add('love'); onEgg?.('logo'); } else sfx?.('ui');
+        return;
+      }
       if (a) { e.stopPropagation(); sfx?.('ui'); if (a === 'tent') tent(); if (a === 'bag') bag(); if (a === 'gift') gift(); if (a === 'settings') settings(); if (a === 'mode') { save.set({ mode: save.get().mode === 'daily' ? 'free' : 'daily' }); title(); } return; }
       hide(); onStart();
     });
@@ -191,6 +201,14 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
     root.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); title(); });
   }
 
+  function eggsBlock() {
+    if (!eggs) return '';
+    const got = eggs.list();
+    return `<div class="eggs"><div class="eggs-head">Пасхалки <b>${got.length} / ${EGGS.length}</b></div>
+      <div class="eggs-list">${EGGS.map((e) => got.includes(e.id) ? `<span class="got">${e.name}</span>` : '<span>???</span>').join('')}</div>
+      ${got.length < EGGS.length ? '<div class="eggs-hint">спрятаны на тропе, внизу и даже в меню</div>' : `<div class="eggs-hint">все найдены · +${EGG_REWARD} флажков получены</div>`}</div>`;
+  }
+
   // ---------- settings ----------
   function settings() {
     const s = save.get().settings;
@@ -198,6 +216,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
       <div class="bag-title">Настройки</div>
       <label class="toggle"><span>Звук</span><input type="checkbox" data-k="sound" ${s.sound ? 'checked' : ''}></label>
       <label class="toggle"><span>Тряска и вспышки</span><input type="checkbox" data-k="motion" ${s.motion ? 'checked' : ''}></label>
+      ${eggsBlock()}
       <div class="results-buttons"><button data-a="close" class="primary">Готово</button></div></div></div>`;
     root.className = 'on';
     root.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { const st = { ...save.get().settings, [i.dataset.k]: i.checked }; save.set({ settings: st }); onSettings(st); }));
@@ -206,5 +225,5 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
 
   function hide() { root.className = ''; root.innerHTML = ''; }
   const visible = () => root.classList.contains('on');
-  return { title, results, tent, bag, hide, visible };
+  return { title, results, tent, bag, settings, hide, visible };
 }

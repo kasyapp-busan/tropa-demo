@@ -6,6 +6,7 @@ import { makePropMesh, getPropGeometry, FACES_PLUS_X } from './props.js';
 import { createBatch, placeMatrix } from './batch.js';
 import { altitudeAt, BIOMES, BASE_ALT, M_PER_LANE } from './world.js';
 import { PALETTE } from './palette.js';
+import { KASS_BEST_LANE } from './personal.js';
 
 const AHEAD = 6, BEHIND = 6;
 
@@ -135,6 +136,59 @@ function addDetails(batch, lane, n, platform) {
   }
 }
 
+// ---------- Easter egg scenery ----------
+// snowman in her striped scarf and pink fluffy earmuffs (x = centre column)
+function addSnowman(batch, sx) {
+  const B = (x, y, z, w, h, d, c, sh) => batch.addBox(sx + x, y, z, w, h, d, c, sh);
+  B(-0.26, 0, -0.26, 0.52, 0.42, 0.52, '#FFFFFF'); B(-0.2, 0.42, -0.2, 0.4, 0.32, 0.4, '#F7F9FC');
+  B(-0.22, 0.72, -0.22, 0.44, 0.06, 0.44, '#EADBC4'); B(-0.22, 0.78, -0.22, 0.44, 0.05, 0.44, '#A67C5B');
+  B(0.05, 0.5, 0.21, 0.09, 0.08, 0.03, '#EADBC4'); B(0.05, 0.58, 0.21, 0.09, 0.07, 0.03, '#A67C5B'); B(0.05, 0.65, 0.21, 0.09, 0.08, 0.03, '#EADBC4');
+  B(-0.15, 0.83, -0.15, 0.3, 0.28, 0.3, '#FFFFFF');
+  B(-0.09, 0.99, 0.15, 0.04, 0.04, 0.02, '#2B2B33'); B(0.05, 0.99, 0.15, 0.04, 0.04, 0.02, '#2B2B33');
+  B(-0.025, 0.92, 0.15, 0.05, 0.05, 0.13, '#E8955F');
+  B(-0.06, 0.87, 0.15, 0.12, 0.02, 0.01, '#2B2B33');
+  B(-0.02, 0.6, 0.2, 0.04, 0.04, 0.02, '#2B2B33'); B(-0.02, 0.5, 0.2, 0.04, 0.04, 0.02, '#2B2B33');
+  B(-0.47, 0.62, -0.02, 0.27, 0.03, 0.03, '#8C6A4A'); B(0.2, 0.62, -0.02, 0.27, 0.03, 0.03, '#8C6A4A'); B(0.42, 0.62, -0.02, 0.03, 0.1, 0.03, '#8C6A4A');
+  B(-0.21, 0.9, -0.08, 0.07, 0.15, 0.15, '#F2A7C0'); B(0.14, 0.9, -0.08, 0.07, 0.15, 0.15, '#F2A7C0'); B(-0.17, 1.1, -0.02, 0.34, 0.03, 0.04, '#E58FAE');
+}
+// a heart pressed into the snow next to Kass's flag
+function addSnowHeart(batch, cx) {
+  const rows = ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'], c = 0.09;
+  rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === 'X') batch.addBox(cx + (i - 3.5) * c, 0.125, -0.27 + j * c, c, 0.025, c, (i + j) % 2 ? '#E58FAE' : '#D9708F', false); }));
+}
+// big yeti footprints leading left towards where he hides
+function addYetiPrints(batch, x) {
+  for (const [dx, dz] of [[-0.18, 0.12], [0.18, -0.22]]) {
+    batch.addBox(x + dx - 0.09, 0.002, dz - 0.13, 0.18, 0.012, 0.26, '#B5C6DC', false);
+    for (let t = 0; t < 3; t++) batch.addBox(x + dx - 0.09 + t * 0.065, 0.002, dz - 0.21, 0.05, 0.012, 0.06, '#B5C6DC', false);
+  }
+}
+function makeYeti() {
+  const g = new THREE.Group();
+  const fur = new THREE.MeshLambertMaterial({ color: '#EEF1F6' }), furB = new THREE.MeshLambertMaterial({ color: '#DCE3EE' });
+  const face = new THREE.MeshLambertMaterial({ color: '#9DB0C8' }), dark = new THREE.MeshLambertMaterial({ color: '#22263A' });
+  const add = (parent, w, h, d, x, y, z, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = true; parent.add(b); return b; };
+  add(g, 0.18, 0.3, 0.22, -0.13, 0.15, 0, furB); add(g, 0.18, 0.3, 0.22, 0.13, 0.15, 0, furB);
+  add(g, 0.56, 0.62, 0.42, 0, 0.6, 0, fur);
+  add(g, 0.4, 0.36, 0.38, 0, 1.08, 0, fur);
+  add(g, 0.28, 0.22, 0.04, 0, 1.06, 0.2, face);
+  add(g, 0.05, 0.05, 0.02, -0.07, 1.11, 0.225, dark); add(g, 0.05, 0.05, 0.02, 0.07, 1.11, 0.225, dark);
+  add(g, 0.1, 0.03, 0.02, 0, 1.0, 0.225, dark);
+  const arms = [];
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group(); pivot.position.set(side * 0.33, 0.86, 0); g.add(pivot);
+    add(pivot, 0.14, 0.5, 0.16, 0, -0.22, 0, furB); arms.push(pivot);
+  }
+  g.userData.arms = arms;
+  return g;
+}
+// the yeti's lane (first lane at/after world.yetiFrom marked 'yeti'), or null
+function yetiLaneOf(world) {
+  if (!(world.yetiFrom > 0)) return null;
+  for (let k = world.yetiFrom; k < world.yetiFrom + 8; k++) if (world.getLane(k).special === 'yeti') return k;
+  return null;
+}
+
 export function createView(scene, world, sim, opts = {}) {
   const reduced = opts.reducedMotion;
   const root = new THREE.Group();
@@ -213,11 +267,12 @@ export function createView(scene, world, sim, opts = {}) {
       batch.addGeometry(e.geometry, placeMatrix(x, y, 0, rot, scale));
     };
     for (const [x, kind] of lane.obstacles) {
-      if (kind === 'tent_mess_tail') continue;
+      if (kind === 'tent_mess_tail' || kind === 'snowman') continue;
       const rot = (hash2(n, x * 5) < 0.5 ? 0 : Math.PI / 2) * (kind.startsWith('tent') ? 1 : hash2(x, n));
       place(kind, kind === 'tent_mess' ? x + 0.5 : x, 1, kind === 'tent_mess' ? 0 : rot);
     }
     for (const d of lane.deco) {
+      if (lane.special === 'yeti' && d.x === -(COLS + 1)) continue; // keep his spot clear
       const sc = 0.85 + hash2(d.x, n) * 0.35;
       place(d.kind, d.x + (hash2(n, d.x) - 0.5) * 0.3, sc, hash2(d.x * 7, n) * Math.PI * 2);
     }
@@ -229,6 +284,10 @@ export function createView(scene, world, sim, opts = {}) {
       }
     }
     addDetails(batch, lane, n, platform);
+    if (lane.obstacles.get(2) === 'snowman') addSnowman(batch, 2);
+    if (n === KASS_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
+    const yl = yetiLaneOf(world);
+    if (yl && n < yl && n >= yl - 3 && !platform) addYetiPrints(batch, -4.0 + (yl - n) * 1.15);
     if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
     if (lane.special === 'summit') place('summit_tripod', 0.5, 1.2);
     if (lane.special === 'gate') {
@@ -261,6 +320,7 @@ export function createView(scene, world, sim, opts = {}) {
     }
     const sign = SIGNS.get(n);
     if (sign) g.add(signPost(sign.text, sign.side * (COLS + 1.3), sign.color, sign.big));
+    if (lane.special === 'yeti') { const y = makeYeti(); y.position.set(-(COLS + 0.8), 0, -0.1); y.scale.setScalar(1.15); y.rotation.y = 0.5; g.add(y); view.extras.yeti = y; }
     if (lane.special === 'dog') { const dog = makePropMesh('dog'); if (dog) { dog.position.set(COLS + 0.9, 0, 0); dog.rotation.y = -Math.PI / 2; g.add(dog); view.extras.dog = dog; } }
 
     // movers
@@ -382,6 +442,19 @@ export function createView(scene, world, sim, opts = {}) {
     if (cause === 'vulture') { birdAnim = { t: 0, x: s.x, z: -s.lane }; birdHolder.visible = true; }
   }
 
+  // ---------- Easter egg reactions ----------
+  let dogJoy = 0, yetiWave = 0;
+  function hearts(x, y, z, n = 18) {
+    for (let k = 0; k < 3; k++) setTimeout(() => burst(x, y, z, ['#E58FAE', '#C84664', '#F2A7C0'][k], Math.ceil(n / 3), 1.6, 3, 0.9, 1.1), k * 140);
+  }
+  function egg(id) {
+    const s = sim.state;
+    if (id === 'dog') { dogJoy = 1.3; hearts(COLS + 0.9, 0.7, -3); }
+    else if (id === 'snowman') hearts(2, 1.0, 3);
+    else if (id === 'yeti') { yetiWave = 3; const yl = yetiLaneOf(world); hearts(-(COLS + 0.8), 1.4, -(yl ?? s.lane)); }
+    else hearts(s.x, 1.0, -s.lane, 24);
+  }
+
   // ---------- camera shake ----------
   let shakeAmt = 0;
   function shake(a) { if (!reduced) shakeAmt = Math.max(shakeAmt, a); }
@@ -430,7 +503,19 @@ export function createView(scene, world, sim, opts = {}) {
         }
       }
       if (v.extras.shine) v.extras.shine.position.x = Math.sin(t * 0.8 + v.n) * 0.6;
-      if (v.extras.dog) { v.extras.dog.rotation.y = -Math.PI / 2 + Math.sin(t * 0.7) * 0.3; }
+      if (v.extras.dog) {
+        v.extras.dog.rotation.y = -Math.PI / 2 + Math.sin(t * 0.7) * 0.3;
+        if (dogJoy > 0) { dogJoy = Math.max(0, dogJoy - dt); v.extras.dog.position.y = Math.abs(Math.sin(dogJoy * 14)) * 0.28; v.extras.dog.rotation.y = -Math.PI / 2 + Math.sin(dogJoy * 30) * 0.4; } else v.extras.dog.position.y = 0;
+      }
+      if (v.extras.yeti) {
+        const y = v.extras.yeti, near = Math.abs(v.n - laneF) < 2.5;
+        const [aL, aR] = y.userData.arms;
+        aL.rotation.z = Math.sin(t * 1.3) * 0.08;
+        aR.rotation.z = near || yetiWave > 0 ? 2.5 + Math.sin(t * 9) * 0.45 : Math.sin(t * 1.3 + 1) * 0.08;
+        y.position.y = near ? Math.abs(Math.sin(t * 4.5)) * 0.06 : 0;
+        y.rotation.y = 0.5 + Math.sin(t * 0.6) * 0.15;
+        if (yetiWave > 0) yetiWave -= dt;
+      }
       for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * 2.2; pk.position.y = 0.14 + Math.sin(t * 3 + v.n) * 0.05; } }
     }
 
@@ -514,5 +599,5 @@ export function createView(scene, world, sim, opts = {}) {
     player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);
   }
 
-  return { update, onEvents, reset, setWorld(w, si) { world = w; sim = si; }, laneViews, shake };
+  return { update, onEvents, reset, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, yetiLane: () => yetiLaneOf(world) };
 }

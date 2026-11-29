@@ -71,6 +71,7 @@ export function createWorld(seed, opts = {}) {
   const baseSeed = typeof seed === 'number' ? seed : hashSeed(String(seed));
   const now = opts.now || new Date();
   const summitOpen = opts.nogate || now >= SUMMIT_OPEN;
+  const YETI_FROM = ((baseSeed >>> 3) & 1) ? 26 + ((baseSeed >>> 5) % 50) : -1;
   // Guaranteed walkable column per safe lane (random walk) so static props never wall you in.
   const pathCol = new Map();
   function pathAt(lane) {
@@ -213,8 +214,15 @@ export function createWorld(seed, opts = {}) {
     }
     if (type === 'rope_flag') lane.special = 'flag_6650';
     if (n === 3) lane.special = 'dog';
+    if (n === -3) { lane.obstacles.set(2, 'snowman'); lane.pickups.delete(2); } // Easter egg: a snowman below Base Camp (hug = bump)
     if (n === SUMMIT_LANE) lane.special = 'summit';
     if (type === 'gate_closed' && n === GATE_LANE + 1) lane.special = 'gate';
+    // Easter egg: on about half the routes a yeti waits on the first solid lane at/after YETI_FROM
+    if (YETI_FROM > 0 && n >= YETI_FROM && n < YETI_FROM + 8 && !PLATFORM.has(type) && type !== 'camp' && !lane.special) {
+      let earlier = false;
+      for (let k = YETI_FROM; k < n; k++) if (getLane(k).special === 'yeti') { earlier = true; break; }
+      if (!earlier) lane.special = 'yeti';
+    }
 
     // Decorative columns beyond the playable area: always blocked visually (mountain walls)
     for (let c = COLS + 1; c <= DECO; c++) {
@@ -225,7 +233,7 @@ export function createWorld(seed, opts = {}) {
     return lane;
   }
 
-  return { getLane, pathAt, summitOpen, seed: baseSeed };
+  return { getLane, pathAt, summitOpen, seed: baseSeed, yetiFrom: YETI_FROM };
 }
 
 function decoFor(biome, type) {

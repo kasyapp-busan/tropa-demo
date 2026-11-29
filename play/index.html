@@ -74,6 +74,16 @@
     .title { justify-content: flex-end; background: linear-gradient(180deg, rgba(250,246,240,0) 30%, rgba(250,246,240,.82) 62%, rgba(250,246,240,.95) 100%); text-align: center; gap: 8px; }
     .logo { display: flex; gap: 4px; margin-bottom: 2px; }
     .logo span { display: inline-block; font: 900 54px/1 "PT Serif", Georgia, serif; color: #FFFBF5; background: #7A2338; padding: 6px 8px 8px; border-radius: 8px; box-shadow: 0 5px 0 #4F1423; transform: rotate(-3deg); animation: bob 2.4s ease-in-out infinite; }
+    .logo.wiggle { animation: wig .35s ease-out; } @keyframes wig { 30% { transform: scale(1.08) rotate(-2deg); } 60% { transform: scale(.97) rotate(1.5deg); } }
+    .logo.love span { background: #D9708F; box-shadow: 0 5px 0 #A84868; transition: background .4s; }
+    #egg-toast { position: fixed; left: 50%; top: 9%; z-index: 9; transform: translate(-50%, -12px) scale(.96); opacity: 0; pointer-events: none; transition: opacity .3s, transform .3s; background: #FFF6F8; border: 2px solid #F2A7C0; border-radius: 16px; padding: 10px 18px 12px; text-align: center; box-shadow: 0 4px 0 #E58FAE, 0 12px 28px rgba(122,35,56,.18); min-width: 200px; max-width: 86vw; color: #182744; }
+    #egg-toast.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    #egg-toast small { display: block; font: 800 10px/1 -apple-system, "Segoe UI", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #C84664; margin-bottom: 5px; }
+    #egg-toast b { display: block; font: 700 19px/1.2 "PT Serif", Georgia, serif; } #egg-toast span { display: block; font-size: 12.5px; margin-top: 4px; opacity: .8; }
+    .eggs { margin: 12px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(242,167,192,.16); text-align: left; }
+    .eggs-head { font-weight: 800; font-size: 14px; display: flex; justify-content: space-between; } .eggs-head b { color: #C84664; }
+    .eggs-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .eggs-list span { font-size: 12px; padding: 4px 8px; border-radius: 99px; background: rgba(24,39,68,.07); color: rgba(24,39,68,.5); } .eggs-list span.got { background: #F2A7C0; color: #5B1A2E; font-weight: 700; }
+    .eggs-hint { font-size: 11px; opacity: .6; margin-top: 8px; }
     .logo span:nth-child(2n) { transform: rotate(3deg); animation-delay: .2s; } .logo span:nth-child(3) { animation-delay: .4s; } .logo span:nth-child(4) { animation-delay: .6s; } .logo span:nth-child(5) { animation-delay: .8s; }
     @keyframes bob { 50% { translate: 0 -4px; } }
     .subtitle { font: 700 15px "PT Serif", Georgia, serif; color: var(--ink); opacity: .8; }

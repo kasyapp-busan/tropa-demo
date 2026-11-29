@@ -14,6 +14,7 @@ const DEFAULTS = {
   lastMorningGift: '',     // date string of the last morning gift
   mode: 'daily',           // 'daily' | 'free'
   seenIntro: false,
+  eggs: [],                // found Easter egg ids
 };
 
 let data = structuredClone(DEFAULTS);

@@ -62,6 +62,8 @@ export function createAudio() {
     summit: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, { type: 'triangle', gain: 0.08, delay: i * 0.14 })),
     ui: () => tone(880, 0.05, { type: 'triangle', gain: 0.05 }),
     unlock: () => [659, 880, 1175].forEach((f, i) => tone(f, 0.25, { type: 'triangle', gain: 0.07, delay: i * 0.08 })),
+    egg: () => [784, 988, 1175, 1568].forEach((f, i) => { tone(f, 0.3, { type: 'triangle', gain: 0.06, delay: i * 0.07 }); bell(f * 2, 0.012); }),
+    bark: () => { tone(520, 0.09, { type: 'square', gain: 0.05, slide: 0.6 }); tone(560, 0.1, { type: 'square', gain: 0.05, slide: 0.55, delay: 0.16 }); },
     yakbell: () => bell(1240 + Math.random() * 200, 0.035),
     gate: () => { tone(330, 0.4, { type: 'sine', gain: 0.08 }); tone(262, 0.5, { type: 'sine', gain: 0.07, delay: 0.2 }); },
   };

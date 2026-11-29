@@ -13,6 +13,8 @@ import { createSky } from './sky.js';
 import { createShell } from './shell.js';
 import { createAudio } from './audio.js';
 import { save } from './save.js';
+import { createEggs } from './eggs.js';
+import { COLS } from './world.js';
 import { botAltitude, laneForAltitude, KASS_BEST_LANE } from './personal.js';
 
 const params = new URLSearchParams(location.search);
@@ -41,7 +43,7 @@ async function boot() {
   const player = await createPlayer('./assets/voxel/', save.get().outfit);
   player.setCharacter(save.get().character);
 
-  let world, sim, view, bot, mode = 'title', snapCam = true, runCounted = false;
+  let world, sim, view, bot, mode = 'title', snapCam = true, runCounted = false, eggRun = new Set();
   const hud = createHud({ onPause: () => togglePause() });
   const flags = () => {
     const d = save.get(); const list = [];
@@ -56,18 +58,21 @@ async function boot() {
     const seed = params.get('seed') || (d.mode === 'daily' ? dailySeed() : 'free-' + Date.now());
     world = createWorld(seed, { nogate: NOGATE });
     sim = createSim(world);
-    if (START_LANE) { sim.state.lane = sim.state.maxLane = START_LANE; sim.state.x = world.pathAt(START_LANE); }
+    if (START_LANE) { sim.state.lane = sim.state.maxLane = START_LANE; sim.state.x = params.has('px') ? parseInt(params.get('px'), 10) : world.pathAt(START_LANE); }
     if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags });
     else { view.reset(); view.setWorld(world, sim); }
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
     hud.setRun(sim.state, world);
-    game.runs++; snapCam = true; runCounted = false;
+    game.runs++; snapCam = true; runCounted = false; eggRun = new Set();
   }
 
   const game = { runs: 0, fps: 0, frames: 0, paused: false, get mode() { return mode; }, get state() { return sim?.state; }, get world() { return world; } };
   window.__game = game;
 
+  const eggs = createEggs({ sfx: (n) => audio.play(n) });
   const shell = createShell({
+    eggs,
+    onEgg: (id) => { audio.unlock(); eggs.found(id); view.egg(id); },
     wardrobe: player.wardrobe,
     onStart: () => { audio.unlock(); startPlay(); },
     onOutfit: (o) => player.setOutfit(o),
@@ -94,6 +99,8 @@ async function boot() {
   const scr = params.get('screen');
   if (scr === 'results') { mode = 'results'; shell.results({ maxLane: 231, cause: 'hit:yak', tokens: 7, litter: 2, newBest: true, summited: false }); }
   if (scr === 'tent') shell.tent();
+  if (scr === 'settings') shell.settings();
+  if (params.get('egg')) setTimeout(() => { eggs.found(params.get('egg')); view.egg(params.get('egg')); }, 600);
   if (scr === 'bag') { save.set({ tokens: Math.max(save.get().tokens, 40) }); shell.bag(); }
 
   createInput(canvas, (dir) => {
@@ -106,6 +113,20 @@ async function boot() {
 
   function togglePause(force) { game.paused = force ?? !game.paused; hud.setPaused(game.paused); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && sim.state.started && sim.state.alive) togglePause(true); });
+
+  // sim events → Easter eggs (each fires once per run; the first time ever it counts toward n/5)
+
+  function checkEggs(events) {
+    if (mode !== 'play' || bot) return;
+    const s = sim.state;
+    const hit = (id) => { if (eggRun.has(id)) return; eggRun.add(id); eggs.found(id); view.egg(id); if (id === 'dog') { audio.play('bark'); setTimeout(() => audio.play('bark'), 380); } };
+    for (const e of events) {
+      if (e.type === 'bump' && e.dir === 'right' && s.lane === 3 && s.x === COLS) hit('dog');
+      if (e.type === 'bump' && e.prop === 'snowman') hit('snowman');
+      if (e.type === 'progress' && e.lane === KASS_BEST_LANE) hit('kass');
+      if (e.type === 'land') { const yl = view.yetiLane(); if (yl && Math.abs(e.lane - yl) <= 1 && e.x <= -2) hit('yeti'); }
+    }
+  }
 
   // sim events → audio
   function sound(events) {
@@ -143,6 +164,7 @@ async function boot() {
     view.onEvents(events);
     hud.onEvents(events, sim.state, world);
     sound(events);
+    checkEggs(events);
     if (mode === 'play' && !sim.state.alive && !runCounted) { runCounted = true; if (bot) { setTimeout(() => { newRun(); }, 1200); } else endRun(); }
     player.update(dt);
     // ambient: yak bells when a yak lane is close
