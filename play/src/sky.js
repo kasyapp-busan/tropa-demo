@@ -55,7 +55,9 @@ export function createSky() {
     stars.style.opacity = k === 'night' ? 1 : k === 'dusk' ? 0.35 : 0;
     document.body.style.background = c.hor;
   }
+  let lastP = -1;
   function progress(p) {
+    if (Math.abs(p - lastP) < 0.002) return; lastP = p;
     // the massif grows and sinks a little as you climb (you are getting closer / higher)
     const s = 1 + p * 0.55;
     massif.style.transform = `translateX(-50%) scale(${s.toFixed(3)})`;

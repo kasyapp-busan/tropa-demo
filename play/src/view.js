@@ -2,7 +2,9 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { COLS, DECO, moverX, seracState, windState, isPlatformLane, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE } from './world.js';
 import { HOP_TIME } from './sim.js';
-import { makePropMesh, FACES_PLUS_X } from './props.js';
+import { makePropMesh, getPropGeometry, FACES_PLUS_X } from './props.js';
+import { createBatch, placeMatrix } from './batch.js';
+import { altitudeAt, BIOMES, BASE_ALT, M_PER_LANE } from './world.js';
 import { PALETTE } from './palette.js';
 
 const AHEAD = 6, BEHIND = 6;
@@ -27,6 +29,111 @@ const SKIES = {
 };
 
 function hash2(a, b) { let h = Math.imul(a * 73856093 ^ b * 19349663, 2654435761); h ^= h >>> 13; return ((h >>> 0) % 1000) / 1000; }
+
+
+// radial glow texture (headlamps) — drawn once
+let _glowTex = null;
+const makeGlowTex = () => _glowTex || (_glowTex = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const cx = cv.getContext('2d'); const gr = cx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,243,214,1)'); gr.addColorStop(0.4, 'rgba(255,236,190,0.45)'); gr.addColorStop(1, 'rgba(255,236,190,0)');
+  cx.fillStyle = gr; cx.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+})());
+let _glowMat = null;
+const glowMatFn = () => _glowMat || (_glowMat = new THREE.SpriteMaterial({ map: makeGlowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8, fog: false }));
+
+// Named places along the route (real South Col landmarks), shown as signposts
+const laneAt = (alt) => Math.round((alt - BASE_ALT) / M_PER_LANE);
+export const SIGNS = new Map([
+  [1, { text: 'EVEREST BASE CAMP 5364 m', side: 1, color: '#8F263F', big: true }],
+  [44, { text: 'Ледопад Кхумбу', side: -1, color: '#5B8FD0' }],
+  [laneAt(5900), { text: 'Попкорн-поле', side: 1, color: '#5B8FD0' }],
+  [121, { text: 'Лагерь I · 6 065 м', side: -1, color: '#E8955F' }],
+  [125, { text: 'Западный цирк', side: 1, color: '#5B8FD0' }],
+  [181, { text: 'Лагерь II · 6 400 м', side: -1, color: '#E8955F' }],
+  [185, { text: 'Стена Лхоцзе', side: 1, color: '#5B8FD0' }],
+  [313, { text: 'Лагерь III · 7 162 м', side: -1, color: '#E8955F' }],
+  [317, { text: 'Жёлтый пояс', side: 1, color: '#C9A24F' }],
+  [laneAt(7800), { text: 'Женевский отрог', side: -1, color: '#5E6690' }],
+  [446, { text: 'Южное седло · 7 950 м', side: 1, color: '#E8955F' }],
+  [laneAt(8400), { text: 'Балкон · 8 400 м', side: -1, color: '#5E6690' }],
+  [laneAt(8750), { text: 'Южная вершина', side: 1, color: '#5E6690' }],
+  [laneAt(8790), { text: 'Ступень Хиллари', side: -1, color: '#5E6690' }],
+  [600, { text: 'Вершина · 8 848 м', side: 1, color: '#F2C872', big: true }],
+]);
+
+function signPost(text, x, color = '#F4F1EA', big = false) {
+  const grp = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, 0.05), new THREE.MeshLambertMaterial({ color: '#8C6A4A' })); pole.position.y = 0.65;
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.26, 0.03), new THREE.MeshLambertMaterial({ color })); cloth.position.set(0.23, 1.12, 0);
+  grp.add(pole, cloth);
+  const cv = document.createElement('canvas'); cv.width = big ? 512 : 320; cv.height = 64;
+  const cx = cv.getContext('2d'); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.92)'; cx.beginPath(); cx.roundRect(2, 6, cv.width - 4, 52, 14); cx.fill();
+  cx.fillStyle = big ? '#FFFBF5' : '#182744'; cx.font = `700 ${big ? 28 : 26}px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, cv.width / 2, 33);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false })); sp.userData.ownTex = true;
+  const w = (cv.width / 64) * 0.4; sp.scale.set(w, 0.4, 1); sp.position.set(0.25, 1.7, 0); grp.add(sp);
+  grp.position.set(x, 0, 0);
+  return grp;
+}
+
+// Small non-blocking ground details so no cell looks empty (stones, snow tufts, cracks, route wands, cairns)
+const TRACK = { moraine: '#968C82', snow: '#E4E8EF', ice: '#C3D8EA', blueice: '#AFCBE3', yellowrock: '#BBA67A', scree: '#8A827B' };
+const STONES = { moraine: ['#8C8279', '#9C948C', '#7A7068'], scree: ['#857D76', '#6E6862'], yellowrock: ['#B9A274', '#A58F63'], snow: ['#87A1C1', '#9CB0CC'], ice: ['#8FBDDF', '#A9CDE8'], blueice: ['#7FAAD3', '#94BBDD'], camp: ['#8C8279', '#9C948C'] };
+function addDetails(batch, lane, n, platform) {
+  if (platform) {
+    // icicles / snow on crevasse lips
+    for (let x = -DECO; x <= DECO; x++) if (hash2(x, n * 5) < 0.35) batch.addBox(x - 0.04 + (hash2(n, x) - 0.5) * 0.6, -0.32, 0.4, 0.07, 0.3, 0.05, '#DCEBF7');
+    return;
+  }
+  const ground = lane.type === 'camp' ? 'camp' : lane.ground;
+  const stones = STONES[ground] || STONES.snow;
+  const snowy = ['snow', 'ice', 'blueice'].includes(ground);
+  for (let x = -DECO; x <= DECO; x++) {
+    if (lane.obstacles.has(x)) continue;
+    const r = hash2(x * 13, n * 7), r2 = hash2(n * 11, x * 3);
+    const ox = x + (r2 - 0.5) * 0.6, oz = (r - 0.5) * 0.6;
+    if (r < 0.28) { // little stones
+      const k = 1 + Math.floor(r2 * 3);
+      for (let i = 0; i < k; i++) { const sz = 0.06 + hash2(x + i, n) * 0.09; batch.addBox(ox + i * 0.11 - 0.1, 0, oz + (i % 2) * 0.08, sz, sz * 0.7, sz, stones[i % stones.length]); }
+    } else if (r < 0.42 && snowy) { // snow tufts / sastrugi
+      batch.addBox(ox - 0.18, 0, oz - 0.05, 0.36, 0.05, 0.12, '#FFFFFF'); batch.addBox(ox - 0.08, 0.05, oz - 0.03, 0.18, 0.04, 0.08, '#FFFFFF');
+    } else if (r < 0.52 && (ground === 'ice' || ground === 'blueice')) { // cracks in the ice
+      batch.addBox(ox - 0.3, 0.003, oz, 0.6, 0.006, 0.03, '#6E9CC8', false); batch.addBox(ox + 0.1, 0.003, oz - 0.15, 0.03, 0.006, 0.3, '#6E9CC8', false);
+    } else if (r < 0.56 && !snowy) { // snow patch on rock
+      batch.addBox(ox - 0.22, 0.002, oz - 0.18, 0.44, 0.02, 0.36, '#FFFBF5', false);
+    }
+  }
+  // section-specific features
+  if (lane.biome === 'yellow_band') for (const side of [-1, 1]) if (hash2(n, side * 17) < 0.6) { // layered limestone ledges
+    const x0 = side * (COLS + 1.2);
+    for (let k = 0; k < 3; k++) batch.addBox(x0 - 0.7 + k * 0.12 * side, k * 0.18, -0.45, 1.4 - k * 0.25, 0.18, 0.9, k % 2 ? '#CDB98A' : '#B39A68');
+    batch.addBox(x0 - 0.45, 0.54, -0.3, 0.9, 0.05, 0.6, '#FFFBF5');
+  }
+  if (lane.biome === 'death_zone' || lane.biome === 'south_col') {
+    if (hash2(n, 61) < 0.4) { const x = (hash2(n, 62) - 0.5) * 2 * (COLS + 2); batch.addBox(x - 0.18, 0, -0.06, 0.36, 0.12, 0.12, '#E87A4A'); batch.addBox(x + 0.18, 0.02, -0.04, 0.05, 0.08, 0.08, '#C9D2DC'); } // abandoned O₂ bottle
+    for (const side of [-1, 1]) if (hash2(n, side * 23) < 0.5) { batch.addBox(side * (COLS + 1.6) - 0.6, 0, -0.5, 1.2, 0.5, 1.0, '#EEF3FA'); batch.addBox(side * (COLS + 1.6) - 0.6 + side * 0.2, 0.5, -0.5, 1.2, 0.12, 1.0, '#FFFFFF'); } // cornice
+  }
+  if (lane.biome === 'icefall' && hash2(n, 31) < 0.3) { // ladders leaning on ice walls
+    const side = hash2(n, 32) < 0.5 ? -1 : 1, x = side * (COLS + 1.1);
+    for (const dz of [-0.2, 0.2]) batch.addBox(x - 0.03, 0, dz, 0.06, 1.3, 0.04, '#C9D2DC');
+    for (let k = 1; k < 6; k++) batch.addBox(x - 0.03, k * 0.22, -0.2, 0.06, 0.03, 0.44, '#9AA7B6');
+  }
+  if (lane.biome === 'summit') for (let k = 0; k < 8; k++) { const x = (hash2(n, k) - 0.5) * 12; batch.addBox(x, 0.02, (hash2(k, n) - 0.5) * 0.8, 0.22, 0.02, 0.3, PALETTE.prayerFlags[k % 5], false); } // khatas and flags on the snow
+
+  // bamboo route wands with orange flags along the route edges (real Everest markers)
+  if (['safe', 'safe_ice', 'rope', 'rope_flag', 'safe_rock'].includes(lane.type) && hash2(n, 41) < 0.45) {
+    const side = hash2(n, 43) < 0.5 ? -1 : 1, x = side * (COLS + 0.45);
+    batch.addBox(x - 0.015, 0, -0.1, 0.03, 0.85, 0.03, '#C9A26A');
+    batch.addBox(x + 0.015, 0.68, -0.1, 0.2, 0.13, 0.015, '#E8754A', false);
+  }
+  // stone cairns at Base Camp and camps
+  if ((lane.biome === 'base_camp' || lane.type === 'camp') && hash2(n, 77) < 0.35) {
+    const x = (hash2(n, 78) < 0.5 ? -1 : 1) * (COLS + 1.5);
+    batch.addBox(x - 0.2, 0, -0.2, 0.4, 0.14, 0.4, '#9C948C'); batch.addBox(x - 0.15, 0.14, -0.15, 0.3, 0.12, 0.3, '#B3AAA1'); batch.addBox(x - 0.1, 0.26, -0.1, 0.2, 0.1, 0.2, '#8C8279'); batch.addBox(x - 0.06, 0.36, -0.06, 0.12, 0.08, 0.12, '#FFFBF5');
+  }
+}
 
 export function createView(scene, world, sim, opts = {}) {
   const reduced = opts.reducedMotion;
@@ -60,6 +167,8 @@ export function createView(scene, world, sim, opts = {}) {
       } else {
         hex = pal[Math.floor(r * pal.length)];
         if (Math.abs(x) > COLS) y += 0.04 + r * 0.08; // edges slightly raised, rugged
+        // the trodden route: a compacted track following the guaranteed path (real trail = gentle guidance)
+        if (n > 0 && x === world.pathAt(n) && !['camp', 'gate_closed'].includes(lane.type)) hex = TRACK[lane.ground] || '#E9ECF2';
         if (lane.type === 'gate_closed') hex = '#E3ECF8';
       }
       c.set(hex).offsetHSL(0, 0, (hash2(x, n * 3) - 0.5) * 0.03);
@@ -97,11 +206,11 @@ export function createView(scene, world, sim, opts = {}) {
       view.extras.streaks = streaks;
     }
 
-    // static props (obstacles + decoration)
-    const place = (kind, x, scale = 1, rot = 0) => {
-      const mesh = makePropMesh(kind); if (!mesh) return null;
-      mesh.position.set(x, 0, 0); mesh.rotation.y = rot; mesh.scale.setScalar(scale);
-      g.add(mesh); return mesh;
+    // ---- static scenery: everything that doesn't move goes into ONE merged mesh per lane ----
+    const batch = createBatch();
+    const place = (kind, x, scale = 1, rot = 0, y = 0) => {
+      const e = getPropGeometry(kind); if (!e) return;
+      batch.addGeometry(e.geometry, placeMatrix(x, y, 0, rot, scale));
     };
     for (const [x, kind] of lane.obstacles) {
       if (kind === 'tent_mess_tail') continue;
@@ -109,52 +218,50 @@ export function createView(scene, world, sim, opts = {}) {
       place(kind, kind === 'tent_mess' ? x + 0.5 : x, 1, kind === 'tent_mess' ? 0 : rot);
     }
     for (const d of lane.deco) {
-      const s = 0.85 + hash2(d.x, n) * 0.35;
-      place(d.kind, d.x + (hash2(n, d.x) - 0.5) * 0.3, s, hash2(d.x * 7, n) * Math.PI * 2);
+      const sc = 0.85 + hash2(d.x, n) * 0.35;
+      place(d.kind, d.x + (hash2(n, d.x) - 0.5) * 0.3, sc, hash2(d.x * 7, n) * Math.PI * 2);
     }
+    // far "valley walls" for depth: big ice towers / rock ribs at the outermost columns
+    if (!platform) for (const side of [-1, 1]) {
+      if (hash2(n * 3, side) < 0.7) {
+        const wall = ['icefall', 'lhotse', 'cwm', 'camp1', 'camp2', 'camp3'].includes(lane.biome) ? 'serac_tall' : lane.biome === 'death_zone' || lane.biome === 'summit' ? 'ice_block_b' : 'boulder_c';
+        place(wall, side * (DECO + 0.2), 1.2 + hash2(n, side * 9) * 0.6, hash2(side, n) * 6.28);
+      }
+    }
+    addDetails(batch, lane, n, platform);
+    if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
+    if (lane.special === 'summit') place('summit_tripod', 0.5, 1.2);
+    if (lane.special === 'gate') {
+      batch.addBox(-COLS - 1, 0.52, 0.27, COLS * 2 + 2, 0.06, 0.06, '#8F263F');
+      for (let k = -COLS - 1; k <= COLS + 1; k++) batch.addBox(k - 0.11, 0.3, 0.29, 0.22, 0.24, 0.02, PALETTE.prayerFlags[(k + 10) % 5]);
+    }
+    // prayer-flag strings over camps and some Base Camp lanes (merged, no extra draw calls)
+    if ((n < -4 || n > 3) && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'base_camp' && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
+      const y0 = 1.7, x0 = -DECO + 1.5, x1 = DECO - 1.5, N = 30;
+      for (let k = 0; k <= N; k++) {
+        const u = k / N, x = x0 + (x1 - x0) * u, y = y0 - Math.sin(u * Math.PI) * 0.45;
+        batch.addBox(x - 0.27, y - 0.012, -0.46, 0.54, 0.024, 0.024, '#8C6A4A', false);
+        if (k > 0 && k < N) batch.addBox(x - 0.16, y - 0.31, -0.455, 0.32, 0.29, 0.015, PALETTE.prayerFlags[k % 5], false);
+      }
+      place('prayer_pole', x0, 1, 0); place('prayer_pole', x1, 1, 0);
+      // (poles are placed at z=0 of the lane; the string hangs at the back edge)
+    }
+    const staticMesh = batch.build();
+    if (staticMesh) g.add(staticMesh);
+
+    // animated / special items stay separate
     for (const [x, kind] of lane.pickups) {
       const mesh = makePropMesh(kind); if (!mesh) continue;
+      mesh.castShadow = false;
       mesh.position.set(x, 0.12, 0); g.add(mesh); view.pickups.set(x, mesh);
     }
-    if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
-    // ghost flags: her best, Kass's best, the bot's expedition today
     for (const f of (opts.getFlags?.() || [])) {
       if (f.lane !== n) continue;
-      const flag = new THREE.Group();
-      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, 0.05), new THREE.MeshLambertMaterial({ color: '#F4F1EA' })); pole.position.y = 0.65;
-      const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.26, 0.03), new THREE.MeshLambertMaterial({ color: f.color })); cloth.position.set(0.23, 1.12, 0);
-      flag.add(pole, cloth);
-      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-      const cx = cv.getContext('2d'); cx.fillStyle = 'rgba(250,246,240,0.92)'; cx.beginPath(); cx.roundRect(2, 6, 252, 52, 14); cx.fill();
-      cx.fillStyle = '#182744'; cx.font = '700 26px -apple-system, Segoe UI, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(f.label, 128, 33);
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
-      sp.scale.set(1.5, 0.375, 1); sp.position.set(0.3, 1.65, 0); flag.add(sp);
-      flag.position.set(f.side * (COLS + 0.85), 0, 0);
-      g.add(flag);
+      g.add(signPost(f.label, f.side * (COLS + 0.85), f.color));
     }
-    if (lane.special === 'summit') place('summit_tripod', 0.5, 1.2);
-    if (lane.special === 'dog') { const dog = place('dog', COLS + 0.9, 1, -Math.PI / 2); view.extras.dog = dog; }
-    if (lane.special === 'gate') {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(COLS * 2 + 2, 0.06, 0.06), new THREE.MeshLambertMaterial({ color: '#8F263F' }));
-      bar.position.set(0, 0.55, 0.3); g.add(bar);
-      for (let k = -COLS - 1; k <= COLS + 1; k++) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.02), new THREE.MeshLambertMaterial({ color: PALETTE.prayerFlags[(k + 10) % 5] })); f.position.set(k, 0.42, 0.3); g.add(f); }
-    }
-    // prayer-flag strings: only over camp lanes and a few Base Camp lanes, on a visible cord between poles
-    if ((n < -4 || n > 3) && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'base_camp' && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
-      const string = new THREE.Group();
-      const y0 = 1.7, x0 = -DECO + 1.5, x1 = DECO - 1.5, N = 30;
-      const pts = [];
-      for (let k = 0; k <= N; k++) { const u = k / N; pts.push(new THREE.Vector3(x0 + (x1 - x0) * u, y0 - Math.sin(u * Math.PI) * 0.45, -0.45)); }
-      const cord = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.012, 4), new THREE.MeshLambertMaterial({ color: '#8C6A4A' }));
-      string.add(cord);
-      for (let k = 1; k < N; k++) {
-        const f = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.015), new THREE.MeshLambertMaterial({ color: PALETTE.prayerFlags[k % 5] }));
-        f.geometry.translate(0, -0.15, 0);
-        f.position.copy(pts[k]); string.add(f);
-      }
-      for (const px of [x0, x1]) { const pole = makePropMesh('prayer_pole'); if (pole) { pole.position.set(px, 0, -0.45); string.add(pole); } }
-      g.add(string); view.extras.flagString = string;
-    }
+    const sign = SIGNS.get(n);
+    if (sign) g.add(signPost(sign.text, sign.side * (COLS + 1.3), sign.color, sign.big));
+    if (lane.special === 'dog') { const dog = makePropMesh('dog'); if (dog) { dog.position.set(COLS + 0.9, 0, 0); dog.rotation.y = -Math.PI / 2; g.add(dog); view.extras.dog = dog; } }
 
     // movers
     if (lane.movers) {
@@ -165,7 +272,7 @@ export function createView(scene, world, sim, opts = {}) {
         if (FACES_PLUS_X.has(kind) && lane.dir < 0) mesh.rotation.y = Math.PI;
         // scale walkers so their length matches the lane spec
         if (kind.startsWith('ladder') || kind === 'ice_floe') { const sz = mesh.userData.size; if (sz && sz[0] > 0) mesh.scale.x = m.len / sz[0]; holder.position.y = kind === 'ice_floe' ? -0.18 : -0.02; }
-        if (kind === 'climber_night') { const lamp = new THREE.PointLight('#FFF1C4', 1.2, 2.2, 1.6); lamp.position.set(lane.dir * 0.25, 1.1, 0); holder.add(lamp); }
+        if (kind === 'climber_night') { const glow = new THREE.Sprite(glowMatFn()); glow.scale.set(1.4, 1.4, 1); glow.position.set(lane.dir * 0.3, 0.9, 0); holder.add(glow); }
         g.add(holder);
         view.movers.push({ m, holder, mesh, phase: hash2(n, Math.round(m.x0 * 10)) * 6.28 });
       }
@@ -177,7 +284,7 @@ export function createView(scene, world, sim, opts = {}) {
 
   function disposeLane(view) {
     root.remove(view.group);
-    view.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && o.geometry !== blockGeo && !o.material?.vertexColors) o.geometry.dispose?.(); });
+    view.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh && o.geometry && o.geometry !== blockGeo && !o.userData.shared) o.geometry.dispose(); if (o.isSprite && o.material.map && o.userData.ownTex) { o.material.map.dispose(); o.material.dispose(); } });
     laneViews.delete(view.n);
   }
 
@@ -217,9 +324,30 @@ export function createView(scene, world, sim, opts = {}) {
   const birdHolder = new THREE.Group(); birdHolder.add(bird); birdHolder.visible = false; root.add(birdHolder);
   let birdAnim = null;
 
+  // ambient: falling snow (Points, 1 draw call) and a flock of choughs crossing now and then
+  const SNOW_N = 260;
+  const snowGeo = new THREE.BufferGeometry();
+  const snowPos = new Float32Array(SNOW_N * 3);
+  for (let i = 0; i < SNOW_N; i++) { snowPos[i * 3] = (Math.random() - 0.5) * 18; snowPos[i * 3 + 1] = Math.random() * 6; snowPos[i * 3 + 2] = (Math.random() - 0.5) * 18; }
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.07, transparent: true, opacity: 0, depthWrite: false }));
+  snow.frustumCulled = false; root.add(snow);
+  const flock = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const b = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.08), new THREE.MeshLambertMaterial({ color: '#22252E' }));
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.22), body.material); wingL.position.z = 0.12;
+    const wingR = wingL.clone(); wingR.position.z = -0.12;
+    const beak = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.03), new THREE.MeshLambertMaterial({ color: '#E9C24F' })); beak.position.x = 0.1;
+    b.add(body, wingL, wingR, beak); b.userData.wings = [wingL, wingR];
+    b.position.set(-i * 0.35, (i % 2) * 0.2, (i % 3) * 0.3); flock.add(b);
+  }
+  flock.visible = false; root.add(flock);
+  let flockT = 6;
+
   // headlamp for night
-  const headlamp = new THREE.SpotLight('#FFF3D6', 0, 7, 0.6, 0.6, 1.2);
-  headlamp.position.set(0, 1.2, 0); player.root.add(headlamp); player.root.add(headlamp.target); headlamp.target.position.set(0, 0, -3);
+  const headlamp = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: typeof document.createElement === 'function' ? makeGlowTex() : null, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  headlamp.rotation.x = -Math.PI / 2; headlamp.position.set(0, 0.02, -1.0); player.root.add(headlamp);
 
   // ---------- events from sim ----------
   function onEvents(events) {
@@ -302,7 +430,6 @@ export function createView(scene, world, sim, opts = {}) {
         }
       }
       if (v.extras.shine) v.extras.shine.position.x = Math.sin(t * 0.8 + v.n) * 0.6;
-      if (v.extras.flagString) v.extras.flagString.children.forEach((f, i) => { if (i > 0 && f.geometry?.type === 'BoxGeometry') f.rotation.x = Math.sin(t * 3 + i * 0.7) * 0.35; });
       if (v.extras.dog) { v.extras.dog.rotation.y = -Math.PI / 2 + Math.sin(t * 0.7) * 0.3; }
       for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * 2.2; pk.position.y = 0.14 + Math.sin(t * 3 + v.n) * 0.05; } }
     }
@@ -311,6 +438,7 @@ export function createView(scene, world, sim, opts = {}) {
     const pr = player.root;
     pr.position.x = s.x;
     pr.position.z = -laneF;
+    if (!birdAnim) pr.position.y = 0;
     let y = 0, sy = 1;
     if (s.hop >= 0) { y = Math.sin(k * Math.PI) * 0.42; sy = 1 + Math.sin(k * Math.PI) * 0.14; }
     if (landSquash > 0) { sy *= 1 - landSquash * 0.16; landSquash = Math.max(0, landSquash - dt / 0.09); }
@@ -349,10 +477,28 @@ export function createView(scene, world, sim, opts = {}) {
     }
     for (const fp of prints) { fp.t += dt; fp.p.material.opacity = Math.max(0, 0.55 - fp.t * 0.05); }
 
+    // snow & birds
+    const lnow = world.getLane(Math.max(0, Math.round(laneF)));
+    const snowy = lnow.biome !== 'base_camp';
+    snow.material.opacity += ((snowy ? (lnow.sky === 'night' ? 0.9 : 0.65) : 0.25) - snow.material.opacity) * 0.05;
+    const sp = snowGeo.attributes.position.array;
+    for (let i = 0; i < SNOW_N; i++) {
+      sp[i * 3 + 1] -= dt * (0.5 + (i % 5) * 0.12); sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * 0.2 + (lnow.type === 'wind' ? 2.5 : 0.15));
+      if (sp[i * 3 + 1] < 0) { sp[i * 3 + 1] = 5 + Math.random(); sp[i * 3] = s.x + (Math.random() - 0.5) * 16; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
+    }
+    snowGeo.attributes.position.needsUpdate = true;
+    flockT -= dt;
+    if (flockT <= 0 && !flock.visible && lnow.sky !== 'night') { flock.visible = true; flock.userData = { x: -10, z: -laneF - 3 - Math.random() * 3, dir: 1 }; flockT = 12 + Math.random() * 10; }
+    if (flock.visible) {
+      flock.userData.x += dt * 3.2; flock.position.set(s.x + flock.userData.x, 2.6 + Math.sin(t * 2) * 0.15, flock.userData.z);
+      for (const b of flock.children) { const a = Math.sin(t * 16 + b.position.x * 5) * 0.6; b.userData.wings[0].rotation.x = a; b.userData.wings[1].rotation.x = -a; }
+      if (flock.userData.x > 10) flock.visible = false;
+    }
+
     // sky + night headlamp
     const lane = world.getLane(Math.max(0, Math.round(laneF)));
     setSky(lane.sky);
-    headlamp.intensity = lane.sky === 'night' ? 30 : 0;
+    headlamp.material.opacity += ((lane.sky === 'night' ? 0.55 : 0) - headlamp.material.opacity) * 0.1;
 
     // camera shake offset (returned to caller)
     const off = shakeAmt > 0.001 ? { x: (Math.random() - 0.5) * shakeAmt, z: (Math.random() - 0.5) * shakeAmt } : { x: 0, z: 0 };
@@ -365,7 +511,7 @@ export function createView(scene, world, sim, opts = {}) {
     deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI;
     for (const f of fx) root.remove(f.p); fx.length = 0;
     for (const p of prints) root.remove(p.p); prints.length = 0;
-    player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1);
+    player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);
   }
 
   return { update, onEvents, reset, setWorld(w, si) { world = w; sim = si; }, laneViews, shake };

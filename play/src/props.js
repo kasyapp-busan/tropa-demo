@@ -94,6 +94,7 @@ export function makePropMesh(kind) {
   m.castShadow = true;
   m.receiveShadow = false;
   m.userData.size = e.size;
+  m.userData.shared = true; // geometry is cached; never dispose per lane
   return m;
 }
 

@@ -56,10 +56,10 @@ export function createBot(world, sim, style = 'average') {
       sc += Math.random() * 0.5;
       if (!best || sc > best.sc) best = { dir, sc };
     }
-    if (!best) return null;
+    if (!best) { if (s.idle > 8.6) return 'up'; return null; }
     if (best.dir === 'up') return 'up';
     if (!stayOk) return best.dir;
-    if (s.idle > P.patience && best.sc >= 5) return best.dir; // reposition before the lammergeier comes
+    if (s.idle > P.patience) return best.dir; // reposition before the lammergeier comes
     return null;
   }
   return { decide };

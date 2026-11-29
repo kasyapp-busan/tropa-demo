@@ -4,7 +4,7 @@ import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
 import { createWorld, altitudeAt, biomeAt } from './world.js';
 import { createSim } from './sim.js';
-import { createView } from './view.js';
+import { createView, SIGNS } from './view.js';
 import { createInput } from './input.js';
 import { createBot } from './bot.js';
 import { loadProps } from './props.js';
@@ -118,6 +118,7 @@ async function boot() {
       if (e.type === 'vulture_warn') audio.play('vulture');
       if (e.type === 'summit') audio.play('summit');
       if (e.type === 'progress' && biomeAt(e.lane).from === e.lane) audio.play('camp');
+      if (e.type === 'progress' && SIGNS.has(e.lane) && biomeAt(e.lane).from !== e.lane) { hud.toast(SIGNS.get(e.lane).text, '', 1600); audio.play('camp'); }
       if (e.type === 'death') {
         const c = e.cause;
         if (c === 'gate' || c === 'summit') continue;

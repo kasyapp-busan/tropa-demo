@@ -11,11 +11,13 @@ export const CAMERA = {
 };
 
 export function createScene(canvas) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Perf: high-density phones render at 2× without MSAA (cheaper and still crisp); low-density screens get MSAA.
+  const dpr = window.devicePixelRatio || 1;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(dpr, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setClearColor(0x000000, 0); // CSS gradient sky shows through
 
   const scene = new THREE.Scene();
@@ -33,7 +35,7 @@ export function createScene(canvas) {
   sc.left = -11; sc.right = 11; sc.top = 11; sc.bottom = -11; sc.near = 1; sc.far = 60;
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.02;
-  sun.shadow.radius = 3;
+  
   scene.add(sun, sun.target);
 
   let zoom = 1;

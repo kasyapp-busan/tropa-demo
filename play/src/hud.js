@@ -23,7 +23,7 @@ export function createHud({ onPause }) {
   $('hud-pause').addEventListener('click', (e) => { e.stopPropagation(); onPause(); });
   $('hud-veil').addEventListener('click', () => onPause());
 
-  let shownAlt = 5364, lastPlace = '', toastT = 0;
+  let shownAlt = 5364, lastPlace = '', toastT = 0, lastAltTxt = '', lastShield = null;
   function toast(text, sub = '', ms = 2200) {
     const t = $('hud-toast');
     t.innerHTML = `<b>${text}</b>${sub ? `<span>${sub}</span>` : ''}`;
@@ -47,10 +47,10 @@ export function createHud({ onPause }) {
     update(state) {
       const target = altitudeAt(state.maxLane);
       shownAlt += (target - shownAlt) * 0.25; if (Math.abs(target - shownAlt) < 1) shownAlt = target;
-      $('hud-alt').textContent = fmt(Math.round(shownAlt));
+      const txt = fmt(Math.round(shownAlt)); if (txt !== lastAltTxt) { $('hud-alt').textContent = txt; lastAltTxt = txt; }
       const place = biomeAt(state.lane).name;
       if (place !== lastPlace) { if (lastPlace) toast(place, `${fmt(altitudeAt(state.lane))} м`, 1800); lastPlace = place; $('hud-place').textContent = place; }
-      $('hud-shield').classList.toggle('on', !!state.shield);
+      if (lastShield !== !!state.shield) { lastShield = !!state.shield; $('hud-shield').classList.toggle('on', lastShield); }
       if (toastT && performance.now() > toastT) { $('hud-toast').classList.remove('on'); toastT = 0; }
     },
   };

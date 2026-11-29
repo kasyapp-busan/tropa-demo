@@ -44,12 +44,12 @@ function difficulty(lane) {
 
 // Lane recipes per biome: [type, weight, params]
 const RECIPES = {
-  base_camp: [['safe', 4], ['yaks', 3], ['porters', 2], ['trekkers', 2], ['stream', 2]],
-  icefall: [['safe_ice', 3], ['crevasse', 4], ['serac', 2], ['sherpas', 1]],
-  cwm: [['safe', 3], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1]],
-  lhotse: [['rope', 3], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1]],
-  yellow_band: [['rope', 2], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
-  death_zone: [['safe', 3], ['headlamps', 2], ['serac', 2], ['wind', 2], ['rope', 3]],
+  base_camp: [['safe', 5], ['yaks', 3], ['porters', 2], ['trekkers', 2], ['stream', 2]],
+  icefall: [['safe_ice', 4], ['crevasse', 4], ['serac', 2], ['sherpas', 1]],
+  cwm: [['safe', 4], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1]],
+  lhotse: [['rope', 4], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1]],
+  yellow_band: [['rope', 3], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
+  death_zone: [['safe', 4], ['headlamps', 2], ['serac', 2], ['wind', 2], ['rope', 3]],
 };
 const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind']);
 const PLATFORM = new Set(['stream', 'crevasse', 'crevasse_wide']);
@@ -116,7 +116,7 @@ export function createWorld(seed, opts = {}) {
       crevasse_wide:{ kinds: ['ladder'], len: 3.0, gap: [1.8, 3.0], speed: [0.65, 1.0], group: [1, 1], platform: true },
     }[type];
     if (!spec) return null;
-    const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d); // gentle at Base Camp, brisk up high
+    const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d) * (spec.platform ? 1 : 0.85); // gentle at Base Camp, brisk up high (−15 % speed, 29 Nov)
     if (spec.platform) {
       // Even spacing so a ladder/floe always comes by soon (fairness)
       const kind0 = rng.pick(spec.kinds);
@@ -142,7 +142,7 @@ export function createWorld(seed, opts = {}) {
         placed.push(len);
         x += len + (spec.queue ? rng.range(spec.gap[0], spec.gap[1]) : 0.25);
       }
-      x += spec.queue ? rng.range(2.8, 4.4) * (1.2 - 0.25 * d) : rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d);
+      x += spec.queue ? rng.range(2.8, 4.4) * (1.2 - 0.25 * d) * 1.12 : rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d) * 1.12;
       const used = x - movers[0].x0;
       if (used > WRAP - 3) break;
     }
@@ -168,7 +168,7 @@ export function createWorld(seed, opts = {}) {
 
     if (type === 'serac') {
       // A serac collapse sweeps the lane fast; telegraphed by a warning flag + rumble.
-      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d);
+      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d) * 1.2;
       lane.phase = rng.range(0, lane.period);
       lane.warn = 1.25;        // seconds of warning before the sweep
       lane.sweepSpeed = 14;    // cells/s
@@ -231,7 +231,7 @@ export function createWorld(seed, opts = {}) {
 function decoFor(biome, type) {
   if (biome === 'base_camp') return ['boulder_a', 'boulder_b', 'boulder_c', 'tent_orange', 'tent_yellow', 'prayer_pole', 'mani_stone'];
   if (biome === 'icefall' || biome === 'lhotse') return ['ice_block_a', 'ice_block_b', 'serac_tall', 'serac_tall'];
-  if (biome === 'yellow_band') return ['boulder_a', 'boulder_c', 'ice_block_b'];
+  if (biome === 'yellow_band') return ['boulder_a', 'boulder_c', 'boulder_b'];
   return ['boulder_a', 'boulder_b', 'ice_block_a', 'serac_tall'];
 }
 

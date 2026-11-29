@@ -3,7 +3,7 @@
 import { COLS, GATE_LANE, SUMMIT_LANE, hazardAt, platformAt, moverX, windState, isPlatformLane, altitudeAt } from './world.js';
 
 export const HOP_TIME = 0.135;      // seconds per hop (snappy)
-export const IDLE_VULTURE = 8.0;    // seconds without moving before the lammergeier comes
+export const IDLE_VULTURE = 9.5;    // seconds without moving before the lammergeier comes
 export const BACK_LIMIT = 5;        // lanes you may retreat below your best before it comes
 export const SHIELD_INVULN = 1.2;
 
