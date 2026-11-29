@@ -99,6 +99,15 @@ export function createWorld(seed, opts = {}) {
     return next;
   }
 
+  // the type a lane will get, without generating it (typeFor only reads earlier lanes, so no recursion)
+  function peekType(m) {
+    if (lanes.has(m) && lanes.get(m).type) return lanes.get(m).type; // (a lane mid-generation has no type yet)
+    const r = makeRng(baseSeed ^ Math.imul(m + 7919, 2246822519));
+    let t = typeFor(m, r, biomeAt(m));
+    if (!summitOpen && m > GATE_LANE) t = 'gate_closed';
+    return t;
+  }
+
   function typeFor(lane, rng, biome) {
     if (biome.camp) return 'camp';
     if (lane <= 2) return 'safe';
@@ -227,6 +236,11 @@ export function createWorld(seed, opts = {}) {
         else if (rng.chance(0.02) && n > 3) lane.pickups.set(c, 'litter');
       }
     }
+    // Banks: the rows right before/after a crevasse or stream stay clear, so stepping off a ladder or floe
+    // (forward or back) is never blocked by a rock or ice block.
+    if (!PLATFORM.has(type) && n > 0 && (PLATFORM.has(peekType(n - 1)) || PLATFORM.has(peekType(n + 1)))) {
+      for (const c of [...lane.obstacles.keys()]) if (Math.abs(c) <= COLS) lane.obstacles.delete(c);
+    }
     if (type === 'rope_flag') lane.special = 'flag_6650';
     if (n === 3) lane.special = 'dog';
     if (n === -3) { lane.obstacles.set(2, 'snowman'); lane.pickups.delete(2); } // Easter egg: a snowman below Base Camp (hug = bump)
@@ -284,15 +298,20 @@ export function hazardAt(lane, x, t) {
 }
 
 // Platform under x (for crevasse ladders / ice floes); returns the mover or null.
-export function platformAt(lane, x, t) {
+export function platformAt(lane, x, t, tol = 0.12) {
   if (!lane || !lane.platform) return null;
   for (const m of lane.movers) {
     const mx = moverX(lane, m, t);
     const a = lane.dir > 0 ? mx - m.len : mx;
     const b = lane.dir > 0 ? mx : mx + m.len;
-    if (x >= a - 0.12 && x <= b + 0.12) return m;
+    if (x >= a - tol && x <= b + tol) return m;
   }
   return null;
+}
+// extent [a, b] of a platform mover right now
+export function platformSpan(lane, m, t) {
+  const mx = moverX(lane, m, t);
+  return lane.dir > 0 ? [mx - m.len, mx] : [mx, mx + m.len];
 }
 
 export function seracState(lane, t) {

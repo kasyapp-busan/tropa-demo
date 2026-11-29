@@ -1,6 +1,8 @@
 // Player simulation: grid hops, riding ladders/floes, hazards, pickups, vulture, gate.
 // Pure logic (no three.js). Emits events for the renderer and audio.
-import { COLS, GATE_LANE, SUMMIT_LANE, hazardAt, platformAt, moverX, windState, isPlatformLane, altitudeAt } from './world.js';
+import { COLS, GATE_LANE, SUMMIT_LANE, hazardAt, platformAt, platformSpan, moverX, windState, isPlatformLane, altitudeAt } from './world.js';
+
+export const LAND_TOL = 0.42; // landing on a moving ladder/floe is forgiving: you get pulled onto it
 
 export const HOP_TIME = 0.135;      // seconds per hop (snappy)
 export const IDLE_VULTURE = 9.5;    // seconds without moving before the lammergeier comes
@@ -26,12 +28,17 @@ export function createSim(world, opts = {}) {
   }
 
   function startHop(dir) {
-    const baseX = Math.round(s.x);
-    let tx = baseX, tl = s.lane;
-    if (dir === 'up') tl++; else if (dir === 'down') tl--; else if (dir === 'left') tx--; else if (dir === 'right') tx++;
+    // On a ladder/floe your position is continuous. Hops onto another platform (or along this one) keep it;
+    // hops onto solid ground snap to the nearest column. (Rounding everything made ladder-to-ladder hops miss.)
+    const vertical = dir === 'up' || dir === 'down';
+    let tl = s.lane + (dir === 'up' ? 1 : dir === 'down' ? -1 : 0);
+    const targetPlat = isPlatformLane(laneObj(tl).type);
+    const fromX = s.riding ? s.x : Math.round(s.x);
+    let tx = vertical ? fromX : fromX + (dir === 'left' ? -1 : 1);
+    if (!targetPlat) tx = vertical ? Math.max(-COLS, Math.min(COLS, Math.round(tx))) : Math.round(tx);
     s.facing = dir;
     s.idle = 0;
-    if (Math.abs(tx) > COLS) { emit('bump', { dir }); return; }
+    if (Math.abs(tx) > COLS + (targetPlat ? 0.45 : 0)) { emit('bump', { dir }); return; }
     if (tl > GATE_LANE && !world.summitOpen) {
       emit('bump', { dir, gate: true }); emit('gate');
       // a calm ending, not a death: the summit opens with the expedition on 31 Dec
@@ -40,7 +47,7 @@ export function createSim(world, opts = {}) {
     }
     if (tl > SUMMIT_LANE + 6) { emit('bump', { dir }); return; }
     const target = laneObj(tl);
-    if (target.obstacles.has(tx)) { emit('bump', { dir, prop: target.obstacles.get(tx) }); return; }
+    if (!targetPlat && target.obstacles.has(tx)) { emit('bump', { dir, prop: target.obstacles.get(tx) }); return; }
     s.fromX = s.x; s.fromLane = s.lane; s.toX = tx; s.toLane = tl; s.hop = 0;
     s.riding = null;
     emit('hop', { dir, fromLane: s.lane, toLane: tl });
@@ -50,8 +57,10 @@ export function createSim(world, opts = {}) {
     s.hop = -1; s.x = s.toX; s.lane = s.toLane;
     const lane = laneObj(s.lane);
     if (isPlatformLane(lane.type)) {
-      const p = platformAt(lane, s.x, s.t);
+      const p = platformAt(lane, s.x, s.t, LAND_TOL);
       if (!p) return die(lane.type === 'stream' ? 'stream' : 'crevasse');
+      const [a, b] = platformSpan(lane, p, s.t);
+      s.x = Math.max(a + 0.2, Math.min(b - 0.2, s.x)); // pulled safely onto it
       s.riding = p;
       s.rideOffset = s.x - moverX(lane, p, s.t);
     }
