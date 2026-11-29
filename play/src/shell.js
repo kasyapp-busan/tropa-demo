@@ -220,9 +220,11 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
     root.innerHTML = `<div class="screen bag"><div class="card bag-card">
       <div class="bag-title">Настройки</div>
       <label class="toggle"><span>Звук</span><input type="checkbox" data-k="sound" ${s.sound ? 'checked' : ''}></label>
+      <label class="toggle"><span>Музыка</span><input type="checkbox" data-k="music" ${s.music !== false ? 'checked' : ''}></label>
       <label class="toggle"><span>Тряска и вспышки</span><input type="checkbox" data-k="motion" ${s.motion ? 'checked' : ''}></label>
       <label class="toggle"><span>Чекпоинты<small>можно продолжить с последнего лагеря</small></span><input type="checkbox" data-k="checkpoints" ${s.checkpoints ? 'checked' : ''}></label>
       ${eggsBlock()}
+      <div class="credits">Музыка: cynicmusic, emmama, écrivain (OpenGameArt) · звуки: Kenney · всё CC0</div>
       <div class="results-buttons"><button data-a="close" class="primary">Готово</button></div></div></div>`;
     root.className = 'on';
     root.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { const st = { ...save.get().settings, [i.dataset.k]: i.checked }; save.set({ settings: st }); onSettings(st); }));

@@ -38,6 +38,7 @@ async function boot() {
   const audio = createAudio();
   let reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !save.get().settings.motion;
   audio.setEnabled(save.get().settings.sound);
+  audio.setMusicEnabled(save.get().settings.music !== false);
   const onSky = (key) => { sky.set(key); mood(key, sky.colors(key).hor); document.body.classList.toggle('night', key === 'night' || key === 'dusk'); };
   onSky('day');
 
@@ -82,7 +83,7 @@ async function boot() {
   }
 
   const game = { runs: 0, fps: 0, frames: 0, paused: false, get mode() { return mode; }, get state() { return sim?.state; }, get world() { return world; } };
-  window.__game = game;
+  window.__game = game; game.audio = audio;
 
   const eggs = createEggs({ sfx: (n) => audio.play(n) });
   const shell = createShell({
@@ -93,7 +94,7 @@ async function boot() {
     checkpoint: currentCheckpoint,
     onOutfit: (o) => player.setOutfit(o),
     onCharacter: (c) => player.setCharacter(c),
-    onSettings: (st) => { audio.setEnabled(st.sound); reducedMotion = !st.motion; },
+    onSettings: (st) => { audio.setEnabled(st.sound); audio.setMusicEnabled(st.music !== false); reducedMotion = !st.motion; },
     sfx: (n) => { audio.unlock(); audio.play(n); },
   });
 
@@ -106,7 +107,7 @@ async function boot() {
     if (d.mode === 'daily') { const k = new Date().toDateString(); patch.bestDaily = { ...d.bestDaily, [k]: Math.max(d.bestDaily[k] || 0, s.maxLane) }; }
     save.set(patch);
     mode = 'results'; document.body.classList.remove('playing');
-    setTimeout(() => shell.results({ maxLane: s.maxLane, cause: s.cause, tokens: s.tokens, litter: s.litter, newBest, summited: s.summited }), s.cause === 'gate' ? 2600 : 900);
+    setTimeout(() => { shell.results({ maxLane: s.maxLane, cause: s.cause, tokens: s.tokens, litter: s.litter, newBest, summited: s.summited }); if (newBest && s.maxLane > 3) audio.play('record'); }, s.cause === 'gate' ? 2600 : 900);
   }
 
   if (params.get('cp')) { const d = save.get(); save.set({ settings: { ...d.settings, checkpoints: true }, checkpoints: { ...d.checkpoints, [d.mode]: { seed: d.mode === 'daily' ? dailySeed() : 'free-test', lane: 181, name: 'Лагерь II' } } }); }
@@ -131,6 +132,7 @@ async function boot() {
   window.addEventListener('resize', () => view?.relayout(worldSpan())); // iPad rotation: widen/narrow the valley
 
   function togglePause(force) { game.paused = force ?? !game.paused; hud.setPaused(game.paused); }
+  document.addEventListener('visibilitychange', () => audio.suspend(document.hidden));
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && sim.state.started && sim.state.alive) togglePause(true); });
 
   // sim events → Easter eggs (each fires once per run; the first time ever it counts toward n/5)
@@ -233,6 +235,11 @@ async function boot() {
       if (pf.n === 120) { const vp = view.perf; console.warn(`PERF upd ${(pf.upd / pf.n).toFixed(2)} view ${(pf.view / pf.n).toFixed(2)} render ${(pf.render / pf.n).toFixed(2)} worst ${pf.worst.toFixed(1)} calls ${(pf.calls / pf.n).toFixed(0)} tris ${(pf.tris / pf.n / 1000).toFixed(0)}k builds ${vp.builds} avgBuild ${(vp.buildMs / Math.max(1, vp.builds)).toFixed(2)} maxBuild ${vp.buildMax.toFixed(1)} geos ${renderer.info.memory.geometries} progs ${renderer.info.programs.length}`); Object.assign(pf, { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 }); Object.assign(vp, { builds: 0, buildMs: 0, buildMax: 0 }); }
     }
     hud.update(sim.state, world);
+    // music: menu theme in menus, the trail loop on the lower mountain, «Icy Heights» from Camp III up
+    if ((game.frames & 15) === 0) {
+      const onResults = mode === 'results' && document.querySelector('#shell .results');
+      audio.music(mode === 'play' ? (sim.state.lane >= 313 ? 'heights' : 'trail') : onResults ? (sim.state.maxLane >= 313 ? 'heights' : 'trail') : 'menu');
+    }
     sky.progress(Math.min(1, sim.state.maxLane / 600));
     audio.setWind(Math.min(0.5, 0.08 + sim.state.lane / 900));
     game.frames++; fpsT += dt; fpsN++;
