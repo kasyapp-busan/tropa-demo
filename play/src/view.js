@@ -75,12 +75,12 @@ function signPost(text, x, color = '#F4F1EA', big = false) {
   const pole = new THREE.Mesh(sgeo(0.05, 1.3, 0.05), smat('#8C6A4A')); pole.position.y = 0.65;
   const cloth = new THREE.Mesh(sgeo(0.42, 0.26, 0.03), smat(color)); cloth.position.set(0.23, 1.12, 0);
   grp.add(pole, cloth);
-  const cv = document.createElement('canvas'); cv.width = big ? 512 : 320; cv.height = 64;
-  const cx = cv.getContext('2d'); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.92)'; cx.beginPath(); cx.roundRect(2, 6, cv.width - 4, 52, 14); cx.fill();
-  cx.fillStyle = big ? '#FFFBF5' : '#182744'; cx.font = `700 ${big ? 28 : 26}px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, cv.width / 2, 33);
+  const cv = document.createElement('canvas'); cv.width = (big ? 512 : 320) * 2; cv.height = 128;
+  const cx = cv.getContext('2d'); cx.scale(2, 2); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.92)'; cx.beginPath(); cx.roundRect(2, 6, cv.width / 2 - 4, 52, 14); cx.fill();
+  cx.fillStyle = big ? '#FFFBF5' : '#182744'; cx.font = `700 ${big ? 28 : 26}px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, cv.width / 4, 33);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false })); sp.userData.ownTex = true;
-  const w = (cv.width / 64) * 0.4; sp.scale.set(w, 0.4, 1); sp.position.set(0.25, 1.7, 0); grp.add(sp);
+  const w = (cv.width / cv.height) * 0.4; sp.scale.set(w, 0.4, 1); sp.position.set(0.25, 1.7, 0); grp.add(sp);
   grp.position.set(x, 0, 0);
   return grp;
 }
@@ -88,16 +88,16 @@ function signPost(text, x, color = '#F4F1EA', big = false) {
 // Small non-blocking ground details so no cell looks empty (stones, snow tufts, cracks, route wands, cairns)
 const TRACK = { moraine: '#968C82', snow: '#E4E8EF', ice: '#C3D8EA', blueice: '#AFCBE3', yellowrock: '#BBA67A', scree: '#8A827B' };
 const STONES = { moraine: ['#8C8279', '#9C948C', '#7A7068'], scree: ['#857D76', '#6E6862'], yellowrock: ['#B9A274', '#A58F63'], snow: ['#87A1C1', '#9CB0CC'], ice: ['#8FBDDF', '#A9CDE8'], blueice: ['#7FAAD3', '#94BBDD'], camp: ['#8C8279', '#9C948C'] };
-function addDetails(batch, lane, n, platform) {
+function addDetails(batch, lane, n, platform, span = DECO) {
   if (platform) {
     // icicles / snow on crevasse lips
-    for (let x = -DECO; x <= DECO; x++) if (hash2(x, n * 5) < 0.35) batch.addBox(x - 0.04 + (hash2(n, x) - 0.5) * 0.6, -0.32, 0.4, 0.07, 0.3, 0.05, '#DCEBF7');
+    for (let x = -span; x <= span; x++) if (hash2(x, n * 5) < 0.35) batch.addBox(x - 0.04 + (hash2(n, x) - 0.5) * 0.6, -0.32, 0.4, 0.07, 0.3, 0.05, '#DCEBF7');
     return;
   }
   const ground = lane.type === 'camp' ? 'camp' : lane.ground;
   const stones = STONES[ground] || STONES.snow;
   const snowy = ['snow', 'ice', 'blueice'].includes(ground);
-  for (let x = -DECO; x <= DECO; x++) {
+  for (let x = -span; x <= span; x++) {
     if (lane.obstacles.has(x)) continue;
     const r = hash2(x * 13, n * 7), r2 = hash2(n * 11, x * 3);
     const ox = x + (r2 - 0.5) * 0.6, oz = (r - 0.5) * 0.6;
@@ -196,6 +196,8 @@ function yetiLaneOf(world) {
 }
 
 export function createView(scene, world, sim, opts = {}) {
+  // how far the ground + scenery extend sideways: DECO on phones, wider on iPad landscape / desktop
+  let SPAN = Math.max(DECO, Math.ceil(opts.getSpan?.() || DECO));
   const reduced = opts.reducedMotion;
   const root = new THREE.Group();
   scene.add(root);
@@ -221,11 +223,11 @@ export function createView(scene, world, sim, opts = {}) {
     const view = { n, lane, group: g, movers: [], pickups: new Map(), extras: {} };
     const platform = isPlatformLane(lane.type);
     const pal = GROUNDS[lane.type === 'camp' ? 'camp' : lane.ground] || GROUNDS.snow;
-    const cols = DECO * 2 + 1;
+    const cols = SPAN * 2 + 1;
     const blocks = new THREE.InstancedMesh(blockGeo, blockMat, cols);
     blocks.receiveShadow = true;
     let i = 0;
-    for (let x = -DECO; x <= DECO; x++) {
+    for (let x = -SPAN; x <= SPAN; x++) {
       let y = -0.17, hex;
       const r = hash2(n, x);
       if (platform) {
@@ -247,16 +249,16 @@ export function createView(scene, world, sim, opts = {}) {
 
     if (platform && lane.type !== 'stream') {
       // crevasse lips: snow edges hanging over the gap
-      const lip = new THREE.Mesh(sgeo(DECO * 2 + 1, 0.1, 0.12), smat('#E8F2FA'));
+      const lip = new THREE.Mesh(sgeo(SPAN * 2 + 1, 0.1, 0.12), smat('#E8F2FA'));
       lip.position.set(0, -0.05, 0.46); g.add(lip);
       const lip2 = lip.clone(); lip2.position.z = -0.46; g.add(lip2);
     }
     if (lane.type === 'stream') {
-      const shine = new THREE.Mesh(sgeo(DECO * 2 + 1, 0.02, 0.08), _shineMat || (_shineMat = new THREE.MeshBasicMaterial({ color: '#E6F3FB', transparent: true, opacity: 0.7 })));
+      const shine = new THREE.Mesh(sgeo(SPAN * 2 + 1, 0.02, 0.08), _shineMat || (_shineMat = new THREE.MeshBasicMaterial({ color: '#E6F3FB', transparent: true, opacity: 0.7 })));
       shine.position.set(0, -0.14, 0.12); g.add(shine); view.extras.shine = shine;
     }
     if (lane.type === 'rope' || lane.type === 'rope_flag') {
-      const rope = new THREE.Mesh(sgeo(DECO * 2 + 1, 0.035, 0.035), smat(n % 2 ? '#D4574E' : '#5B8FD0'));
+      const rope = new THREE.Mesh(sgeo(SPAN * 2 + 1, 0.035, 0.035), smat(n % 2 ? '#D4574E' : '#5B8FD0'));
       rope.position.set(0, 0.07, -0.32); g.add(rope);
     }
     if (lane.type === 'serac') {
@@ -291,14 +293,19 @@ export function createView(scene, world, sim, opts = {}) {
       const sc = 0.85 + hash2(d.x, n) * 0.35;
       place(d.kind, d.x + (hash2(n, d.x) - 0.5) * 0.3, sc, hash2(d.x * 7, n) * Math.PI * 2);
     }
+    // wide screens: keep the valley going past DECO with the same lane's scenery kinds (deterministic per cell)
+    if (SPAN > DECO && lane.deco.length) for (let c = DECO + 1; c <= SPAN; c++) for (const side of [-1, 1]) {
+      const x = side * c;
+      if (hash2(n * 7 + 3, x) < 0.55) { const kind = lane.deco[Math.floor(hash2(x, n * 13) * lane.deco.length)].kind; place(kind, x + (hash2(n, x) - 0.5) * 0.3, 0.85 + hash2(x, n) * 0.35, hash2(x * 7, n) * Math.PI * 2); }
+    }
     // far "valley walls" for depth: big ice towers / rock ribs at the outermost columns
     if (!platform) for (const side of [-1, 1]) {
       if (hash2(n * 3, side) < 0.7) {
         const wall = ['icefall', 'lhotse', 'cwm', 'camp1', 'camp2', 'camp3'].includes(lane.biome) ? 'serac_tall' : lane.biome === 'death_zone' || lane.biome === 'summit' ? 'ice_block_b' : 'boulder_c';
-        place(wall, side * (DECO + 0.2), 1.2 + hash2(n, side * 9) * 0.6, hash2(side, n) * 6.28);
+        place(wall, side * (SPAN + 0.2), 1.2 + hash2(n, side * 9) * 0.6, hash2(side, n) * 6.28);
       }
     }
-    addDetails(batch, lane, n, platform);
+    addDetails(batch, lane, n, platform, SPAN);
     if (lane.obstacles.get(2) === 'snowman') addSnowman(batch, 2);
     if (n === KASS_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
     const yl = yetiLaneOf(world);
@@ -501,7 +508,7 @@ export function createView(scene, world, sim, opts = {}) {
         const mx = moverX(lane, mv.m, t);
         const cx = mx - lane.dir * mv.m.len / 2;
         mv.holder.position.x = cx;
-        const visible = Math.abs(cx) < DECO + 3;
+        const visible = Math.abs(cx) < SPAN + 3;
         mv.holder.visible = visible;
         if (FACES_PLUS_X.has(mv.m.kind)) { mv.mesh.position.y = Math.abs(Math.sin(t * 7 * lane.speed + mv.phase)) * 0.05; mv.mesh.rotation.z = Math.sin(t * 7 * lane.speed + mv.phase) * 0.04; }
         if (mv.m.kind === 'ice_floe') mv.mesh.position.y = Math.sin(t * 2 + mv.phase) * 0.02;
@@ -619,5 +626,8 @@ export function createView(scene, world, sim, opts = {}) {
     player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);
   }
 
-  return { update, onEvents, reset, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, yetiLane: () => yetiLaneOf(world) };
+  // screen size changed (rotation): rebuild lanes at the new width on the next frame
+  function relayout(span) { const s = Math.max(DECO, Math.ceil(span)); if (s === SPAN) return; SPAN = s; for (const v of [...laneViews.values()]) disposeLane(v); }
+
+  return { update, onEvents, reset, relayout, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, yetiLane: () => yetiLaneOf(world) };
 }

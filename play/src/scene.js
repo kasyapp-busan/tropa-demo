@@ -11,9 +11,10 @@ export const CAMERA = {
 };
 
 export function createScene(canvas) {
-  // Perf: high-density phones render at 2× without MSAA (cheaper and still crisp); low-density screens get MSAA.
+  // MSAA everywhere: on Apple's tile-based GPUs (iPhone/iPad) 4× MSAA is nearly free and keeps voxel edges,
+  // ropes and ladder rungs smooth instead of stair-stepped. Native density up to 2×.
   const dpr = window.devicePixelRatio || 1;
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, alpha: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(dpr, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -30,7 +31,9 @@ export function createScene(canvas) {
   scene.add(ambient);
   const sun = new THREE.DirectionalLight(0xFFFDFB, 2.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  // big screens (iPad, desktop) show cells ~1.5× larger: a 2048 shadow map keeps shadow edges crisp there
+  const bigScreen = Math.min(window.screen?.width || 0, window.screen?.height || 0) >= 700;
+  sun.shadow.mapSize.set(bigScreen ? 2048 : 1024, bigScreen ? 2048 : 1024);
   const sc = sun.shadow.camera;
   sc.left = -11; sc.right = 11; sc.top = 11; sc.bottom = -11; sc.near = 1; sc.far = 60;
   sun.shadow.bias = -0.0008;
@@ -38,7 +41,7 @@ export function createScene(canvas) {
   
   scene.add(sun, sun.target);
 
-  let zoom = 1;
+  let zoom = 1, baseHalfW = CAMERA.viewWidth / 2;
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setSize(w, h, false);
@@ -46,6 +49,10 @@ export function createScene(canvas) {
     let viewW = CAMERA.viewWidth;
     let viewH = viewW / aspect;
     if (viewH < CAMERA.minViewHeight) { viewH = CAMERA.minViewHeight; viewW = viewH * aspect; }
+    baseHalfW = viewW / 2;
+    // shadow frustum covers the whole visible area (wide iPad landscape sees ~16 cells across)
+    const ext = Math.max(11, baseHalfW + 4);
+    if (sc.right !== ext) { sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix(); }
     viewW /= zoom; viewH /= zoom;
     camera.left = -viewW / 2; camera.right = viewW / 2;
     camera.top = viewH / 2; camera.bottom = -viewH / 2;
@@ -83,5 +90,7 @@ export function createScene(canvas) {
   }
 
   function setZoom(z) { if (Math.abs(z - zoom) < 0.001) return; zoom = z; resize(); }
-  return { renderer, scene, camera, sun, follow, resize, mood, setZoom, get zoom() { return zoom; } };
+  // half-width (cells) of the world that can ever be on screen at play zoom: camera half-width + sideways follow + tilt margin
+  const worldSpan = () => baseHalfW + 2.2 + 2.5;
+  return { renderer, scene, camera, sun, follow, resize, mood, setZoom, worldSpan, get zoom() { return zoom; } };
 }

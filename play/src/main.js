@@ -32,7 +32,7 @@ function showError(msg) { const el = document.getElementById('error'); el.textCo
 async function boot() {
   const canvas = document.getElementById('game');
   const sceneCtx = createScene(canvas);
-  const { renderer, scene, camera, follow, mood, setZoom } = sceneCtx;
+  const { renderer, scene, camera, follow, mood, setZoom, worldSpan } = sceneCtx;
   let zoomNow = 1;
   const sky = createSky();
   const audio = createAudio();
@@ -74,7 +74,7 @@ async function boot() {
     runCps = checkpointLanes(world);
     if (from) { sim.state.lane = sim.state.maxLane = from.lane; sim.state.x = world.pathAt(from.lane); }
     else if (START_LANE) { sim.state.lane = sim.state.maxLane = START_LANE; sim.state.x = params.has('px') ? parseInt(params.get('px'), 10) : world.pathAt(START_LANE); }
-    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags });
+    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags, getSpan: worldSpan });
     else { view.reset(); view.setWorld(world, sim); }
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
     hud.setRun(sim.state, world);
@@ -127,6 +127,8 @@ async function boot() {
     if (mode !== 'play') return;
     sim.input(dir);
   });
+
+  window.addEventListener('resize', () => view?.relayout(worldSpan())); // iPad rotation: widen/narrow the valley
 
   function togglePause(force) { game.paused = force ?? !game.paused; hud.setPaused(game.paused); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && sim.state.started && sim.state.alive) togglePause(true); });
