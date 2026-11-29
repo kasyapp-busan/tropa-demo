@@ -308,6 +308,34 @@
         padding: 8px 9px;
       }
     }
+
+    /* === One-screen layout (29 Nov): character on top, compact tabbed wardrobe below === */
+    html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+    .app {
+      height: 100vh; height: 100dvh;
+      max-width: 560px;
+      padding: max(8px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
+      gap: 8px;
+    }
+    header { padding: 0 2px; }
+    h1 { font-size: 17px; }
+    .stage-card { flex: 1 1 auto; min-height: 0; }
+    #main-canvas, #main-canvas[style] { height: 100% !important; }
+    .wardrobe-panel { flex: 0 0 auto; padding: 10px; gap: 8px; }
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .tab-btn {
+      padding: 6px 4px; font-size: 11.5px; border-radius: 10px;
+      flex-direction: column; gap: 3px; line-height: 1.1; min-width: 0;
+    }
+    .tab-btn .swatch { width: 12px; height: 12px; border-radius: 4px; }
+    .items { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; grid-auto-rows: 40px; min-height: calc(3 * 40px + 2 * 6px); align-content: start; }
+    .item-btn {
+      justify-content: flex-start; text-align: left; white-space: normal;
+      padding: 6px 8px; font-size: 12px; line-height: 1.15; border-radius: 10px; min-width: 0;
+    }
+    .wardrobe-head { display: flex; justify-content: space-between; align-items: center; }
+    .wardrobe-head .section-label { margin: 0; }
+    @media (min-height: 860px) { .items { grid-auto-rows: 44px; min-height: calc(3 * 44px + 2 * 6px); } }
   </style>
 
   <script type="importmap">
@@ -321,61 +349,24 @@
 <body>
   <main class="app">
     <header>
-      <h1>Арайлым v3 — гардероб</h1>
+      <h1>Арайлым — гардероб</h1>
       <span class="meta" id="model-meta">Загрузка…</span>
     </header>
 
     <div class="error-banner" id="error-banner"></div>
 
     <section class="stage-card">
-      <div class="stage-hint">Потяни, чтобы покрутить</div>
+      <div class="stage-hint">Крути пальцем · нажми — прыжок</div>
       <canvas id="main-canvas"></canvas>
     </section>
 
-    <section class="panel">
-      <div class="section-label">
-        <span>Ракурс и движение</span>
-      </div>
-      <div class="btn-row" id="view-controls">
-        <button class="view-btn" data-snap="front">Спереди</button>
-        <button class="view-btn" data-snap="back">Сзади</button>
-        <button class="view-btn" data-snap="left">Слева</button>
-        <button class="view-btn" data-snap="right">Справа</button>
-        <button class="view-btn active" id="auto-btn">Авто</button>
-        <button class="hop-btn" id="hop-btn">Прыжок</button>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="section-label">
-        <span>Игровой размер (~68 пкс, орто 45° / 35°)</span>
-      </div>
-      <div class="mini-grid">
-        <div class="mini-card">
-          <div class="mini-frame"><canvas class="mini-canvas" id="mini-front" width="92" height="100"></canvas></div>
-          <span class="mini-caption">Спереди</span>
-        </div>
-        <div class="mini-card">
-          <div class="mini-frame"><canvas class="mini-canvas" id="mini-back" width="92" height="100"></canvas></div>
-          <span class="mini-caption">Сзади</span>
-        </div>
-        <div class="mini-card">
-          <div class="mini-frame"><canvas class="mini-canvas" id="mini-left" width="92" height="100"></canvas></div>
-          <span class="mini-caption">Слева</span>
-        </div>
-        <div class="mini-card">
-          <div class="mini-frame"><canvas class="mini-canvas" id="mini-right" width="92" height="100"></canvas></div>
-          <span class="mini-caption">Справа</span>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="section-label">
-        <span>Гардероб</span>
+    <section class="panel wardrobe-panel">
+      <div class="wardrobe-head">
+        <span class="section-label">Гардероб</span>
         <button class="reset-btn" id="reset-btn">По умолчанию</button>
       </div>
-      <div class="wardrobe-list" id="wardrobe-controls"></div>
+      <div class="tabs" id="wardrobe-tabs"></div>
+      <div class="items" id="wardrobe-items"></div>
     </section>
   </main>
 
@@ -753,76 +744,7 @@
       resizeMain();
       window.addEventListener('resize', resizeMain);
 
-      // === FOUR SMALL GAME-SIZE ORTHOGRAPHIC VIEWS (~68 px tall, 45° yaw / 35° pitch) ===
-      const miniViews = [
-        { id: 'mini-front', rotY: 0 },
-        { id: 'mini-back',  rotY: Math.PI },
-        { id: 'mini-left',  rotY: -Math.PI / 2 },
-        { id: 'mini-right', rotY: Math.PI / 2 },
-      ].map((cfg) => ({
-        ...cfg,
-        canvas: document.getElementById(cfg.id),
-        ctx: document.getElementById(cfg.id).getContext('2d'),
-      }));
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const miniBaseW = 92;
-      const miniBaseH = 100;
-      const miniRenderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: true,
-        preserveDrawingBuffer: true,
-      });
-      miniRenderer.setPixelRatio(dpr);
-      miniRenderer.setSize(miniBaseW, miniBaseH, false);
-      miniRenderer.shadowMap.enabled = true;
-      miniRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      miniRenderer.outputColorSpace = THREE.SRGBColorSpace;
-      miniRenderer.setClearColor(0x000000, 0);
-
-      for (const mv of miniViews) {
-        mv.canvas.width = Math.round(miniBaseW * dpr);
-        mv.canvas.height = Math.round(miniBaseH * dpr);
-      }
-
-      const miniScene = new THREE.Scene();
-      createLighting(miniScene, scale);
-      miniScene.add(createSnowTile(scale));
-      const miniPivot = new THREE.Group();
-      const miniCharGroup = new THREE.Group();
-      miniPivot.add(miniCharGroup);
-      miniScene.add(miniPivot);
-
-      const frustumH = 31.5 * scale;
-      const aspect = miniBaseW / miniBaseH;
-      const frustumW = frustumH * aspect;
-      const miniCamera = new THREE.OrthographicCamera(
-        -frustumW / 2, frustumW / 2,
-        frustumH / 2, -frustumH / 2,
-        0.5, 160 * scale
-      );
-      const yawRad = THREE.MathUtils.degToRad(45);
-      const pitchRad = THREE.MathUtils.degToRad(35);
-      const dist = 54 * scale;
-      const targetY = 9.8 * scale;
-      miniCamera.position.set(
-        Math.sin(yawRad) * Math.cos(pitchRad) * dist,
-        targetY + Math.sin(pitchRad) * dist,
-        Math.cos(yawRad) * Math.cos(pitchRad) * dist
-      );
-      miniCamera.lookAt(0, targetY, 0);
-
       let mainMesh = null;
-      let miniMesh = null;
-
-      function renderMinis() {
-        for (const mv of miniViews) {
-          miniPivot.rotation.y = mv.rotY;
-          miniRenderer.render(miniScene, miniCamera);
-          mv.ctx.clearRect(0, 0, mv.canvas.width, mv.canvas.height);
-          mv.ctx.drawImage(miniRenderer.domElement, 0, 0, mv.canvas.width, mv.canvas.height);
-        }
-      }
 
       function rebuildCharacter() {
         const voxelGrid = compositeOutfit(body, outfits, itemsById, selection);
@@ -832,90 +754,79 @@
           mainCharGroup.remove(mainMesh);
           mainMesh.geometry.dispose();
         }
-        if (miniMesh) {
-          miniCharGroup.remove(miniMesh);
-          miniMesh.geometry.dispose();
-        }
 
         mainMesh = new THREE.Mesh(geom, voxelMaterial);
         mainMesh.castShadow = true;
         mainMesh.receiveShadow = false;
         mainCharGroup.add(mainMesh);
 
-        miniMesh = new THREE.Mesh(geom, voxelMaterial);
-        miniMesh.castShadow = true;
-        miniMesh.receiveShadow = false;
-        miniCharGroup.add(miniMesh);
 
         document.getElementById('model-meta').textContent =
           `${body.size.join('×')} · ${voxelGrid.size} вокс.`;
 
-        renderMinis();
       }
 
-      // === WARDROBE UI ===
-      const wardrobeContainer = document.getElementById('wardrobe-controls');
-      const slotButtons = new Map();
+      // === WARDROBE UI: category tabs + one grid of items (fits one screen) ===
+      const TAB_TITLES = { outer: 'Куртка', pants: 'Брюки', shoes: 'Обувь', head: 'Голова', ears: 'Уши', neck: 'Шарф', jewelry: 'Украшения', bag: 'Сумка' };
+      const tabsEl = document.getElementById('wardrobe-tabs');
+      const itemsEl = document.getElementById('wardrobe-items');
+      const slotsShown = SLOT_META.filter((m) => (outfits.slots[m.key] || []).length > 1);
+      let activeSlot = slotsShown[0] ? slotsShown[0].key : null;
+      const tabButtons = new Map();
 
-      function syncWardrobeUI() {
-        for (const [slotKey, btns] of slotButtons.entries()) {
-          for (const btn of btns) {
-            btn.classList.toggle('active', btn.dataset.item === selection[slotKey]);
-          }
+      function swatchFor(itemId) {
+        const sw = document.createElement('span');
+        sw.className = 'swatch';
+        if (itemId === 'none') sw.classList.add('none-swatch');
+        else {
+          const item = itemsById.get(itemId);
+          sw.style.backgroundColor = ITEM_SWATCH[itemId] || (item ? Object.values(item.colors)[0] : '#CCCCCC');
         }
+        return sw;
+      }
+      function labelFor(meta, itemId) {
+        if (itemId === 'none') return meta.noneLabel;
+        const item = itemsById.get(itemId);
+        return (item && item.label_ru) || itemId;
       }
 
-      for (const meta of SLOT_META) {
-        const itemIds = outfits.slots[meta.key] || [];
-        const row = document.createElement('div');
-        row.className = 'slot-row';
-
-        const title = document.createElement('div');
-        title.className = 'slot-title';
-        title.textContent = meta.title;
-
-        const chipRow = document.createElement('div');
-        chipRow.className = 'chip-row';
-
-        const btns = [];
-        for (const itemId of itemIds) {
+      function renderItems() {
+        itemsEl.textContent = '';
+        const meta = SLOT_META.find((m) => m.key === activeSlot);
+        if (!meta) return;
+        for (const itemId of outfits.slots[meta.key] || []) {
           const btn = document.createElement('button');
-          btn.className = 'chip-btn';
-          btn.dataset.slot = meta.key;
-          btn.dataset.item = itemId;
-
-          const swatch = document.createElement('span');
-          swatch.className = 'swatch';
-          if (itemId === 'none') {
-            swatch.classList.add('none-swatch');
-          } else {
-            const item = itemsById.get(itemId);
-            const fallbackHex = item ? Object.values(item.colors)[0] : '#CCCCCC';
-            swatch.style.backgroundColor = ITEM_SWATCH[itemId] || fallbackHex;
-          }
-
+          btn.className = 'item-btn' + (selection[meta.key] === itemId ? ' active' : '');
           const label = document.createElement('span');
-          if (itemId === 'none') {
-            label.textContent = meta.noneLabel;
-          } else {
-            const item = itemsById.get(itemId);
-            label.textContent = (item && item.label_ru) || itemId;
-          }
-
-          btn.append(swatch, label);
+          label.textContent = labelFor(meta, itemId);
+          btn.append(swatchFor(itemId), label);
           btn.addEventListener('click', () => {
             selection[meta.key] = itemId;
             syncWardrobeUI();
             rebuildCharacter();
           });
-
-          chipRow.appendChild(btn);
-          btns.push(btn);
+          itemsEl.appendChild(btn);
         }
+      }
 
-        slotButtons.set(meta.key, btns);
-        row.append(title, chipRow);
-        wardrobeContainer.appendChild(row);
+      function syncWardrobeUI() {
+        for (const [key, btn] of tabButtons) {
+          btn.classList.toggle('active', key === activeSlot);
+          const old = btn.querySelector('.swatch');
+          if (old) old.replaceWith(swatchFor(selection[key] || 'none'));
+        }
+        renderItems();
+      }
+
+      for (const meta of slotsShown) {
+        const btn = document.createElement('button');
+        btn.className = 'tab-btn';
+        const t = document.createElement('span');
+        t.textContent = TAB_TITLES[meta.key] || meta.title;
+        btn.append(swatchFor(selection[meta.key] || 'none'), t);
+        btn.addEventListener('click', () => { activeSlot = meta.key; syncWardrobeUI(); });
+        tabButtons.set(meta.key, btn);
+        tabsEl.appendChild(btn);
       }
 
       document.getElementById('reset-btn').addEventListener('click', () => {
@@ -927,81 +838,47 @@
       syncWardrobeUI();
       rebuildCharacter();
 
-      // === ROTATION, SNAP & DRAG CONTROLS ===
-      const SNAP_ANGLES = {
-        front: 0,
-        back: Math.PI,
-        left: Math.PI / 2,
-        right: -Math.PI / 2,
-      };
-
-      let autoRotate = true;
+      // === ROTATION: always spinning; drag to spin with inertia; tap to hop ===
+      const SNAP_ANGLES = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 };
+      const AUTO_SPEED = 0.45;          // rad/s
+      const RESUME_AFTER_MS = 2500;     // idle time before auto-spin resumes
       let currentYaw = 0.42;
-      let snapAnim = null;
+      let yawVel = 0;                   // rad/s from flicks
       let isDragging = false;
-      let lastPointerX = 0;
+      let lastPointerX = 0, lastMoveT = 0, downX = 0, downT = 0, lastTouchT = -1e9;
+      let autoRotate = true;
       if (params.get('view') && params.get('view') in SNAP_ANGLES) {
-        autoRotate = false;
         currentYaw = SNAP_ANGLES[params.get('view')];
-      } else if (zoomMode === 'face') {
-        autoRotate = false;
-        currentYaw = 0;
+        autoRotate = false; lastTouchT = Infinity;  // fixed view for screenshots
+      } else if (zoomMode) {
+        currentYaw = 0; autoRotate = false; lastTouchT = Infinity;
       }
-
-      const autoBtn = document.getElementById('auto-btn');
-      const snapBtns = Array.from(document.querySelectorAll('[data-snap]'));
-
-      function setActiveSnapUI(activeName) {
-        for (const b of snapBtns) {
-          b.classList.toggle('active', b.dataset.snap === activeName);
-        }
-        autoBtn.classList.toggle('active', autoRotate);
-      }
-
-      function shortestAngleDelta(from, to) {
-        let diff = (to - from + Math.PI) % (Math.PI * 2) - Math.PI;
-        if (diff < -Math.PI) diff += Math.PI * 2;
-        return diff;
-      }
-
-      for (const btn of snapBtns) {
-        btn.addEventListener('click', () => {
-          const name = btn.dataset.snap;
-          const target = SNAP_ANGLES[name];
-          autoRotate = false;
-          snapAnim = {
-            start: performance.now(),
-            duration: 240,
-            from: currentYaw,
-            delta: shortestAngleDelta(currentYaw, target),
-          };
-          setActiveSnapUI(name);
-        });
-      }
-
-      autoBtn.addEventListener('click', () => {
-        autoRotate = !autoRotate;
-        snapAnim = null;
-        setActiveSnapUI(null);
-      });
 
       mainCanvas.addEventListener('pointerdown', (e) => {
         isDragging = true;
-        autoRotate = false;
-        snapAnim = null;
-        lastPointerX = e.clientX;
+        yawVel = 0;
+        lastPointerX = downX = e.clientX;
+        lastMoveT = downT = performance.now();
         mainCanvas.setPointerCapture(e.pointerId);
-        setActiveSnapUI(null);
       });
-
       mainCanvas.addEventListener('pointermove', (e) => {
         if (!isDragging) return;
+        const now = performance.now();
         const dx = e.clientX - lastPointerX;
-        lastPointerX = e.clientX;
+        const dt = Math.max(1, now - lastMoveT) / 1000;
         currentYaw += dx * 0.012;
+        yawVel = 0.7 * yawVel + 0.3 * (dx * 0.012 / dt);
+        lastPointerX = e.clientX; lastMoveT = now;
       });
-
-      const endDrag = () => { isDragging = false; };
+      const endDrag = (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+        const now = performance.now();
+        if (now - lastMoveT > 80) yawVel = 0;           // held still before release: no fling
+        if (Math.abs(e.clientX - downX) < 6 && now - downT < 300) { yawVel = 0; triggerHop(); }
+        lastTouchT = now;
+        autoRotate = false;
+      };
       mainCanvas.addEventListener('pointerup', endDrag);
       mainCanvas.addEventListener('pointercancel', endDrag);
 
@@ -1017,7 +894,6 @@
         puffStart = -1;
       }
 
-      document.getElementById('hop-btn').addEventListener('click', triggerHop);
 
       function applyHopTransform(targetGroup, now) {
         if (hopStart < 0) {
@@ -1092,11 +968,9 @@
           mainRenderer.render(mainScene, mainCamera);
         },
         setYaw(rad) {
-          autoRotate = false;
-          snapAnim = null;
+          autoRotate = false; lastTouchT = Infinity; yawVel = 0;
           currentYaw = rad;
           mainPivot.rotation.y = currentYaw;
-          setActiveSnapUI(null);
           mainRenderer.render(mainScene, mainCamera);
         },
         getState() {
@@ -1111,24 +985,22 @@
         const dt = Math.min(0.05, (now - lastTime) / 1000);
         lastTime = now;
 
-        if (snapAnim) {
-          const t = Math.min(1, (now - snapAnim.start) / snapAnim.duration);
-          currentYaw = snapAnim.from + snapAnim.delta * easeOutCubic(t);
-          if (t >= 1) snapAnim = null;
-        } else if (autoRotate && !isDragging) {
-          currentYaw += dt * 0.45;
+        if (!isDragging) {
+          if (Math.abs(yawVel) > 0.02) {
+            currentYaw += yawVel * dt;
+            yawVel *= Math.pow(0.04, dt);              // smooth fling decay
+          } else if (autoRotate || now - lastTouchT > RESUME_AFTER_MS) {
+            autoRotate = true;
+            currentYaw += dt * AUTO_SPEED;
+          }
         }
 
         mainPivot.rotation.y = currentYaw;
 
         const hopActive = applyHopTransform(mainCharGroup, now);
-        applyHopTransform(miniCharGroup, now);
         updatePuffs(now);
 
         mainRenderer.render(mainScene, mainCamera);
-        if (hopActive) {
-          renderMinis();
-        }
       }
 
       requestAnimationFrame(animate);
