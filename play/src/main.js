@@ -1,0 +1,182 @@
+// «Тропа» — entry point: title → play → results loop; wires world, sim, view, input, HUD, audio, save.
+import { createScene } from './scene.js';
+import { createPlayer } from './player.js';
+import { dailySeed } from './rng.js';
+import { createWorld, altitudeAt, biomeAt } from './world.js';
+import { createSim } from './sim.js';
+import { createView } from './view.js';
+import { createInput } from './input.js';
+import { createBot } from './bot.js';
+import { loadProps } from './props.js';
+import { createHud } from './hud.js';
+import { createSky } from './sky.js';
+import { createShell } from './shell.js';
+import { createAudio } from './audio.js';
+import { save } from './save.js';
+import { botAltitude, laneForAltitude, KASS_BEST_LANE } from './personal.js';
+
+const params = new URLSearchParams(location.search);
+const DEBUG = params.get('debug') === '1';
+const AUTOPLAY = params.get('autoplay');
+const NOGATE = params.get('nogate') === '1';
+const START_LANE = parseInt(params.get('lane') || '0', 10);
+const SKIP_TITLE = !!AUTOPLAY || params.get('play') === '1';
+const STEP = 1 / 60;
+
+function showError(msg) { const el = document.getElementById('error'); el.textContent = msg; el.style.display = 'block'; }
+
+async function boot() {
+  const canvas = document.getElementById('game');
+  const sceneCtx = createScene(canvas);
+  const { renderer, scene, camera, follow, mood, setZoom } = sceneCtx;
+  let zoomNow = 1;
+  const sky = createSky();
+  const audio = createAudio();
+  let reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !save.get().settings.motion;
+  audio.setEnabled(save.get().settings.sound);
+  const onSky = (key) => { sky.set(key); mood(key, sky.colors(key).hor); document.body.classList.toggle('night', key === 'night' || key === 'dusk'); };
+  onSky('day');
+
+  await loadProps('./assets/props/');
+  const player = await createPlayer('./assets/voxel/', save.get().outfit);
+  player.setCharacter(save.get().character);
+
+  let world, sim, view, bot, mode = 'title', snapCam = true, runCounted = false;
+  const hud = createHud({ onPause: () => togglePause() });
+  const flags = () => {
+    const d = save.get(); const list = [];
+    if (d.best > 4) list.push({ lane: d.best, label: 'Твой рекорд', color: '#C84664', side: -1 });
+    list.push({ lane: KASS_BEST_LANE, label: 'Касс', color: '#5B8FD0', side: 1 });
+    const ba = botAltitude(); if (ba) list.push({ lane: laneForAltitude(ba), label: 'Экспедиция сегодня', color: '#F2C872', side: -1 });
+    return list;
+  };
+
+  function newRun() {
+    const d = save.get();
+    const seed = params.get('seed') || (d.mode === 'daily' ? dailySeed() : 'free-' + Date.now());
+    world = createWorld(seed, { nogate: NOGATE });
+    sim = createSim(world);
+    if (START_LANE) { sim.state.lane = sim.state.maxLane = START_LANE; sim.state.x = world.pathAt(START_LANE); }
+    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags });
+    else { view.reset(); view.setWorld(world, sim); }
+    bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
+    hud.setRun(sim.state, world);
+    game.runs++; snapCam = true; runCounted = false;
+  }
+
+  const game = { runs: 0, fps: 0, frames: 0, paused: false, get mode() { return mode; }, get state() { return sim?.state; }, get world() { return world; } };
+  window.__game = game;
+
+  const shell = createShell({
+    wardrobe: player.wardrobe,
+    onStart: () => { audio.unlock(); startPlay(); },
+    onOutfit: (o) => player.setOutfit(o),
+    onCharacter: (c) => player.setCharacter(c),
+    onSettings: (st) => { audio.setEnabled(st.sound); reducedMotion = !st.motion; },
+    sfx: (n) => { audio.unlock(); audio.play(n); },
+  });
+
+  function startPlay() { if (mode !== 'play') { if (mode === 'results') newRun(); mode = 'play'; document.body.classList.add('playing'); } }
+  function endRun() {
+    const s = sim.state; const d = save.get();
+    const newBest = s.maxLane > d.best;
+    const patch = { tokens: d.tokens + s.tokens, litter: d.litter + s.litter, runs: d.runs + 1 };
+    if (newBest) patch.best = s.maxLane;
+    if (d.mode === 'daily') { const k = new Date().toDateString(); patch.bestDaily = { ...d.bestDaily, [k]: Math.max(d.bestDaily[k] || 0, s.maxLane) }; }
+    save.set(patch);
+    mode = 'results'; document.body.classList.remove('playing');
+    setTimeout(() => shell.results({ maxLane: s.maxLane, cause: s.cause, tokens: s.tokens, litter: s.litter, newBest, summited: s.summited }), s.cause === 'gate' ? 2600 : 900);
+  }
+
+  newRun();
+  if (SKIP_TITLE) startPlay(); else shell.title();
+  // screenshot/debug hooks for shell screens
+  const scr = params.get('screen');
+  if (scr === 'results') { mode = 'results'; shell.results({ maxLane: 231, cause: 'hit:yak', tokens: 7, litter: 2, newBest: true, summited: false }); }
+  if (scr === 'tent') shell.tent();
+  if (scr === 'bag') { save.set({ tokens: Math.max(save.get().tokens, 40) }); shell.bag(); }
+
+  createInput(canvas, (dir) => {
+    audio.unlock();
+    if (game.paused || shell.visible()) return;
+    if (mode === 'title') { shell.hide(); startPlay(); }
+    if (mode !== 'play') return;
+    sim.input(dir);
+  });
+
+  function togglePause(force) { game.paused = force ?? !game.paused; hud.setPaused(game.paused); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && sim.state.started && sim.state.alive) togglePause(true); });
+
+  // sim events → audio
+  function sound(events) {
+    for (const e of events) {
+      if (e.type === 'land') audio.play(e.riding ? 'ladder' : 'step', e.ground);
+      if (e.type === 'bump') audio.play(e.gate ? 'gate' : 'bump');
+      if (e.type === 'pickup') audio.play(e.kind === 'token_flag' ? 'token' : e.kind === 'tea_thermos' ? 'tea' : 'litter');
+      if (e.type === 'shield') audio.play('shield');
+      if (e.type === 'gust') audio.play('gust');
+      if (e.type === 'vulture_warn') audio.play('vulture');
+      if (e.type === 'summit') audio.play('summit');
+      if (e.type === 'progress' && biomeAt(e.lane).from === e.lane) audio.play('camp');
+      if (e.type === 'death') {
+        const c = e.cause;
+        if (c === 'gate' || c === 'summit') continue;
+        audio.play(c === 'stream' ? 'splash' : c === 'crevasse' || c === 'swept' || c === 'wind' ? 'fall' : c === 'serac' ? 'avalanche' : c === 'vulture' ? 'vulture' : 'hit');
+      }
+    }
+  }
+
+  const dbg = document.getElementById('debug');
+  if (DEBUG) dbg.style.display = 'block';
+
+  let acc = 0, last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0;
+  function update(dt) {
+    if (game.paused) return;
+    if (mode === 'play') {
+      if (bot) { const d = bot.decide(dt); if (d) sim.input(d); }
+      sim.step(dt);
+    } else {
+      sim.state.t += dt; // keep the world moving behind menus
+    }
+    const events = sim.drain();
+    view.onEvents(events);
+    hud.onEvents(events, sim.state, world);
+    sound(events);
+    if (mode === 'play' && !sim.state.alive && !runCounted) { runCounted = true; if (bot) { setTimeout(() => { newRun(); }, 1200); } else endRun(); }
+    player.update(dt);
+    // ambient: yak bells when a yak lane is close
+    bellT -= dt;
+    if (bellT <= 0) { bellT = 1.2 + Math.random() * 1.5; const l = world.getLane(sim.state.lane + 1); if (l.type === 'yaks' || world.getLane(sim.state.lane).type === 'yaks') audio.play('yakbell'); }
+  }
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    acc += dt;
+    while (acc >= STEP) { update(STEP); acc -= STEP; }
+    const v = view.update(game.paused ? 0 : dt, sim.state.t);
+    // menus: frame her higher on screen, closer, facing us so the outfit shows
+    const menu = mode !== 'play' && shell.visible();
+    const tentOpen = menu && document.querySelector('#shell .tent');
+    const zTarget = menu ? (tentOpen ? 1.75 : 1.22) : 1;
+    zoomNow += (zTarget - zoomNow) * Math.min(1, dt * 5); setZoom(zoomNow);
+    if (menu && sim.state.alive) sim.state.facing = 'down';
+    const zOff = menu ? (tentOpen ? 2.3 : 1.25) : 0;
+    if (snapCam) { camX = v.x; camZ = -v.laneF + zOff; snapCam = false; }
+    camX += (v.x - camX) * Math.min(1, dt * 4);
+    camZ += (-v.laneF + zOff - camZ) * Math.min(1, dt * 6);
+    const sh = reducedMotion ? { x: 0, z: 0 } : v.shake;
+    follow(camX + sh.x, camZ + sh.z, 1);
+    renderer.render(scene, camera);
+    hud.update(sim.state, world);
+    sky.progress(Math.min(1, sim.state.maxLane / 600));
+    audio.setWind(Math.min(0.5, 0.08 + sim.state.lane / 900));
+    game.frames++; fpsT += dt; fpsN++;
+    if (fpsT >= 0.5) {
+      game.fps = Math.round(fpsN / fpsT); fpsT = 0; fpsN = 0;
+      if (DEBUG) dbg.textContent = `${game.fps} fps · lane ${sim.state.lane} · ${altitudeAt(sim.state.maxLane)} м · ${biomeAt(sim.state.lane).id} · calls ${renderer.info.render.calls}`;
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+boot().catch((e) => { console.error(e); showError('Ошибка запуска: ' + e.message); });

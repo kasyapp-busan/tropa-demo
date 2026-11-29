@@ -1,0 +1,292 @@
+// Pure, deterministic world model: the South Col route on Mount Everest, lane by lane.
+// No three.js here so it can be unit-tested in node and used by the fairness solver and bots.
+import { makeRng, hashSeed } from './rng.js';
+
+export const COLS = 4;            // playable columns −4..4
+export const DECO = 8;            // decorative columns out to ±8
+export const WRAP = 26;           // moving things wrap over x ∈ [−13, 13)
+export const BASE_ALT = 5364;
+export const SUMMIT_ALT = 8848;
+export const SUMMIT_LANE = 600;
+export const M_PER_LANE = (SUMMIT_ALT - BASE_ALT) / SUMMIT_LANE; // ≈ 5.8 m
+export const FLAG_6650_LANE = Math.round((6650 - BASE_ALT) / M_PER_LANE); // 222
+export const SUMMIT_OPEN = new Date(2026, 11, 31); // 31 Dec 2026 (local)
+
+export function altitudeAt(lane) {
+  return Math.round(BASE_ALT + Math.max(0, Math.min(lane, SUMMIT_LANE)) * M_PER_LANE);
+}
+
+// Route on the mountain. Camps are checkpoint lanes (safe, wide, tents).
+export const BIOMES = [
+  { id: 'base_camp', name: 'Базовый лагерь', from: -8, to: 45, sky: 'day', ground: 'moraine' },
+  { id: 'icefall', name: 'Ледопад Кхумбу', from: 46, to: 120, sky: 'dawn', ground: 'ice' },
+  { id: 'camp1', name: 'Лагерь I', from: 121, to: 124, sky: 'day', ground: 'snow', camp: true },
+  { id: 'cwm', name: 'Западный цирк', from: 125, to: 180, sky: 'day', ground: 'snow' },
+  { id: 'camp2', name: 'Лагерь II', from: 181, to: 184, sky: 'day', ground: 'moraine', camp: true },
+  { id: 'lhotse', name: 'Стена Лхоцзе', from: 185, to: 312, sky: 'day', ground: 'blueice' },
+  { id: 'camp3', name: 'Лагерь III', from: 313, to: 316, sky: 'late', ground: 'snow', camp: true },
+  { id: 'yellow_band', name: 'Жёлтый пояс', from: 317, to: 445, sky: 'late', ground: 'yellowrock' },
+  { id: 'south_col', name: 'Южное седло', from: 446, to: 450, sky: 'dusk', ground: 'scree', camp: true },
+  { id: 'death_zone', name: 'Зона смерти', from: 451, to: 599, sky: 'night', ground: 'snow' },
+  { id: 'summit', name: 'Вершина', from: 600, to: 640, sky: 'sunrise', ground: 'snow', camp: true },
+];
+export const GATE_LANE = 450; // last South Col lane; above it opens on 31 Dec
+
+export function biomeAt(lane) {
+  for (const b of BIOMES) if (lane >= b.from && lane <= b.to) return b;
+  return lane < 0 ? BIOMES[0] : BIOMES[BIOMES.length - 1];
+}
+
+// Difficulty 0..1 grows along the route (and a little inside each biome).
+function difficulty(lane) {
+  return Math.max(0, Math.min(1, lane / 420));
+}
+
+// Lane recipes per biome: [type, weight, params]
+const RECIPES = {
+  base_camp: [['safe', 4], ['yaks', 3], ['porters', 2], ['trekkers', 2], ['stream', 2]],
+  icefall: [['safe_ice', 3], ['crevasse', 4], ['serac', 2], ['sherpas', 1]],
+  cwm: [['safe', 3], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1]],
+  lhotse: [['rope', 3], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1]],
+  yellow_band: [['rope', 2], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
+  death_zone: [['safe', 3], ['headlamps', 2], ['serac', 2], ['wind', 2], ['rope', 3]],
+};
+const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind']);
+const PLATFORM = new Set(['stream', 'crevasse', 'crevasse_wide']);
+export const isPlatformLane = (t) => PLATFORM.has(t);
+
+function weightedPick(rng, list) {
+  let total = 0;
+  for (const [, w] of list) total += w;
+  let r = rng.next() * total;
+  for (const item of list) { r -= item[1]; if (r <= 0) return item; }
+  return list[list.length - 1];
+}
+
+const wrapX = (x) => ((((x + WRAP / 2) % WRAP) + WRAP) % WRAP) - WRAP / 2;
+
+// ---------- lane generation ----------
+export function createWorld(seed, opts = {}) {
+  const lanes = new Map();
+  const baseSeed = typeof seed === 'number' ? seed : hashSeed(String(seed));
+  const now = opts.now || new Date();
+  const summitOpen = opts.nogate || now >= SUMMIT_OPEN;
+  // Guaranteed walkable column per safe lane (random walk) so static props never wall you in.
+  const pathCol = new Map();
+  function pathAt(lane) {
+    if (lane <= 0) return 0;
+    if (pathCol.has(lane)) return pathCol.get(lane);
+    const prev = pathAt(lane - 1);
+    const r = makeRng(baseSeed ^ Math.imul(lane, 2654435761));
+    const next = Math.max(-COLS + 1, Math.min(COLS - 1, prev + r.int(-1, 1)));
+    pathCol.set(lane, next);
+    return next;
+  }
+
+  function typeFor(lane, rng, biome) {
+    if (biome.camp) return 'camp';
+    if (lane <= 2) return 'safe';
+    if (lane === FLAG_6650_LANE) return 'rope_flag';
+    const recipe = RECIPES[biome.id] || RECIPES.base_camp;
+    // Never 4 deadly lanes in a row; after 2 deadly in a row, raise safe odds.
+    const prev1 = lane > 0 ? getLane(lane - 1).type : 'safe';
+    const prev2 = lane > 1 ? getLane(lane - 2).type : 'safe';
+    const prev3 = lane > 2 ? getLane(lane - 3).type : 'safe';
+    let [type] = weightedPick(rng, recipe);
+    // Runs of the same moving type read like real traffic ("roads").
+    if (DEADLY.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
+    // Hard cap: never 4 hazard lanes in a row (applied last so nothing overrides it).
+    if (DEADLY.has(type) && DEADLY.has(prev1) && DEADLY.has(prev2) && DEADLY.has(prev3)) type = recipe.find(([t]) => !DEADLY.has(t))?.[0] || 'safe';
+    return type;
+  }
+
+  function makeMovers(lane, type, rng, d) {
+    const dir = rng.chance(0.5) ? 1 : -1;
+    const spec = {
+      yaks:        { kinds: ['yak', 'yak_light'], len: 1.5, gap: [2.5, 5.5], speed: [0.9, 1.6], group: [1, 3] },
+      porters:     { kinds: ['porter'], len: 0.7, gap: [1.6, 3.6], speed: [0.7, 1.1], group: [1, 4] },
+      trekkers:    { kinds: ['trekker_a', 'trekker_b', 'trekker_c'], len: 0.6, gap: [0.25, 0.4], speed: [0.65, 0.95], group: [3, 5], queue: true },
+      sherpas:     { kinds: ['sherpa'], len: 0.7, gap: [4, 8], speed: [2.2, 3.2], group: [1, 1] },
+      climbers:    { kinds: ['trekker_a', 'trekker_b', 'trekker_c', 'sherpa'], len: 0.6, gap: [0.3, 0.5], speed: [0.6, 0.95], group: [2, 4], queue: true },
+      headlamps:   { kinds: ['climber_night'], len: 0.6, gap: [0.3, 0.5], speed: [0.55, 0.85], group: [2, 4], queue: true },
+      falling_ice: { kinds: ['ice_chunk'], len: 0.8, gap: [3.5, 7], speed: [2.6, 4.0], group: [1, 2] },
+      falling_rock:{ kinds: ['rock_chunk'], len: 0.7, gap: [3.5, 7], speed: [2.4, 3.6], group: [1, 2] },
+      stream:      { kinds: ['ice_floe'], len: 1.6, gap: [1.2, 2.2], speed: [0.75, 1.3], group: [1, 1], platform: true },
+      crevasse:    { kinds: ['ladder_short', 'ladder'], len: 2.0, gap: [1.4, 2.6], speed: [0.7, 1.2], group: [1, 1], platform: true },
+      crevasse_wide:{ kinds: ['ladder'], len: 3.0, gap: [1.8, 3.0], speed: [0.65, 1.0], group: [1, 1], platform: true },
+    }[type];
+    if (!spec) return null;
+    const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d); // gentle at Base Camp, brisk up high
+    if (spec.platform) {
+      // Even spacing so a ladder/floe always comes by soon (fairness)
+      const kind0 = rng.pick(spec.kinds);
+      const len = kind0 === 'ladder_short' ? 2.0 : kind0 === 'ladder' ? 3.0 : spec.len;
+      const gap = rng.range(spec.gap[0], spec.gap[1]) * (1 - 0.2 * d);
+      const count = Math.max(2, Math.floor(WRAP / (len + gap)));
+      const spacing = WRAP / count;
+      const x0 = rng.range(-WRAP / 2, WRAP / 2);
+      const movers = [];
+      for (let i = 0; i < count; i++) movers.push({ x0: x0 + i * spacing, len, kind: kind0 });
+      return { dir, speed, movers, platform: true };
+    }
+    const movers = [];
+    let x = rng.range(-WRAP / 2, WRAP / 2);
+    const placed = [];
+    let guard = 0;
+    while (guard++ < 40) {
+      const g = rng.int(spec.group[0], spec.group[1]);
+      for (let i = 0; i < g; i++) {
+        const kind = rng.pick(spec.kinds);
+        const len = kind === 'ladder_short' ? 2.0 : kind === 'ladder' ? 3.0 : spec.len;
+        movers.push({ x0: x, len, kind });
+        placed.push(len);
+        x += len + (spec.queue ? rng.range(spec.gap[0], spec.gap[1]) : 0.25);
+      }
+      x += spec.queue ? rng.range(2.8, 4.4) * (1.2 - 0.25 * d) : rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d);
+      const used = x - movers[0].x0;
+      if (used > WRAP - 3) break;
+    }
+    // trim anything overlapping the wrap seam
+    const start = movers[0].x0;
+    const kept = movers.filter((m) => m.x0 + m.len - start <= WRAP - (spec.platform ? 1.2 : 2.2));
+    return { dir, speed, movers: kept, platform: !!spec.platform };
+  }
+
+  function getLane(n) {
+    if (lanes.has(n)) return lanes.get(n);
+    const rng = makeRng(baseSeed ^ Math.imul(n + 7919, 2246822519));
+    const biome = biomeAt(n);
+    const d = difficulty(n);
+    const lane = { n, biome: biome.id, alt: altitudeAt(n), ground: biome.ground, sky: biome.sky, obstacles: new Map(), pickups: new Map(), deco: [], special: null };
+    lanes.set(n, lane); // set early: typeFor reads previous lanes only
+    let type = typeFor(n, rng, biome);
+    if (!summitOpen && n > GATE_LANE) type = 'gate_closed';
+    lane.type = type;
+
+    const moving = makeMovers(n, type, rng, d);
+    if (moving) Object.assign(lane, moving);
+
+    if (type === 'serac') {
+      // A serac collapse sweeps the lane fast; telegraphed by a warning flag + rumble.
+      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d);
+      lane.phase = rng.range(0, lane.period);
+      lane.warn = 1.25;        // seconds of warning before the sweep
+      lane.sweepSpeed = 14;    // cells/s
+      lane.dir = rng.chance(0.5) ? 1 : -1;
+    }
+    if (type === 'wind') {
+      lane.period = rng.range(3.5, 5.5);
+      lane.phase = rng.range(0, lane.period);
+      lane.gust = 1.1;           // seconds a gust blows
+      lane.warn = 0.9;
+      lane.dir = rng.chance(0.5) ? 1 : -1;
+    }
+
+    // Static obstacles on safe-ish lanes, never on the guaranteed path column.
+    const staticKinds = {
+      safe: biome.id === 'base_camp' ? ['tent_orange', 'tent_yellow', 'boulder_a', 'boulder_b', 'gear_barrel', 'oxygen_stack', 'mani_stone', 'prayer_pole']
+        : biome.id === 'death_zone' ? ['boulder_a', 'boulder_c', 'oxygen_stack'] : ['boulder_a', 'boulder_b', 'gear_barrel', 'ice_block_a'],
+      safe_ice: ['ice_block_a', 'ice_block_b', 'serac_tall', 'ice_block_a'],
+      safe_rock: ['boulder_a', 'boulder_b', 'boulder_c'],
+      rope: ['rope_anchor', 'ice_block_a', 'boulder_c'],
+      rope_flag: ['rope_anchor', 'ice_block_a'],
+      camp: biome.id === 'south_col' ? ['tent_orange', 'tent_yellow', 'oxygen_stack', 'boulder_c'] : ['tent_orange', 'tent_yellow', 'tent_mess', 'gear_barrel', 'oxygen_stack', 'puja_chorten'],
+    }[type];
+    const path = pathAt(n);
+    if (staticKinds) {
+      const density = type === 'camp' ? 0.32 : 0.18 + 0.12 * d;
+      for (let c = -COLS; c <= COLS; c++) {
+        if (c === path || n <= 0 || (n <= 1 && Math.abs(c) <= 1)) continue;
+        if (rng.chance(density)) {
+          const kind = rng.pick(staticKinds);
+          if (kind === 'tent_mess') { if (c < COLS && c + 1 !== path && !lane.obstacles.has(c)) { lane.obstacles.set(c, kind); lane.obstacles.set(c + 1, 'tent_mess_tail'); c++; } continue; }
+          lane.obstacles.set(c, kind);
+        }
+      }
+      // pickups: tokens on free cells, occasional tea and litter
+      for (let c = -COLS; c <= COLS; c++) {
+        if (lane.obstacles.has(c)) continue;
+        if (rng.chance(0.06)) lane.pickups.set(c, 'token_flag');
+        else if (rng.chance(0.012)) lane.pickups.set(c, 'tea_thermos');
+        else if (rng.chance(0.02) && n > 3) lane.pickups.set(c, 'litter');
+      }
+    }
+    if (type === 'rope_flag') lane.special = 'flag_6650';
+    if (n === 3) lane.special = 'dog';
+    if (n === SUMMIT_LANE) lane.special = 'summit';
+    if (type === 'gate_closed' && n === GATE_LANE + 1) lane.special = 'gate';
+
+    // Decorative columns beyond the playable area: always blocked visually (mountain walls)
+    for (let c = COLS + 1; c <= DECO; c++) {
+      for (const side of [-1, 1]) {
+        if (rng.chance(0.55)) lane.deco.push({ x: side * c, kind: rng.pick(decoFor(biome.id, type)) });
+      }
+    }
+    return lane;
+  }
+
+  return { getLane, pathAt, summitOpen, seed: baseSeed };
+}
+
+function decoFor(biome, type) {
+  if (biome === 'base_camp') return ['boulder_a', 'boulder_b', 'boulder_c', 'tent_orange', 'tent_yellow', 'prayer_pole', 'mani_stone'];
+  if (biome === 'icefall' || biome === 'lhotse') return ['ice_block_a', 'ice_block_b', 'serac_tall', 'serac_tall'];
+  if (biome === 'yellow_band') return ['boulder_a', 'boulder_c', 'ice_block_b'];
+  return ['boulder_a', 'boulder_b', 'ice_block_a', 'serac_tall'];
+}
+
+// ---------- dynamic queries (time-based, analytic) ----------
+export function moverX(lane, m, t) {
+  return wrapX(m.x0 + lane.dir * lane.speed * t);
+}
+
+// Deadly overlap with moving things at column-float x (player half-width 0.32)
+export function hazardAt(lane, x, t) {
+  if (!lane) return null;
+  const half = 0.30;
+  if (lane.movers && !lane.platform) {
+    for (const m of lane.movers) {
+      const mx = moverX(lane, m, t);
+      // mover spans [mx, mx+len) in its travel direction
+      const a = lane.dir > 0 ? mx - m.len : mx;
+      const b = lane.dir > 0 ? mx : mx + m.len;
+      if (x + half > a + 0.08 && x - half < b - 0.08) return m.kind;
+    }
+  }
+  if (lane.type === 'serac') {
+    const s = seracState(lane, t);
+    if (s.sweeping && Math.abs(x - s.x) < 1.1) return 'serac';
+  }
+  return null;
+}
+
+// Platform under x (for crevasse ladders / ice floes); returns the mover or null.
+export function platformAt(lane, x, t) {
+  if (!lane || !lane.platform) return null;
+  for (const m of lane.movers) {
+    const mx = moverX(lane, m, t);
+    const a = lane.dir > 0 ? mx - m.len : mx;
+    const b = lane.dir > 0 ? mx : mx + m.len;
+    if (x >= a - 0.12 && x <= b + 0.12) return m;
+  }
+  return null;
+}
+
+export function seracState(lane, t) {
+  const p = ((t + lane.phase) % lane.period + lane.period) % lane.period;
+  const sweepDur = (WRAP + 4) / lane.sweepSpeed;
+  const warnStart = lane.period - lane.warn - sweepDur;
+  const warning = p >= warnStart && p < warnStart + lane.warn;
+  const sweeping = p >= warnStart + lane.warn;
+  const sp = p - (warnStart + lane.warn);
+  const x = lane.dir > 0 ? -WRAP / 2 - 2 + sp * lane.sweepSpeed : WRAP / 2 + 2 - sp * lane.sweepSpeed;
+  return { warning, sweeping, x, phase: p };
+}
+
+export function windState(lane, t) {
+  const p = ((t + lane.phase) % lane.period + lane.period) % lane.period;
+  const gustStart = lane.period - lane.gust;
+  return { warning: p >= gustStart - lane.warn && p < gustStart, blowing: p >= gustStart, dir: lane.dir };
+}
+
+export const isDeadlyType = (t) => DEADLY.has(t);

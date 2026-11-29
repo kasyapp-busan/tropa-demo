@@ -1,0 +1,162 @@
+[
+  {
+    "id": "yak",
+    "file": "yak.json",
+    "nameRu": "Як с грузом"
+  },
+  {
+    "id": "yak_light",
+    "file": "yak_light.json",
+    "nameRu": "Пёстрый як налегке"
+  },
+  {
+    "id": "porter",
+    "file": "porter.json",
+    "nameRu": "Носильщик с корзиной доко"
+  },
+  {
+    "id": "sherpa",
+    "file": "sherpa.json",
+    "nameRu": "Шерпа-альпинист"
+  },
+  {
+    "id": "trekker_a",
+    "file": "trekker_a.json",
+    "nameRu": "Трекер в оранжевой куртке"
+  },
+  {
+    "id": "trekker_b",
+    "file": "trekker_b.json",
+    "nameRu": "Трекер в лаймовой куртке"
+  },
+  {
+    "id": "trekker_c",
+    "file": "trekker_c.json",
+    "nameRu": "Трекер в малиновой куртке"
+  },
+  {
+    "id": "dog",
+    "file": "dog.json",
+    "nameRu": "Пушистый пёс базового лагеря"
+  },
+  {
+    "id": "lammergeier",
+    "file": "lammergeier.json",
+    "nameRu": "Бородач в полёте"
+  },
+  {
+    "id": "tent_orange",
+    "file": "tent_orange.json",
+    "nameRu": "Оранжевая экспедиционная палатка"
+  },
+  {
+    "id": "tent_yellow",
+    "file": "tent_yellow.json",
+    "nameRu": "Жёлтая экспедиционная палатка"
+  },
+  {
+    "id": "tent_mess",
+    "file": "tent_mess.json",
+    "nameRu": "Большая палатка-столовая"
+  },
+  {
+    "id": "puja_chorten",
+    "file": "puja_chorten.json",
+    "nameRu": "Каменный алтарь пуджи и чортен"
+  },
+  {
+    "id": "prayer_pole",
+    "file": "prayer_pole.json",
+    "nameRu": "Шест с молитвенными флажками"
+  },
+  {
+    "id": "boulder_a",
+    "file": "boulder_a.json",
+    "nameRu": "Моренный валун со снегом (А)"
+  },
+  {
+    "id": "boulder_b",
+    "file": "boulder_b.json",
+    "nameRu": "Остроконечный валун со снегом (Б)"
+  },
+  {
+    "id": "boulder_c",
+    "file": "boulder_c.json",
+    "nameRu": "Двойной моренный валун (В)"
+  },
+  {
+    "id": "mani_stone",
+    "file": "mani_stone.json",
+    "nameRu": "Камень мани с резной надписью"
+  },
+  {
+    "id": "ice_block_a",
+    "file": "ice_block_a.json",
+    "nameRu": "Глыба ледникового льда (А)"
+  },
+  {
+    "id": "ice_block_b",
+    "file": "ice_block_b.json",
+    "nameRu": "Скошенная ледяная глыба (Б)"
+  },
+  {
+    "id": "serac_tall",
+    "file": "serac_tall.json",
+    "nameRu": "Высокий ледяной серак"
+  },
+  {
+    "id": "ladder",
+    "file": "ladder.json",
+    "nameRu": "Длинная алюминиевая лестница"
+  },
+  {
+    "id": "ladder_short",
+    "file": "ladder_short.json",
+    "nameRu": "Короткая алюминиевая лестница"
+  },
+  {
+    "id": "ice_floe",
+    "file": "ice_floe.json",
+    "nameRu": "Плывущая льдина"
+  },
+  {
+    "id": "oxygen_stack",
+    "file": "oxygen_stack.json",
+    "nameRu": "Связка кислородных баллонов"
+  },
+  {
+    "id": "gear_barrel",
+    "file": "gear_barrel.json",
+    "nameRu": "Синяя экспедиционная бочка"
+  },
+  {
+    "id": "rope_anchor",
+    "file": "rope_anchor.json",
+    "nameRu": "Снежный якорь с перильной верёвкой"
+  },
+  {
+    "id": "flag_6650",
+    "file": "flag_6650.json",
+    "nameRu": "Винный вымпел экспедиции"
+  },
+  {
+    "id": "summit_tripod",
+    "file": "summit_tripod.json",
+    "nameRu": "Тренога на вершине Эвереста"
+  },
+  {
+    "id": "token_flag",
+    "file": "token_flag.json",
+    "nameRu": "Жетон с молитвенными флажками"
+  },
+  {
+    "id": "tea_thermos",
+    "file": "tea_thermos.json",
+    "nameRu": "Термос с горячим чаем"
+  },
+  {
+    "id": "litter",
+    "file": "litter.json",
+    "nameRu": "Мусор на тропе"
+  }
+]
