@@ -2,7 +2,7 @@
 import { createScene } from './scene.js';
 import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
-import { createWorld, altitudeAt, biomeAt } from './world.js';
+import { createWorld, altitudeAt, biomeAt, checkpointLanes } from './world.js';
 import { createSim } from './sim.js';
 import { createView, SIGNS } from './view.js';
 import { createInput } from './input.js';
@@ -53,12 +53,24 @@ async function boot() {
     return list;
   };
 
-  function newRun() {
+  // checkpoints: saved per mode; the daily one only counts for today's route
+  let runSeed = null, runCps = [];
+  function currentCheckpoint() {
     const d = save.get();
-    const seed = params.get('seed') || (d.mode === 'daily' ? dailySeed() : 'free-' + Date.now());
+    if (!d.settings.checkpoints) return null;
+    const cp = d.checkpoints?.[d.mode];
+    if (!cp || (d.mode === 'daily' && cp.seed !== dailySeed())) return null;
+    return cp;
+  }
+  function newRun(from = null) {
+    const d = save.get();
+    const seed = from?.seed || params.get('seed') || (d.mode === 'daily' ? dailySeed() : 'free-' + Date.now());
+    runSeed = seed;
     world = createWorld(seed, { nogate: NOGATE });
     sim = createSim(world);
-    if (START_LANE) { sim.state.lane = sim.state.maxLane = START_LANE; sim.state.x = params.has('px') ? parseInt(params.get('px'), 10) : world.pathAt(START_LANE); }
+    runCps = checkpointLanes(world);
+    if (from) { sim.state.lane = sim.state.maxLane = from.lane; sim.state.x = world.pathAt(from.lane); }
+    else if (START_LANE) { sim.state.lane = sim.state.maxLane = START_LANE; sim.state.x = params.has('px') ? parseInt(params.get('px'), 10) : world.pathAt(START_LANE); }
     if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags });
     else { view.reset(); view.setWorld(world, sim); }
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
@@ -74,14 +86,15 @@ async function boot() {
     eggs,
     onEgg: (id) => { audio.unlock(); eggs.found(id); view.egg(id); },
     wardrobe: player.wardrobe,
-    onStart: () => { audio.unlock(); startPlay(); },
+    onStart: (fromCheckpoint) => { audio.unlock(); startPlay(fromCheckpoint ? currentCheckpoint() : null); },
+    checkpoint: currentCheckpoint,
     onOutfit: (o) => player.setOutfit(o),
     onCharacter: (c) => player.setCharacter(c),
     onSettings: (st) => { audio.setEnabled(st.sound); reducedMotion = !st.motion; },
     sfx: (n) => { audio.unlock(); audio.play(n); },
   });
 
-  function startPlay() { if (mode !== 'play') { if (mode === 'results') newRun(); mode = 'play'; document.body.classList.add('playing'); } }
+  function startPlay(from = null) { if (mode !== 'play') { if (mode === 'results' || from) newRun(from); mode = 'play'; document.body.classList.add('playing'); } }
   function endRun() {
     const s = sim.state; const d = save.get();
     const newBest = s.maxLane > d.best;
@@ -93,8 +106,9 @@ async function boot() {
     setTimeout(() => shell.results({ maxLane: s.maxLane, cause: s.cause, tokens: s.tokens, litter: s.litter, newBest, summited: s.summited }), s.cause === 'gate' ? 2600 : 900);
   }
 
+  if (params.get('cp')) { const d = save.get(); save.set({ settings: { ...d.settings, checkpoints: true }, checkpoints: { ...d.checkpoints, [d.mode]: { seed: d.mode === 'daily' ? dailySeed() : 'free-test', lane: 181, name: 'Лагерь II' } } }); }
   newRun();
-  if (SKIP_TITLE) startPlay(); else shell.title();
+  if (params.get('resume')) { shell.hide(); startPlay(currentCheckpoint()); } else if (SKIP_TITLE) startPlay(); else shell.title();
   // screenshot/debug hooks for shell screens
   const scr = params.get('screen');
   if (scr === 'results') { mode = 'results'; shell.results({ maxLane: 231, cause: 'hit:yak', tokens: 7, litter: 2, newBest: true, summited: false }); }
@@ -125,6 +139,21 @@ async function boot() {
       if (e.type === 'bump' && e.prop === 'snowman') hit('snowman');
       if (e.type === 'progress' && e.lane === KASS_BEST_LANE) hit('kass');
       if (e.type === 'land') { const yl = view.yetiLane(); if (yl && Math.abs(e.lane - yl) <= 1 && e.x <= -2) hit('yeti'); }
+    }
+  }
+
+  // sim events → checkpoint saves
+  function checkCheckpoints(events) {
+    if (mode !== 'play' || bot || !save.get().settings.checkpoints) return;
+    for (const e of events) {
+      if (e.type !== 'progress') continue;
+      const cp = runCps.find((c) => c.lane === e.lane);
+      if (!cp) continue;
+      const d = save.get(), old = d.checkpoints?.[d.mode];
+      if (old && old.seed === runSeed && old.lane >= cp.lane) continue;
+      save.set({ checkpoints: { ...d.checkpoints, [d.mode]: { seed: runSeed, lane: cp.lane, name: cp.name } } });
+      setTimeout(() => hud.toast(`Чекпоинт · ${cp.name}`, 'теперь можно начать отсюда', 2200), 1600); // after the place-name toast
+      audio.play('unlock');
     }
   }
 
@@ -165,6 +194,7 @@ async function boot() {
     hud.onEvents(events, sim.state, world);
     sound(events);
     checkEggs(events);
+    checkCheckpoints(events);
     if (mode === 'play' && !sim.state.alive && !runCounted) { runCounted = true; if (bot) { setTimeout(() => { newRun(); }, 1200); } else endRun(); }
     player.update(dt);
     // ambient: yak bells when a yak lane is close

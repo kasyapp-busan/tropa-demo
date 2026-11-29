@@ -15,7 +15,7 @@ const CHARACTERS = [
 const SLOT_TITLES = { outer: 'Куртка', pants: 'Брюки', shoes: 'Обувь', head: 'Голова', ears: 'Уши', neck: 'Шарф', bag: 'Сумка' };
 const NONE_LABEL = { outer: 'Без куртки', pants: 'Без брюк', shoes: 'Босиком', head: 'Без банданы', ears: 'Без наушников', neck: 'Без шарфа', bag: 'Без сумки' };
 
-export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettings, sfx, eggs, onEgg }) {
+export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettings, sfx, eggs, onEgg, checkpoint }) {
   let logoTaps = 0, logoT = 0;
   const root = document.createElement('div');
   root.id = 'shell';
@@ -53,6 +53,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
         ${bot ? `<div class="bot-line">Экспедиция сегодня: <b>${fmt(bot)} м</b></div>` : ''}
         <div class="best">Рекорд: <b>${fmt(altitudeAt(d.best))} м</b></div>
         <div class="tap">Нажми, чтобы идти</div>
+        ${checkpoint?.() ? `<div class="cp-row"><button data-a="cp" class="primary">▶ С чекпоинта: ${checkpoint().name}</button></div>` : ''}
         <div class="title-buttons">
           <button data-a="tent">⛺ Палатка</button>
           <button data-a="bag">🎒 Рюкзак <i>${d.tokens}</i></button>
@@ -73,6 +74,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
         if (logoTaps >= 5) { logoTaps = 0; logo.classList.add('love'); onEgg?.('logo'); } else sfx?.('ui');
         return;
       }
+      if (a === 'cp') { e.stopPropagation(); sfx?.('ui'); hide(); onStart(true); return; }
       if (a) { e.stopPropagation(); sfx?.('ui'); if (a === 'tent') tent(); if (a === 'bag') bag(); if (a === 'gift') gift(); if (a === 'settings') settings(); if (a === 'mode') { save.set({ mode: save.get().mode === 'daily' ? 'free' : 'daily' }); title(); } return; }
       hide(); onStart();
     });
@@ -83,6 +85,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
     const d = save.get();
     const alt = altitudeAt(run.maxLane);
     const isBest = run.newBest;
+    const cp = checkpoint?.();
     const biome = biomeAt(run.maxLane);
     root.innerHTML = `
       <div class="screen results">
@@ -101,7 +104,8 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
           <div class="fact">${factFor(biome.id, run.maxLane)}</div>
         </div>
         <div class="results-buttons">
-          <button data-a="again" class="primary">Ещё раз</button>
+          ${cp ? `<button data-a="cp" class="primary wide">▶ С чекпоинта: ${cp.name}</button>` : ''}
+          <button data-a="again" ${cp ? '' : 'class="primary"'}>${cp ? 'С начала' : 'Ещё раз'}</button>
           <button data-a="tent">⛺ Палатка</button>
           <button data-a="home">Главная</button>
         </div>
@@ -111,6 +115,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'tent') { sfx?.('ui'); tent(); return; }
       if (a === 'home') { sfx?.('ui'); title(); return; }
+      if (a === 'cp' || (!a && cp)) { hide(); onStart(true); return; }
       if (a === 'again' || !a) { hide(); onStart(); }
     });
   }
@@ -216,6 +221,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
       <div class="bag-title">Настройки</div>
       <label class="toggle"><span>Звук</span><input type="checkbox" data-k="sound" ${s.sound ? 'checked' : ''}></label>
       <label class="toggle"><span>Тряска и вспышки</span><input type="checkbox" data-k="motion" ${s.motion ? 'checked' : ''}></label>
+      <label class="toggle"><span>Чекпоинты<small>можно продолжить с последнего лагеря</small></span><input type="checkbox" data-k="checkpoints" ${s.checkpoints ? 'checked' : ''}></label>
       ${eggsBlock()}
       <div class="results-buttons"><button data-a="close" class="primary">Готово</button></div></div></div>`;
     root.className = 'on';

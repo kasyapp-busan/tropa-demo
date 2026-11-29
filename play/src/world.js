@@ -32,6 +32,21 @@ export const BIOMES = [
 ];
 export const GATE_LANE = 450; // last South Col lane; above it opens on 31 Dec
 
+// Optional checkpoints (settings toggle): camps + a few midpoints. Each resolves to the first calm lane
+// at/after its target on the current route, so a restart never drops her into traffic.
+export const CHECKPOINTS = [
+  { at: 46, name: 'Ледопад Кхумбу' }, { at: 121, name: 'Лагерь I' }, { at: 181, name: 'Лагерь II' },
+  { at: 222, name: 'Отметка 6 650 м' }, { at: 313, name: 'Лагерь III' }, { at: 380, name: 'Жёлтый пояс' },
+  { at: 446, name: 'Южное седло' }, { at: 523, name: 'Балкон' },
+];
+export function checkpointLanes(world) {
+  return CHECKPOINTS.map((c) => {
+    let lane = c.at;
+    for (let k = c.at; k < c.at + 15; k++) { const t = world.getLane(k).type; if (!DEADLY.has(t) && t !== 'gate_closed') { lane = k; break; } }
+    return { ...c, lane };
+  });
+}
+
 export function biomeAt(lane) {
   for (const b of BIOMES) if (lane >= b.from && lane <= b.to) return b;
   return lane < 0 ? BIOMES[0] : BIOMES[BIOMES.length - 1];

@@ -9,7 +9,8 @@ const DEFAULTS = {
   unlocked: [],            // wardrobe item ids / character ids unlocked beyond defaults
   outfit: null,            // selection overrides
   character: 'arailym',
-  settings: { sound: true, motion: true },
+  settings: { sound: true, motion: true, checkpoints: false },
+  checkpoints: {},         // mode → { seed, lane, name } (only used when settings.checkpoints is on)
   lastGift: 0,             // timestamp of the last free gift
   lastMorningGift: '',     // date string of the last morning gift
   mode: 'daily',           // 'daily' | 'free'
