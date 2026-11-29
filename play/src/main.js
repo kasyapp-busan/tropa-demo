@@ -7,7 +7,7 @@ import { createSim } from './sim.js';
 import { createView, SIGNS } from './view.js';
 import { createInput } from './input.js';
 import { createBot } from './bot.js';
-import { loadProps } from './props.js';
+import { loadProps, prewarmProps } from './props.js';
 import { createHud } from './hud.js';
 import { createSky } from './sky.js';
 import { createShell } from './shell.js';
@@ -24,6 +24,8 @@ const NOGATE = params.get('nogate') === '1';
 const START_LANE = parseInt(params.get('lane') || '0', 10);
 const SKIP_TITLE = !!AUTOPLAY || params.get('play') === '1';
 const STEP = 1 / 60;
+const PERF = params.get('perf') === '1';
+const pf = { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 };
 
 function showError(msg) { const el = document.getElementById('error'); el.textContent = msg; el.style.display = 'block'; }
 
@@ -40,6 +42,7 @@ async function boot() {
   onSky('day');
 
   await loadProps('./assets/props/');
+  prewarmProps();
   const player = await createPlayer('./assets/voxel/', save.get().outfit);
   player.setCharacter(save.get().character);
 
@@ -205,8 +208,11 @@ async function boot() {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     acc += dt;
+    const p0 = performance.now();
     while (acc >= STEP) { update(STEP); acc -= STEP; }
+    const p1 = performance.now();
     const v = view.update(game.paused ? 0 : dt, sim.state.t);
+    const p2 = performance.now();
     // menus: frame her higher on screen, closer, facing us so the outfit shows
     const menu = mode !== 'play' && shell.visible();
     const tentOpen = menu && document.querySelector('#shell .tent');
@@ -220,6 +226,10 @@ async function boot() {
     const sh = reducedMotion ? { x: 0, z: 0 } : v.shake;
     follow(camX + sh.x, camZ + sh.z, 1);
     renderer.render(scene, camera);
+    if (PERF) {
+      const p3 = performance.now(); pf.upd += p1 - p0; pf.view += p2 - p1; pf.render += p3 - p2; pf.n++; pf.worst = Math.max(pf.worst, p3 - p0); pf.calls += renderer.info.render.calls; pf.tris += renderer.info.render.triangles;
+      if (pf.n === 120) { const vp = view.perf; console.warn(`PERF upd ${(pf.upd / pf.n).toFixed(2)} view ${(pf.view / pf.n).toFixed(2)} render ${(pf.render / pf.n).toFixed(2)} worst ${pf.worst.toFixed(1)} calls ${(pf.calls / pf.n).toFixed(0)} tris ${(pf.tris / pf.n / 1000).toFixed(0)}k builds ${vp.builds} avgBuild ${(vp.buildMs / Math.max(1, vp.builds)).toFixed(2)} maxBuild ${vp.buildMax.toFixed(1)} geos ${renderer.info.memory.geometries} progs ${renderer.info.programs.length}`); Object.assign(pf, { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 }); Object.assign(vp, { builds: 0, buildMs: 0, buildMax: 0 }); }
+    }
     hud.update(sim.state, world);
     sky.progress(Math.min(1, sim.state.maxLane / 600));
     audio.setWind(Math.min(0.5, 0.08 + sim.state.lane / 900));

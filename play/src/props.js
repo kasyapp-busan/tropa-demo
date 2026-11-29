@@ -87,6 +87,9 @@ export function getPropGeometry(kind) {
   return entry;
 }
 
+// Build every procedural prop up front (at load) so the first encounter on the trail never stalls a hop.
+export function prewarmProps() { for (const k of Object.keys(FALLBACK)) getPropGeometry(k); }
+
 export function makePropMesh(kind) {
   const e = getPropGeometry(kind);
   if (!e) return null;

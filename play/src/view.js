@@ -64,10 +64,16 @@ export const SIGNS = new Map([
   [600, { text: 'Вершина · 8 848 м', side: 1, color: '#F2C872', big: true }],
 ]);
 
+// Shared box geometries / materials for small static pieces (created once, never per lane)
+const _geo = new Map(), _mat = new Map();
+function sgeo(w, h, d) { const k = `${w},${h},${d}`; let g = _geo.get(k); if (!g) { g = new THREE.BoxGeometry(w, h, d); g.userData.shared = true; _geo.set(k, g); } return g; }
+function smat(hex) { let m = _mat.get(hex); if (!m) { m = new THREE.MeshLambertMaterial({ color: hex }); _mat.set(hex, m); } return m; }
+let _shineMat = null;
+
 function signPost(text, x, color = '#F4F1EA', big = false) {
   const grp = new THREE.Group();
-  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, 0.05), new THREE.MeshLambertMaterial({ color: '#8C6A4A' })); pole.position.y = 0.65;
-  const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.26, 0.03), new THREE.MeshLambertMaterial({ color })); cloth.position.set(0.23, 1.12, 0);
+  const pole = new THREE.Mesh(sgeo(0.05, 1.3, 0.05), smat('#8C6A4A')); pole.position.y = 0.65;
+  const cloth = new THREE.Mesh(sgeo(0.42, 0.26, 0.03), smat(color)); cloth.position.set(0.23, 1.12, 0);
   grp.add(pole, cloth);
   const cv = document.createElement('canvas'); cv.width = big ? 512 : 320; cv.height = 64;
   const cx = cv.getContext('2d'); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.92)'; cx.beginPath(); cx.roundRect(2, 6, cv.width - 4, 52, 14); cx.fill();
@@ -201,7 +207,14 @@ export function createView(scene, world, sim, opts = {}) {
   const m4 = new THREE.Matrix4();
 
   // ---------- lane construction ----------
+  const perf = { builds: 0, buildMs: 0, buildMax: 0 };
   function buildLane(n) {
+    const t0 = performance.now();
+    const res = buildLaneInner(n);
+    const dtb = performance.now() - t0; perf.builds++; perf.buildMs += dtb; perf.buildMax = Math.max(perf.buildMax, dtb);
+    return res;
+  }
+  function buildLaneInner(n) {
     const lane = world.getLane(n);
     const g = new THREE.Group();
     g.position.z = -n;
@@ -234,29 +247,31 @@ export function createView(scene, world, sim, opts = {}) {
 
     if (platform && lane.type !== 'stream') {
       // crevasse lips: snow edges hanging over the gap
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(DECO * 2 + 1, 0.1, 0.12), new THREE.MeshLambertMaterial({ color: '#E8F2FA' }));
+      const lip = new THREE.Mesh(sgeo(DECO * 2 + 1, 0.1, 0.12), smat('#E8F2FA'));
       lip.position.set(0, -0.05, 0.46); g.add(lip);
       const lip2 = lip.clone(); lip2.position.z = -0.46; g.add(lip2);
     }
     if (lane.type === 'stream') {
-      const shine = new THREE.Mesh(new THREE.BoxGeometry(DECO * 2 + 1, 0.02, 0.08), new THREE.MeshBasicMaterial({ color: '#E6F3FB', transparent: true, opacity: 0.7 }));
+      const shine = new THREE.Mesh(sgeo(DECO * 2 + 1, 0.02, 0.08), _shineMat || (_shineMat = new THREE.MeshBasicMaterial({ color: '#E6F3FB', transparent: true, opacity: 0.7 })));
       shine.position.set(0, -0.14, 0.12); g.add(shine); view.extras.shine = shine;
     }
     if (lane.type === 'rope' || lane.type === 'rope_flag') {
-      const rope = new THREE.Mesh(new THREE.BoxGeometry(DECO * 2 + 1, 0.035, 0.035), new THREE.MeshLambertMaterial({ color: n % 2 ? '#D4574E' : '#5B8FD0' }));
+      const rope = new THREE.Mesh(sgeo(DECO * 2 + 1, 0.035, 0.035), smat(n % 2 ? '#D4574E' : '#5B8FD0'));
       rope.position.set(0, 0.07, -0.32); g.add(rope);
     }
     if (lane.type === 'serac') {
-      const mk = (x) => { const pole = new THREE.Group(); const p = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.1, 0.06), new THREE.MeshLambertMaterial({ color: '#F4F1EA' })); p.position.y = 0.55; const f = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.03), new THREE.MeshLambertMaterial({ color: '#F4F1EA' })); f.position.set(0.17 * Math.sign(-x), 0.98, 0); pole.add(p, f); pole.position.set(x, 0, -0.38); g.add(pole); return f; };
+      const flagMat = new THREE.MeshLambertMaterial({ color: '#F4F1EA' }); view.extras.flagMat = flagMat;
+      const mk = (x) => { const pole = new THREE.Group(); const p = new THREE.Mesh(sgeo(0.06, 1.1, 0.06), smat('#F4F1EA')); p.position.y = 0.55; const f = new THREE.Mesh(sgeo(0.32, 0.2, 0.03), flagMat); f.position.set(0.17 * Math.sign(-x), 0.98, 0); pole.add(p, f); pole.position.set(x, 0, -0.38); g.add(pole); return f; };
       view.extras.flags = [mk(-COLS - 0.75), mk(COLS + 0.75)];
       const avalanche = new THREE.Group();
       const core = makePropMesh('serac_tall'); if (core) { core.scale.set(1.1, 0.75, 0.9); avalanche.add(core); }
-      for (let k = 0; k < 10; k++) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), new THREE.MeshLambertMaterial({ color: '#FFFFFF' })); p.position.set((k % 5 - 2) * 0.3, 0.2 + (k > 4 ? 0.45 : 0), (k % 3 - 1) * 0.3); avalanche.add(p); }
+      for (let k = 0; k < 10; k++) { const p = new THREE.Mesh(sgeo(0.28, 0.28, 0.28), smat('#FFFFFF')); p.position.set((k % 5 - 2) * 0.3, 0.2 + (k > 4 ? 0.45 : 0), (k % 3 - 1) * 0.3); avalanche.add(p); }
       avalanche.visible = false; g.add(avalanche); view.extras.avalanche = avalanche;
     }
     if (lane.type === 'wind') {
       const streaks = [];
-      for (let k = 0; k < 14; k++) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.03), new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0 })); s.position.set((k / 14) * 17 - 8.5, 0.2 + (k % 4) * 0.25, (k % 3 - 1) * 0.3); g.add(s); streaks.push(s); }
+      const streakMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0 }); view.extras.streakMat = streakMat;
+      for (let k = 0; k < 14; k++) { const s = new THREE.Mesh(sgeo(0.5, 0.03, 0.03), streakMat); s.position.set((k / 14) * 17 - 8.5, 0.2 + (k % 4) * 0.25, (k % 3 - 1) * 0.3); g.add(s); streaks.push(s); }
       view.extras.streaks = streaks;
     }
 
@@ -344,7 +359,8 @@ export function createView(scene, world, sim, opts = {}) {
 
   function disposeLane(view) {
     root.remove(view.group);
-    view.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh && o.geometry && o.geometry !== blockGeo && !o.userData.shared) o.geometry.dispose(); if (o.isSprite && o.material.map && o.userData.ownTex) { o.material.map.dispose(); o.material.dispose(); } });
+    view.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh && o.geometry && o.geometry !== blockGeo && !o.userData.shared && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isSprite && o.material.map && o.userData.ownTex) { o.material.map.dispose(); o.material.dispose(); } });
+    view.extras.flagMat?.dispose(); view.extras.streakMat?.dispose();
     laneViews.delete(view.n);
   }
 
@@ -372,11 +388,15 @@ export function createView(scene, world, sim, opts = {}) {
   const prints = [];
   const printGeo = new THREE.BoxGeometry(0.1, 0.01, 0.14);
   const printMat = new THREE.MeshBasicMaterial({ color: '#B8C7DA', transparent: true, opacity: 0.55 });
+  let printSide = 0;
   function footprint(x, z) {
-    const p = new THREE.Mesh(printGeo, printMat.clone());
-    p.position.set(x + (prints.length % 2 ? 0.08 : -0.08), 0.005, z + 0.1);
-    root.add(p); prints.push({ p, t: 0 });
-    if (prints.length > 40) { const o = prints.shift(); root.remove(o.p); }
+    // pooled: reuse the oldest print once 40 exist (no new meshes/materials per step)
+    let o;
+    if (prints.length >= 40) { o = prints.shift(); o.p.visible = true; }
+    else { o = { p: new THREE.Mesh(printGeo, printMat.clone()) }; root.add(o.p); }
+    printSide ^= 1;
+    o.p.position.set(x + (printSide ? 0.08 : -0.08), 0.005, z + 0.1); o.t = 0; o.p.material.opacity = 0.55;
+    prints.push(o);
   }
 
   // lammergeier (swoop on death by vulture, and a warning shadow)
@@ -488,7 +508,8 @@ export function createView(scene, world, sim, opts = {}) {
       }
       if (lane.type === 'serac') {
         const st = seracState(lane, t);
-        for (const f of v.extras.flags) { f.material.color.set(st.warning || st.sweeping ? '#D4574E' : '#F4F1EA'); f.rotation.y = st.warning ? Math.sin(t * 30) * 0.5 : 0; }
+        v.extras.flagMat.color.set(st.warning || st.sweeping ? '#D4574E' : '#F4F1EA');
+        for (const f of v.extras.flags) f.rotation.y = st.warning ? Math.sin(t * 30) * 0.5 : 0;
         const av = v.extras.avalanche;
         av.visible = st.sweeping; if (st.sweeping) { av.position.x = st.x; av.rotation.z = Math.sin(t * 20) * 0.05; }
         if (st.warning && Math.abs(v.n - laneF) < 3) shake(0.04);
@@ -496,8 +517,7 @@ export function createView(scene, world, sim, opts = {}) {
       if (lane.type === 'wind') {
         const w = windState(lane, t);
         for (const [i, st] of v.extras.streaks.entries()) {
-          const on = w.warning ? 0.35 : w.blowing ? 0.85 : 0;
-          st.material.opacity += (on - st.material.opacity) * 0.2;
+          if (i === 0) { const on = w.warning ? 0.35 : w.blowing ? 0.85 : 0; const sm = v.extras.streakMat; sm.opacity += (on - sm.opacity) * 0.2; }
           st.position.x += w.dir * dt * (w.blowing ? 14 : 5) * (0.7 + (i % 3) * 0.2);
           if (st.position.x > 9) st.position.x = -9; if (st.position.x < -9) st.position.x = 9;
         }
@@ -599,5 +619,5 @@ export function createView(scene, world, sim, opts = {}) {
     player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);
   }
 
-  return { update, onEvents, reset, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, yetiLane: () => yetiLaneOf(world) };
+  return { update, onEvents, reset, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, yetiLane: () => yetiLaneOf(world) };
 }

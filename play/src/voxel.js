@@ -119,32 +119,72 @@ export function compositeOutfit(body, outfits, itemsById, selection) {
     return grid;
   }
 
-// Greedy-free face culling mesh. voxelSize scales voxels to world units; model origin = centre of feet.
+// Greedy face mesh: exposed faces of the same colour and direction are merged into big quads.
+// Looks identical to one-quad-per-voxel-face (flat colour × per-direction shade) at a fraction of
+// the triangles. voxelSize scales voxels to world units; model origin = centre of feet.
 export function buildVoxelGeometry(voxelGrid, voxelSize = 1) {
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, minY = Infinity;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const { x, y, z } of voxelGrid.values()) {
     if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
     if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-    if (y < minY) minY = y;
-  }
-  const ox = -(minX + maxX + 1) / 2, oz = -(minZ + maxZ + 1) / 2, oy = -minY;
-  const positions = [], normals = [], colors = [], indices = [];
-  const c = new THREE.Color();
-  let v = 0;
-  for (const { x, y, z, hex } of voxelGrid.values()) {
-    for (const f of FACE_DEFS) {
-      if (voxelGrid.has(`${x + f.dir[0]},${y + f.dir[1]},${z + f.dir[2]}`)) continue;
-      c.set(hex).multiplyScalar(f.shade);
-      for (const [cx, cy, cz] of f.corners) {
-        positions.push((x + cx + ox) * voxelSize, (y + cy + oy) * voxelSize, (z + cz + oz) * voxelSize);
-        normals.push(f.dir[0], f.dir[1], f.dir[2]);
-        colors.push(c.r, c.g, c.b);
-      }
-      indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
-      v += 4;
-    }
   }
   const g = new THREE.BufferGeometry();
+  if (minX === Infinity) return g;
+  const ox = -(minX + maxX + 1) / 2, oz = -(minZ + maxZ + 1) / 2, oy = -minY;
+  const dims = [maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1];
+  const [sx, sy] = dims;
+  const dense = new Uint16Array(dims[0] * dims[1] * dims[2]);
+  const hexes = [null], hexIdx = new Map();
+  for (const { x, y, z, hex } of voxelGrid.values()) {
+    let ci = hexIdx.get(hex);
+    if (ci === undefined) { ci = hexes.length; hexes.push(hex); hexIdx.set(hex, ci); }
+    dense[(x - minX) + sx * ((y - minY) + sy * (z - minZ))] = ci;
+  }
+  const at = (p) => (p[0] < 0 || p[1] < 0 || p[2] < 0 || p[0] >= dims[0] || p[1] >= dims[1] || p[2] >= dims[2]) ? 0 : dense[p[0] + sx * (p[1] + sy * p[2])];
+  const base = [minX + ox, minY + oy, minZ + oz];
+  const positions = [], normals = [], colors = [], indices = [];
+  const c = new THREE.Color();
+  const shaded = new Map();
+  let v = 0;
+  const p = [0, 0, 0], q = [0, 0, 0];
+  for (const f of FACE_DEFS) {
+    const a = f.dir[0] ? 0 : f.dir[1] ? 1 : 2, u = (a + 1) % 3, w = (a + 2) % 3;
+    const du = dims[u], dw = dims[w];
+    const mask = new Uint16Array(du * dw);
+    for (let k = 0; k < dims[a]; k++) {
+      // exposed faces in this slice
+      for (let j = 0; j < dw; j++) for (let i = 0; i < du; i++) {
+        p[a] = k; p[u] = i; p[w] = j;
+        const ci = at(p);
+        if (!ci) { mask[i + j * du] = 0; continue; }
+        q[0] = p[0] + f.dir[0]; q[1] = p[1] + f.dir[1]; q[2] = p[2] + f.dir[2];
+        mask[i + j * du] = at(q) ? 0 : ci;
+      }
+      // greedy rectangles
+      for (let j = 0; j < dw; j++) for (let i = 0; i < du;) {
+        const ci = mask[i + j * du];
+        if (!ci) { i++; continue; }
+        let wi = 1; while (i + wi < du && mask[i + wi + j * du] === ci) wi++;
+        let hj = 1;
+        grow: while (j + hj < dw) { for (let t = 0; t < wi; t++) if (mask[i + t + (j + hj) * du] !== ci) break grow; hj++; }
+        for (let r = 0; r < hj; r++) for (let t = 0; t < wi; t++) mask[i + t + (j + r) * du] = 0;
+        const key = ci * 8 + FACE_DEFS.indexOf(f);
+        let col = shaded.get(key);
+        if (!col) { c.set(hexes[ci]).multiplyScalar(f.shade); col = [c.r, c.g, c.b]; shaded.set(key, col); }
+        for (const cr of f.corners) {
+          const P = [0, 0, 0];
+          P[a] = k + cr[a]; P[u] = i + cr[u] * wi; P[w] = j + cr[w] * hj;
+          positions.push((P[0] + base[0]) * voxelSize, (P[1] + base[1]) * voxelSize, (P[2] + base[2]) * voxelSize);
+          normals.push(f.dir[0], f.dir[1], f.dir[2]);
+          colors.push(col[0], col[1], col[2]);
+        }
+        indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
+        v += 4;
+        i += wi;
+      }
+    }
+  }
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
