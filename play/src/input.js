@@ -1,4 +1,4 @@
-// Touch (tap = forward, swipe = direction) + keyboard. Edge swipes are left to iOS.
+// Touch (tap = forward, swipe = direction) + MacBook/desktop keyboard (WASD/Arrows, Shift/E anchor, Esc/P pause, Enter/Space).
 export function createInput(el, onDir, opts = {}) {
   let sx = 0, sy = 0, st = 0, active = false, id = null;
   const SWIPE = 22;
@@ -28,10 +28,28 @@ export function createInput(el, onDir, opts = {}) {
     }
   }, { passive: true });
   window.addEventListener('keydown', (e) => {
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (!e.repeat && opts.onPause) { e.preventDefault(); opts.onPause(); }
+      return;
+    }
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') {
+      if (!e.repeat && opts.onAnchor) { e.preventDefault(); opts.onAnchor(true); }
+      return;
+    }
+    if (e.code === 'Enter') {
+      if (!e.repeat && opts.onConfirm) { e.preventDefault(); opts.onConfirm(); }
+      return;
+    }
     if (!enabled() || e.repeat) return;
     const map = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'up' };
     const d = map[e.code]; if (d) { e.preventDefault(); onDir(d); }
   });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') {
+      opts.onAnchor?.(false);
+    }
+  });
+  window.addEventListener('blur', () => opts.onAnchor?.(false));
   // stop iOS double-tap zoom / long-press menus
   document.addEventListener('dblclick', (e) => e.preventDefault());
   document.addEventListener('gesturestart', (e) => e.preventDefault());

@@ -75,6 +75,24 @@ const FALLBACK = {
   litter(l) { box(l, 0, 0, 0, 3, 1, 2, '#D46A9F'); box(l, 3, 0, 1, 2, 1, 1, '#9AA7B6'); },
   ice_chunk(l) { box(l, 0, 0, 1, 12, 9, 11, '#C9E3F4'); box(l, 2, 9, 3, 8, 3, 7, '#E3F1FA'); },
   rock_chunk(l) { box(l, 0, 0, 1, 11, 9, 11, '#8C8279'); box(l, 2, 9, 3, 7, 2, 7, '#9C948C'); },
+  snowball(l) { box(l, 2, 1, 2, 10, 10, 10, '#F5F9FD'); box(l, 1, 3, 3, 12, 6, 8, '#FFFFFF'); box(l, 3, 3, 1, 8, 6, 12, '#E2EEF8'); box(l, 3, 0, 3, 8, 12, 8, '#D2E4F4'); },
+  slate_boulder(l) { box(l, 1, 0, 2, 14, 9, 11, '#444B5F'); box(l, 3, 9, 3, 9, 4, 8, '#555E75'); box(l, 4, 13, 4, 6, 1, 5, '#E8EEF5'); },
+  chute_boulder(l) { box(l, 1, 1, 1, 13, 10, 13, '#3B4254'); box(l, 3, 11, 3, 9, 4, 9, '#535D74'); box(l, 2, 4, 0, 10, 5, 2, '#6A758F'); box(l, 4, 15, 4, 5, 1, 5, '#E3EDF7'); },
+  bivouac_tent(l) { box(l, 2, 0, 2, 12, 1, 12, '#6A7182'); box(l, 3, 1, 3, 10, 5, 10, '#C84664'); box(l, 5, 6, 4, 6, 3, 8, '#E0607E'); box(l, 6, 1, 12, 4, 4, 1, '#1E2A45'); },
+  ice_axe_pickup(l) { box(l, 6, 0, 6, 2, 11, 2, '#7A2338'); box(l, 6, 10, 6, 2, 2, 2, '#C9D2DC'); box(l, 2, 11, 6, 10, 2, 2, '#DDE6F0'); box(l, 1, 10, 6, 2, 2, 2, '#9AA7B6'); box(l, 11, 12, 6, 2, 1, 2, '#F2C872'); },
+  // Tasteful, non-scary high-altitude landmark: snow-dusted climber resting against a rock shelf (nod to Green Boots)
+  resting_climber(l) {
+    box(l, 0, 0, 2, 14, 7, 10, '#647190'); box(l, 2, 7, 3, 10, 3, 7, '#E8EFF7'); // rock shelf + snow drift
+    box(l, 3, 1, 8, 7, 4, 5, '#D4574E'); box(l, 4, 5, 9, 5, 1, 3, '#F4F8FC'); // bright red-orange parka dusted in snow
+    box(l, 2, 2, 9, 3, 3, 3, '#3B4254'); // hood tucked quietly
+    box(l, 10, 1, 9, 4, 2, 2, '#6BA368'); box(l, 10, 1, 11, 4, 2, 2, '#6BA368'); // iconic green boots
+  },
+  memorial_cairn(l) {
+    box(l, 3, 0, 3, 10, 3, 10, '#6E7587'); box(l, 4, 3, 4, 8, 3, 8, '#858D9E');
+    box(l, 5, 6, 5, 6, 3, 6, '#5A6173'); box(l, 6, 9, 6, 4, 2, 4, '#E8EFF7');
+    box(l, 6, 4, 12, 4, 2, 1, '#E9C24F'); // small brass memorial plaque
+    box(l, 7, 11, 7, 1, 8, 1, '#8C6A4A'); box(l, 8, 16, 7, 4, 2, 1, '#5B8FD0'); // prayer flag
+  },
 };
 
 export function getPropGeometry(kind) {

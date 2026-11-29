@@ -1,11 +1,10 @@
-// Voxel Mount Everest seen from the Khumbu side: Everest pyramid, Lhotse, the Nuptse ridge, the Western Cwm and
-// the Khumbu glacier, built from a procedural heightmap → voxel shell → greedy mesh (one draw call).
-// Used twice: the living wardrobe backdrop (drifting clouds, falling snow, summit plume) and the progress map
-// (the South Col route with camps and flags). Pure three.js, no assets.
+// Voxel Mount Everest & K2 massifs: procedural ridged-multifractal heightmaps → voxel shell → greedy mesh (one draw call).
+// Used twice: the fast wardrobe backdrop and the museum-grade 192×148×96 progress map (with valley clouds, plume, camps & route ribbon).
 import * as THREE from '../vendor/three.module.min.js';
 import { buildVoxelGeometry } from './voxel.js';
 
-export const MAP_W = 72, MAP_D = 56, MAP_H = 34; // voxels across, deep, tall
+export const MAP_W = 104, MAP_D = 80, MAP_H = 48;         // fast wardrobe backdrop dims
+export const HI_W = 192, HI_D = 148, HI_H = 96;           // high-detail progress report sculpture dims
 
 const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
 const smooth = (x, y) => { // value noise
@@ -14,6 +13,19 @@ const smooth = (x, y) => { // value noise
   const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 };
+// Ridged multifractal noise: carves razor-sharp Himalayan arêtes, couloirs & eroded gullies
+function ridged(u, v, oct = 4) {
+  let sum = 0, amp = 0.5, freq = 1, weight = 1;
+  for (let i = 0; i < oct; i++) {
+    let n = 1 - Math.abs(smooth(u * freq + i * 17.3, v * freq + i * 31.7) * 2 - 1);
+    n = n * n * weight;
+    weight = Math.max(0.15, Math.min(1, n * 1.8));
+    sum += n * amp;
+    freq *= 2.15;
+    amp *= 0.48;
+  }
+  return sum;
+}
 function segDist(px, pz, ax, az, bx, bz) {
   const vx = bx - ax, vz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / (vx * vx + vz * vz)));
   return Math.hypot(px - ax - vx * t, pz - az - vz * t);
@@ -21,24 +33,96 @@ function segDist(px, pz, ax, az, bx, bz) {
 
 // u: 0 (west/left) → 1 (east/right); v: 0 (far, Tibet side) → 1 (near, Khumbu valley). Returns 0..1 height.
 export function heightAt(u, v) {
-  // faceted pyramids: diamond distance gives the sharp ridges Everest is known for
-  const pyramid = (cu, cv, H, r, sq = 1.15, p = 1.05) => { const d = (Math.abs(u - cu) + Math.abs(v - cv) * sq) / r; return d >= 1 ? 0 : H * Math.pow(1 - d, p); };
+  // Sharp three-faced Himalayan peaks with sculptural ridges
+  const peak = (cu, cv, H, r, sq = 1.12, p = 1.12) => {
+    const dx = u - cu, dz = (v - cv) * sq;
+    // Blend diamond (L1) and Euclidean (L2) for crisp arêtes without artificial square corners
+    const d1 = Math.abs(dx) + Math.abs(dz);
+    const d2 = Math.hypot(dx, dz) * 1.28;
+    const d = (d1 * 0.62 + d2 * 0.38) / r;
+    return d >= 1 ? 0 : H * Math.pow(1 - d, p);
+  };
   let h = 0;
-  h = Math.max(h, pyramid(0.52, 0.36, 1.0, 0.42));            // Everest
-  h = Math.max(h, pyramid(0.79, 0.47, 0.88, 0.36));           // Lhotse
-  h = Math.max(h, pyramid(0.28, 0.30, 0.6, 0.32));            // West Shoulder
-  h = Math.max(h, pyramid(0.44, 0.12, 0.6, 0.22));            // Changtse (behind)
-  h = Math.max(h, pyramid(0.97, 0.62, 0.6, 0.3));             // Lhotse Shar side
-  const nup = segDist(u, v, 0.14, 0.66, 0.50, 0.70);          // Nuptse ridge (in front)
-  h = Math.max(h, nup < 0.13 ? 0.66 * Math.pow(1 - nup / 0.13, 1.1) * (0.85 + 0.15 * Math.sin(u * 40)) : 0);
-  // Western Cwm: a glacier valley between Nuptse and Everest/Lhotse, rising towards the Lhotse Face
+  h = Math.max(h, peak(0.52, 0.36, 1.0, 0.45, 1.10, 1.12));    // Everest pyramid (8 848 m)
+  h = Math.max(h, peak(0.80, 0.47, 0.89, 0.38, 1.14, 1.08));   // Lhotse (8 516 m)
+  h = Math.max(h, peak(0.27, 0.31, 0.64, 0.33, 1.15, 1.06));   // West Shoulder
+  h = Math.max(h, peak(0.44, 0.12, 0.65, 0.25, 1.15, 1.08));   // Changtse (North Peak)
+  h = Math.max(h, peak(0.96, 0.61, 0.64, 0.32, 1.15, 1.08));   // Lhotse Shar
+  // Southeast Ridge (Everest → South Summit → South Col)
+  const seRidge = segDist(u, v, 0.52, 0.36, 0.66, 0.42);
+  if (seRidge < 0.08) h = Math.max(h, (0.94 - (u - 0.52) * 1.8) * Math.pow(1 - seRidge / 0.08, 1.05));
+  // South Col saddle connecting Everest & Lhotse
+  const col = segDist(u, v, 0.63, 0.41, 0.77, 0.46);
+  if (col < 0.095) h = Math.max(h, 0.69 * Math.pow(1 - col / 0.095, 0.95));
+  // West Ridge spur curving off Everest
+  const wRidge = segDist(u, v, 0.52, 0.36, 0.26, 0.31);
+  if (wRidge < 0.07) h = Math.max(h, (0.88 - (0.52 - u) * 1.1) * Math.pow(1 - wRidge / 0.07, 1.1));
+  // Nuptse dramatic serrated sawtooth wall in foreground
+  const nup = segDist(u, v, 0.12, 0.66, 0.52, 0.70);
+  if (nup < 0.135) {
+    const teeth = 0.82 + 0.18 * Math.pow(Math.abs(Math.sin(u * 38 + 0.6)), 0.7);
+    h = Math.max(h, 0.68 * Math.pow(1 - nup / 0.135, 1.12) * teeth);
+  }
+  // Ridged alpine relief (stronger on mid/upper rock walls, softer in valleys)
+  const relief = ridged(u * 7.5, v * 7.5, 4);
+  const flutes = (ridged(u * 22, v * 22, 3) - 0.35) * 0.032;
+  h += (relief - 0.32) * (0.045 + h * 0.095) + flutes * (0.3 + h);
+
+  // Western Cwm: sunlit glacial amphitheatre carved between Nuptse & Everest/Lhotse
   const cwm = segDist(u, v, 0.30, 0.56, 0.74, 0.52);
-  if (cwm < 0.09) { const floor = 0.20 + (u - 0.3) * 0.32; const k = cwm / 0.09; h = Math.min(h, floor + (h - floor) * k * k); }
-  // Khumbu Icefall + glacier spilling towards the viewer
-  const ice = segDist(u, v, 0.28, 0.98, 0.33, 0.60);
-  if (ice < 0.08) { const floor = 0.06 + Math.max(0, 0.86 - v) * 0.55; const k = ice / 0.08; h = Math.min(h, floor + (h - floor) * k * k); }
-  h += (smooth(u * 18, v * 18) - 0.5) * 0.035 + (smooth(u * 50, v * 50) - 0.5) * 0.012;
-  return Math.max(0.04, Math.min(1, h));
+  if (cwm < 0.095) { const floor = 0.19 + (u - 0.3) * 0.34; const k = cwm / 0.095; h = Math.min(h, floor + (h - floor) * k * k); }
+  // Khumbu Icefall + Khumbu Glacier spilling toward the viewer, flanked by moraine ridges
+  const ice = segDist(u, v, 0.27, 0.98, 0.33, 0.60);
+  if (ice < 0.09) {
+    const seracBump = (ridged(u * 36, v * 36, 2) - 0.3) * (v > 0.62 && v < 0.86 ? 0.042 : 0.014);
+    const floor = 0.055 + Math.max(0, 0.86 - v) * 0.56 + seracBump;
+    const k = ice / 0.09;
+    h = Math.min(h, floor + (h - floor) * k * k);
+  } else if (ice < 0.125 && v > 0.72) {
+    h += 0.028 * (1 - (ice - 0.09) / 0.035); // raised lateral moraine walls
+  }
+  return Math.max(0.035, Math.min(1, h));
+}
+
+// K2 (Chogori — 8 611 m): awe-inspiring sheer triangular Karakoram pyramid, Abruzzi Spur, Black Pyramid, Shoulder & Bottleneck!
+export function k2HeightAt(u, v) {
+  const spire = (cu, cv, H, r, sq = 1.05, p = 1.22) => {
+    const dx = u - cu, dz = (v - cv) * sq;
+    const d1 = Math.abs(dx) + Math.abs(dz);
+    const d2 = Math.hypot(dx, dz) * 1.24;
+    const d = (d1 * 0.66 + d2 * 0.34) / r;
+    return d >= 1 ? 0 : H * Math.pow(1 - d, p);
+  };
+  let h = 0;
+  h = Math.max(h, spire(0.50, 0.38, 1.0, 0.45, 1.04, 1.22));   // K2 main towering pyramid
+  h = Math.max(h, spire(0.18, 0.49, 0.58, 0.30, 1.15, 1.10));  // Savoia / West Ridge flank
+  h = Math.max(h, spire(0.85, 0.35, 0.64, 0.31, 1.14, 1.12));  // Angelus / Broad Peak shoulder
+  h = Math.max(h, spire(0.45, 0.11, 0.55, 0.25, 1.15, 1.10));  // North Ridge behind
+  h = Math.max(h, spire(0.88, 0.66, 0.46, 0.24, 1.18, 1.12));  // East glacier buttress
+  // Dramatic knife-edge West Ridge descending left from summit
+  const wr = segDist(u, v, 0.50, 0.38, 0.18, 0.49);
+  if (wr < 0.075) h = Math.max(h, (0.90 - (0.50 - u) * 1.25) * Math.pow(1 - wr / 0.075, 1.15));
+  // Abruzzi Spur curving down SE with sculpted Shoulder dome
+  const abruzzi = segDist(u, v, 0.52, 0.40, 0.74, 0.78);
+  if (abruzzi < 0.13) h = Math.max(h, (0.82 - (v - 0.40) * 1.55) * Math.pow(1 - abruzzi / 0.13, 1.12));
+  const sh = Math.hypot((u - 0.59) * 1.18, (v - 0.47) * 1.32);
+  if (sh < 0.13) h = Math.max(h, 0.73 * Math.pow(1 - sh / 0.13, 0.65));
+
+  // Deep Karakoram rock couloirs & fluted snow ribs
+  const relief = ridged(u * 8.0, v * 8.0, 4);
+  const flutes = (ridged(u * 25, v * 25, 3) - 0.35) * 0.036;
+  h += (relief - 0.33) * (0.05 + h * 0.11) + flutes * (0.35 + h);
+
+  // Godwin-Austen glacier curving across the foreground with lateral moraines
+  const glac = segDist(u, v, 0.38, 0.98, 0.79, 0.84);
+  if (glac < 0.11) {
+    const floor = 0.05 + Math.max(0, 0.94 - v) * 0.24 + (ridged(u * 30, v * 30, 2) - 0.3) * 0.015;
+    const k = glac / 0.11;
+    h = Math.min(h, floor + (h - floor) * k * k);
+  } else if (glac < 0.145 && v > 0.76) {
+    h += 0.025 * (1 - (glac - 0.11) / 0.035);
+  }
+  return Math.max(0.035, Math.min(1, h));
 }
 
 // the South Col route by altitude (u, v on the map)
@@ -55,61 +139,103 @@ export const ROUTE = [
   { alt: 8750, u: 0.535, v: 0.37 },
   { alt: 8848, u: 0.52, v: 0.36, name: 'Вершина' },
 ];
-export function routeUV(alt) {
-  const a = Math.max(ROUTE[0].alt, Math.min(8848, alt));
-  for (let i = 1; i < ROUTE.length; i++) {
-    const p = ROUTE[i - 1], q = ROUTE[i];
+
+export const K2_ROUTE = [
+  { alt: 5150, u: 0.46, v: 0.94, name: 'Базовый лагерь K2' },
+  { alt: 5650, u: 0.66, v: 0.80 },
+  { alt: 6070, u: 0.72, v: 0.72, name: 'Лагерь I', camp: true },
+  { alt: 6600, u: 0.69, v: 0.62, name: 'Лагерь II', camp: true },
+  { alt: 7280, u: 0.64, v: 0.53, name: 'Лагерь III', camp: true },
+  { alt: 7800, u: 0.59, v: 0.47, name: 'Лагерь IV', camp: true },
+  { alt: 8250, u: 0.54, v: 0.42 },
+  { alt: 8611, u: 0.50, v: 0.38, name: 'Вершина K2' },
+];
+
+function interpRoute(route, alt) {
+  const a = Math.max(route[0].alt, Math.min(route[route.length - 1].alt, alt));
+  for (let i = 1; i < route.length; i++) {
+    const p = route[i - 1], q = route[i];
     if (a <= q.alt) { const t = (a - p.alt) / (q.alt - p.alt); return [p.u + (q.u - p.u) * t, p.v + (q.v - p.v) * t]; }
   }
-  return [ROUTE[ROUTE.length - 1].u, ROUTE[ROUTE.length - 1].v];
+  return [route[route.length - 1].u, route[route.length - 1].v];
 }
+export const routeUV = (alt, mountain = 'everest') => interpRoute(mountain === 'k2' ? K2_ROUTE : ROUTE, alt);
 
 const C = {
-  snow: ['#FFFFFF', '#F4F7FB', '#EAF0F8'], snowShade: '#DCE5F1',
-  rock: ['#6F7C98', '#647190', '#5A6786', '#7A859E'], rockDark: '#4E5A78',
-  yellow: ['#C8A866', '#BC9C5C'], ice: ['#CFE3F3', '#BFD8EE', '#DDEBF6'], moraine: ['#9C948C', '#8C8279', '#ABA39A'],
+  snow: ['#FFFFFF', '#F7FAFE', '#EEF4FA'], snowShade: '#D8E3F2', snowWarm: '#FFF6EE',
+  rock: ['#6C7994', '#5F6C8A', '#53607E', '#7A869F'], rockDark: '#434E6B',
+  k2Rock: ['#3C455C', '#31394F', '#4A546E', '#2A3145'], k2Obsidian: '#22283A', k2Granite: '#56617B',
+  yellow: ['#D4B16A', '#C39F59', '#E0C27E'], ice: ['#CFE4F5', '#B0D2EC', '#E0EFFB'],
+  deepIce: ['#74B5E3', '#569CD2', '#99CBEF'],
+  moraine: ['#9B9289', '#8A8077', '#ACA39A', '#7A7168'],
 };
 
-let _massif = null;
-// One shared massif geometry (built once, ~10–20k voxels in the shell). World size: MAP_W × MAP_H × MAP_D units.
-export function massifGeometry() {
-  if (_massif) return _massif;
-  const H = new Int16Array(MAP_W * MAP_D);
-  for (let z = 0; z < MAP_D; z++) for (let x = 0; x < MAP_W; x++) H[x + z * MAP_W] = Math.max(1, Math.round(heightAt(x / (MAP_W - 1), z / (MAP_D - 1)) * MAP_H));
-  const hAt = (x, z) => (x < 0 || z < 0 || x >= MAP_W || z >= MAP_D) ? 0 : H[x + z * MAP_W];
-  const grid = new Map();
-  for (let z = 0; z < MAP_D; z++) for (let x = 0; x < MAP_W; x++) {
-    const eu = (x / (MAP_W - 1) - 0.52) / 0.56, ev = (z / (MAP_D - 1) - 0.52) / 0.56;
-    if (eu * eu + ev * ev > 1 + (smooth(x * 0.3, z * 0.3) - 0.5) * 0.25) { H[x + z * MAP_W] = 0; }
+const _cache = new Map();
+function buildMassif(hFn, isK2, W, D, HMAX) {
+  const H = new Int16Array(W * D);
+  for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) H[x + z * W] = Math.max(1, Math.round(hFn(x / (W - 1), z / (D - 1)) * HMAX));
+  const hAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= D) ? 0 : H[x + z * W];
+  for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+    const eu = (x / (W - 1) - 0.51) / 0.54, ev = (z / (D - 1) - 0.52) / 0.54;
+    if (eu * eu + ev * ev > 1 + (smooth(x * (18 / W), z * (18 / D)) - 0.5) * 0.24) H[x + z * W] = 0;
   }
-  for (let z = 0; z < MAP_D; z++) for (let x = 0; x < MAP_W; x++) {
+  const grid = new Map();
+  const steepThr = Math.max(2, Math.round(HMAX / 24));
+  for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
     const h = hAt(x, z);
     if (!h) continue;
     const minN = Math.min(hAt(x - 1, z), hAt(x + 1, z), hAt(x, z - 1), hAt(x, z + 1));
     const slope = h - minN;
-    const u = x / (MAP_W - 1), v = z / (MAP_D - 1);
-    const onIce = segDist(u, v, 0.28, 0.98, 0.33, 0.60) < 0.06 || segDist(u, v, 0.30, 0.56, 0.74, 0.52) < 0.05;
+    const u = x / (W - 1), v = z / (D - 1);
+    const onIce = isK2
+      ? (segDist(u, v, 0.38, 0.98, 0.79, 0.84) < 0.085 || (u > 0.47 && u < 0.59 && v > 0.37 && v < 0.45 && h / HMAX > 0.77))
+      : (segDist(u, v, 0.27, 0.98, 0.33, 0.60) < 0.07 || segDist(u, v, 0.30, 0.56, 0.74, 0.52) < 0.055);
+    const lhotseIce = !isK2 && u > 0.62 && u < 0.85 && v > 0.43 && v < 0.60;
+    const genevaSpur = !isK2 && u > 0.63 && u < 0.73 && v > 0.40 && v < 0.47;
+    const strata = smooth(u * 26 + v * 12, (h / HMAX) * 34);
     for (let y = Math.max(0, Math.min(minN, h - 1)); y < h; y++) {
-      const top = y === h - 1, yn = y / MAP_H, r = hash(x * 3 + y, z * 7 - y), patch = smooth(x * 0.22 + y * 0.1, z * 0.22);
+      const top = y === h - 1, yn = y / HMAX, r = hash(x * 3 + y, z * 7 - y);
+      const patch = smooth(u * 20 + yn * 5, v * 20);
       let hex;
-      if (yn < 0.1 && !onIce) hex = C.moraine[Math.floor(r * 3)];
-      else if (onIce && yn < 0.4) hex = top ? C.ice[Math.floor(r * 3)] : C.ice[1];
-      else if (!top && yn > 0.70 && yn < 0.75 && u > 0.38 && u < 0.72) hex = C.yellow[r < 0.5 ? 0 : 1]; // the Yellow Band
-      else if (top && (slope <= 2 || (slope === 3 && patch > 0.45) || yn > 0.93)) hex = patch < 0.3 ? C.snowShade : C.snow[r < 0.5 ? 0 : 1];
-      else if (!top && y >= h - 3 && patch > 0.5) hex = C.snow[2];
-      else hex = patch < 0.25 ? C.rockDark : C.rock[r < 0.5 ? 1 : 2];
+      if (yn < 0.11 && !onIce) hex = C.moraine[Math.floor(r * 4)];
+      else if (onIce && yn < 0.44) hex = top ? (patch > 0.55 ? C.snow[1] : C.ice[Math.floor(r * 3)]) : C.deepIce[Math.floor(r * 3)];
+      else if (isK2 && yn > 0.79 && yn < 0.87 && u > 0.47 && u < 0.60) hex = top ? C.deepIce[2] : C.deepIce[r < 0.5 ? 0 : 1]; // Bottleneck hanging turquoise serac
+      else if (isK2 && !top && yn > 0.40 && yn < 0.68 && slope >= steepThr) hex = strata < 0.38 ? C.k2Obsidian : strata > 0.78 ? C.k2Granite : C.k2Rock[Math.floor(r * 4)]; // Black Pyramid stratified cliffs
+      else if (!isK2 && !top && yn > 0.685 && yn < 0.755 && u > 0.35 && u < 0.75) hex = C.yellow[Math.floor(r * 3)]; // Everest ochre Yellow Band
+      else if (genevaSpur && !top && yn > 0.60 && yn < 0.70) hex = C.rockDark; // Geneva Spur dark rock buttress
+      else if (lhotseIce && !top && slope >= steepThr && patch > 0.32) hex = C.deepIce[Math.floor(r * 3)]; // Lhotse fluted blue ice
+      else if (top && (slope <= steepThr || (slope <= steepThr + 1 && patch > (isK2 ? 0.54 : 0.42)) || yn > 0.91)) {
+        hex = yn > 0.82 && patch > 0.5 ? C.snowWarm : patch < 0.28 ? C.snowShade : C.snow[Math.floor(r * 3)];
+      } else if (!top && y >= h - 3 && patch > 0.52) hex = C.snow[2];
+      else hex = isK2
+        ? (patch < 0.32 ? C.k2Obsidian : patch > 0.75 ? C.k2Granite : C.k2Rock[Math.floor(r * 4)])
+        : (patch < 0.28 ? C.rockDark : C.rock[Math.floor(r * 4)]);
       grid.set(`${x},${y},${z}`, { x, y, z, hex });
     }
   }
-  const g = buildVoxelGeometry(grid, 1); // centred in x/z, base at y = 0
+  const scale = MAP_W / W; // keep world units normalized to MAP_W × MAP_H × MAP_D regardless of voxel density!
+  const g = buildVoxelGeometry(grid, scale);
   g.userData.shared = true;
-  _massif = g;
   return g;
 }
-// local position (in massif units, origin = centre of base) of a map point, on the surface
-export function surfacePoint(u, v, lift = 0.6) {
-  const h = Math.round(heightAt(u, v) * MAP_H);
-  return new THREE.Vector3(u * (MAP_W - 1) - (MAP_W - 1) / 2, h + lift, v * (MAP_D - 1) - (MAP_D - 1) / 2);
+export function massifGeometry(mountain = 'everest', hiRes = false) {
+  const key = `${mountain}:${hiRes ? 'hi' : 'lo'}`;
+  if (_cache.has(key)) return _cache.get(key);
+  const g = hiRes
+    ? buildMassif(mountain === 'k2' ? k2HeightAt : heightAt, mountain === 'k2', HI_W, HI_D, HI_H)
+    : buildMassif(mountain === 'k2' ? k2HeightAt : heightAt, mountain === 'k2', MAP_W, MAP_D, MAP_H);
+  _cache.set(key, g);
+  return g;
+}
+// local position (in normalized MAP_W × MAP_H × MAP_D units, origin = centre of base) of a map point, hugging the ridge crest
+export function surfacePoint(u, v, lift = 0.6, mountain = 'everest') {
+  const fn = mountain === 'k2' ? k2HeightAt : heightAt;
+  let h = fn(u, v);
+  if (lift > 1.0) {
+    const d = 0.012;
+    h = Math.max(h, fn(u - d, v), fn(u + d, v), fn(u, v - d), fn(u, v + d));
+  }
+  return new THREE.Vector3((u - 0.5) * MAP_W, h * MAP_H + lift, (v - 0.5) * MAP_D);
 }
 
 const massifMat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -194,9 +320,9 @@ export function createEverestBackdrop() {
   key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 0.5, far: 15 }); key.shadow.bias = -0.0008;
   scene.add(key, key.target);
 
-  const massif = new THREE.Mesh(massifGeometry(), massifMat);
-  const S = 2.1; massif.scale.setScalar(S); massif.position.set(-14, -31, -200); scene.add(massif);
-  const summit = surfacePoint(0.52, 0.36, 1).multiplyScalar(S).add(massif.position);
+  const massif = new THREE.Mesh(massifGeometry('everest'), massifMat);
+  const S = 1.48; massif.scale.setScalar(S); massif.position.set(-14, -31, -200); scene.add(massif);
+  const summit = surfacePoint(0.52, 0.36, 1, 'everest').multiplyScalar(S).add(massif.position);
   const plume = makePlume(summit); scene.add(plume.pts);
   // a sea of clouds lapping the lower slopes + a few high clouds
   const low = makeClouds(14, { w: 300, z0: -175, d: 60 }, [-12, -4]); scene.add(low.mesh);
@@ -276,52 +402,172 @@ export function createEverestBackdrop() {
 }
 
 // ===================================================================================================
-// Progress map: the whole massif from the south-west with the route, camps and flags.
+// Progress map: museum-grade 192×148×96 voxel Everest OR K2 with valley clouds, 3-point alpine light,
+// bold high-contrast route ribbon, camps, summit plume & interactive drag-to-orbit.
 export function createRouteMap() {
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight('#F6F1F0', '#9FB0CF', 2.0));
-  const sun = new THREE.DirectionalLight('#FFF1E2', 2.0); sun.position.set(-30, 60, 40); scene.add(sun);
+  const hemi = new THREE.HemisphereLight('#F6F1F0', '#8DA5CA', 1.75); scene.add(hemi);
+  const sun = new THREE.DirectionalLight('#FFEEDB', 2.45);
+  sun.position.set(-54, 82, 52);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -66, right: 66, top: 66, bottom: -66, near: 10, far: 240 });
+  sun.shadow.bias = -0.0007;
+  sun.shadow.normalBias = 0.04;
+  scene.add(sun);
+  // Cool rim light from behind-right to carve dramatic silhouettes on ridges & faces
+  const rim = new THREE.DirectionalLight('#9CC6F0', 0.95);
+  rim.position.set(60, 42, -55);
+  scene.add(rim);
+
   const root = new THREE.Group(); scene.add(root);
-  const massif = new THREE.Mesh(massifGeometry(), massifMat); root.add(massif);
-  // route dots
-  const DOTS = 90, dotGeo = new THREE.BoxGeometry(0.75, 0.75, 0.75);
-  const dots = new THREE.InstancedMesh(dotGeo, new THREE.MeshBasicMaterial({ color: '#FFFFFF' }), DOTS);
-  const m = new THREE.Matrix4(), c = new THREE.Color();
-  const dotAlt = [];
-  for (let i = 0; i < DOTS; i++) {
-    const alt = 5364 + (8848 - 5364) * (i / (DOTS - 1)); dotAlt.push(alt);
-    const [u, v] = routeUV(alt); const p = surfacePoint(u, v, 0.7);
-    m.makeTranslation(p.x, p.y, p.z); dots.setMatrixAt(i, m);
-  }
-  root.add(dots);
-  for (const r of ROUTE) if (r.camp) { const tnt = tentMesh(); tnt.position.copy(surfacePoint(r.u, r.v, 0.1)); tnt.position.x += 1.2; root.add(tnt); }
+  const massif = new THREE.Mesh(massifGeometry('everest', true), massifMat);
+  massif.castShadow = true; massif.receiveShadow = true;
+  root.add(massif);
+
+  // Soft low-lying drifting cloud wisps hugging the lower glacier slopes
+  const valleyClouds = makeClouds(8, { w: 120, z0: -38, d: 84 }, [2, 9]);
+  valleyClouds.mesh.material.opacity = 0.55;
+  root.add(valleyClouds.mesh);
+
+  const trailGrp = new THREE.Group(); root.add(trailGrp);
+  const campsGrp = new THREE.Group(); root.add(campsGrp);
   const markers = new Map();
-  function setMarker(id, alt, color, h = 4.5) {
+  let plume = null, currentMountain = null;
+
+  // "you are here": glowing vertical beacon + bobbing rose diamond
+  const you = new THREE.Group();
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(2.2), new THREE.MeshLambertMaterial({ color: '#E8578A', emissive: '#9B1D4A' }));
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.2, 0.4), new THREE.MeshBasicMaterial({ color: '#FFFBF5' }));
+  stem.position.y = -2.9;
+  you.add(gem, stem);
+  root.add(you);
+  let youBase = new THREE.Vector3();
+
+  function clearGroup(grp) {
+    while (grp.children.length) {
+      const ch = grp.children.pop();
+      ch.traverse((o) => { if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose(); });
+    }
+  }
+  function makeRibbon(points, radius, color) {
+    if (points.length < 2) return null;
+    const curve = new THREE.CatmullRomCurve3(points);
+    const geo = new THREE.TubeGeometry(curve, Math.max(24, points.length * 3), radius, 8, false);
+    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
+  }
+  function samplePoints(mountain, alt0, alt1, lift, steps = 56) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const a = alt0 + (alt1 - alt0) * (i / steps);
+      const [u, v] = routeUV(a, mountain);
+      pts.push(surfacePoint(u, v, lift, mountain));
+    }
+    return pts;
+  }
+
+  function setMarker(id, alt, color, mountain, h = 6.2) {
     let mk = markers.get(id);
     if (alt == null) { if (mk) mk.visible = false; return; }
-    if (!mk) { mk = flagMesh(color, h); markers.set(id, mk); root.add(mk); }
-    const [u, v] = routeUV(alt); mk.position.copy(surfacePoint(u, v, 0.2)); mk.visible = true;
+    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.3); markers.set(id, mk); root.add(mk); }
+    const [u, v] = routeUV(alt, mountain);
+    mk.position.copy(surfacePoint(u, v, 0.7, mountain));
+    mk.visible = true;
   }
-  // "you are here": a bobbing pink diamond
-  const you = new THREE.Mesh(new THREE.OctahedronGeometry(1.5), new THREE.MeshLambertMaterial({ color: '#E8578A', emissive: '#7A1F3F' }));
-  root.add(you); let youBase = new THREE.Vector3();
-  function set({ run, best, kasym, expedition }) {
-    for (let i = 0; i < DOTS; i++) dots.setColorAt(i, c.set(dotAlt[i] <= run ? '#E8578A' : dotAlt[i] <= best ? '#F2C872' : '#FFFFFF'));
-    dots.instanceColor.needsUpdate = true;
-    setMarker('best', best > 5364 ? best : null, '#C84664');
-    setMarker('kasym', kasym, '#5B8FD0', 4);
-    setMarker('exp', expedition, '#F2C872', 5);
-    const [u, v] = routeUV(run); youBase = surfacePoint(u, v, 3.2); you.position.copy(youBase);
+
+  function rebuildMountain(mountain) {
+    currentMountain = mountain;
+    massif.geometry = massifGeometry(mountain, true);
+    clearGroup(campsGrp);
+    const route = mountain === 'k2' ? K2_ROUTE : ROUTE;
+    for (const r of route) {
+      if (!r.camp) continue;
+      const p = surfacePoint(r.u, r.v, 0.35, mountain);
+      const t1 = tentMesh(); t1.scale.setScalar(1.15); t1.position.copy(p); t1.position.x += 1.5;
+      const t2 = tentMesh(); t2.scale.setScalar(0.88); t2.position.copy(p); t2.position.x -= 1.4; t2.position.z += 1.1;
+      campsGrp.add(t1, t2);
+      const node = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.85, 1.5), new THREE.MeshBasicMaterial({ color: '#FAF6F0' }));
+      node.position.copy(surfacePoint(r.u, r.v, 1.4, mountain));
+      campsGrp.add(node);
+    }
+    if (plume) { root.remove(plume.pts); plume.pts.geometry.dispose(); }
+    const peak = route[route.length - 1];
+    plume = makePlume(surfacePoint(peak.u, peak.v, 1.5, mountain));
+    root.add(plume.pts);
   }
-  const camera = new THREE.PerspectiveCamera(30, 1.6, 1, 600);
-  let t = 0;
+
+  function applyTheme(theme) {
+    if (theme === 'after_dark' || theme === 'aurora') {
+      hemi.intensity = 1.25; hemi.color.set(theme === 'aurora' ? '#8BE8CF' : '#9EB6E6'); hemi.groundColor.set('#203052');
+      sun.intensity = 1.65; sun.color.set(theme === 'aurora' ? '#C7F5EB' : '#BFD4FF');
+      rim.intensity = 1.35; rim.color.set(theme === 'aurora' ? '#7B6CF6' : '#5F8CE0');
+      valleyClouds.mesh.material.color.set(theme === 'aurora' ? '#4C7A8C' : '#3E527D');
+    } else if (theme === 'alpenglow') {
+      hemi.intensity = 1.7; hemi.color.set('#FFD8CC'); hemi.groundColor.set('#7A688A');
+      sun.intensity = 2.6; sun.color.set('#FFB88C');
+      rim.intensity = 1.15; rim.color.set('#C88CB8');
+      valleyClouds.mesh.material.color.set('#FBE0D8');
+    } else {
+      hemi.intensity = 1.75; hemi.color.set('#F6F1F0'); hemi.groundColor.set('#8DA5CA');
+      sun.intensity = 2.45; sun.color.set('#FFEEDB');
+      rim.intensity = 0.95; rim.color.set('#9CC6F0');
+      valleyClouds.mesh.material.color.set('#FFFFFF');
+    }
+  }
+
+  function set({ mountain = 'everest', theme = 'alpine', run, best, kasym, expedition }) {
+    if (currentMountain !== mountain) rebuildMountain(mountain);
+    applyTheme(theme);
+    clearGroup(trailGrp);
+    const route = mountain === 'k2' ? K2_ROUTE : ROUTE;
+    const minAlt = route[0].alt, maxAlt = route[route.length - 1].alt;
+    const clampedRun = Math.max(minAlt, Math.min(maxAlt, run));
+    const clampedBest = Math.max(clampedRun, Math.min(maxAlt, best || clampedRun));
+
+    const dark = theme === 'after_dark' || theme === 'aurora';
+    const fullCasing = makeRibbon(samplePoints(mountain, minAlt, maxAlt, 1.9, 88), 0.78, dark ? '#0B1326' : '#24385A');
+    const fullBase = makeRibbon(samplePoints(mountain, minAlt, maxAlt, 2.35, 88), 0.52, dark ? '#84B8F0' : '#DCEBFB');
+    if (fullCasing) trailGrp.add(fullCasing);
+    if (fullBase) trailGrp.add(fullBase);
+
+    if (clampedBest > minAlt + 25) {
+      const bestRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedBest, 2.55, 64), 0.72, '#F2C872');
+      if (bestRibbon) trailGrp.add(bestRibbon);
+    }
+    if (clampedRun > minAlt + 20) {
+      const runRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedRun, 2.75, 56), 0.84, '#E8578A');
+      if (runRibbon) trailGrp.add(runRibbon);
+    }
+
+    setMarker('best', clampedBest > minAlt + 20 ? clampedBest : null, '#C84664', mountain, 6.2);
+    setMarker('kasym', mountain === 'everest' ? kasym : null, '#5B8FD0', mountain, 5.5);
+    setMarker('exp', mountain === 'everest' ? expedition : null, '#F2C872', mountain, 6.6);
+
+    const [u, v] = routeUV(clampedRun, mountain);
+    youBase = surfacePoint(u, v, 5.2, mountain);
+    you.position.copy(youBase);
+  }
+
+  const camera = new THREE.PerspectiveCamera(28, 1.45, 1, 700);
+  let t = 0, userYaw = 0, userPitch = 0, dragging = false;
+  function orbit(dx, dy) {
+    userYaw = Math.max(-1.25, Math.min(1.25, userYaw - dx * 0.008));
+    userPitch = Math.max(-0.22, Math.min(0.28, userPitch + dy * 0.005));
+  }
+  function setDragging(on) { dragging = on; }
   function update(dt) {
     t += dt;
-    const a = -0.35 + Math.sin(t * 0.25) * 0.12;
-    camera.position.set(Math.sin(a) * 88, 50, Math.cos(a) * 88);
-    camera.lookAt(0, 12, 0);
-    you.position.y = youBase.y + Math.sin(t * 3) * 0.6; you.rotation.y = t * 1.5;
+    const sway = dragging ? 0 : Math.sin(t * 0.24) * 0.11;
+    const a = -0.34 + userYaw + sway;
+    const elev = 66 + userPitch * 55;
+    const dist = 132;
+    camera.position.set(Math.sin(a) * dist, elev, Math.cos(a) * dist);
+    camera.lookAt(2, 20, 0);
+    you.position.y = youBase.y + Math.sin(t * 3.2) * 0.85;
+    gem.rotation.y = t * 1.8;
     for (const mk of markers.values()) mk.userData.cloth.rotation.y = Math.sin(t * 3 + mk.position.x) * 0.3;
+    valleyClouds.update(dt * 0.45);
+    plume?.update(dt);
   }
-  return { scene, camera, update, set };
+  return { scene, camera, update, set, orbit, setDragging };
 }

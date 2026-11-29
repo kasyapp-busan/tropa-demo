@@ -10,8 +10,9 @@ const MUSIC = { menu: 'menu.mp3', trail: 'trail.mp3', heights: 'heights.mp3' };
 const MUSIC_VOL = 0.34;
 
 export function createAudio(base = './assets/audio/') {
-  let ctx = null, master = null, sfxBus = null, musicBus = null, windGain = null, windFilter = null, enabled = true, noiseBuf = null;
+  let ctx = null, master = null, sfxBus = null, musicBus = null, enabled = true, noiseBuf = null;
   let musicOn = true;
+  let score = null, pulseT = 0;
   const buffers = new Map();       // 'step_snow_2' → AudioBuffer
   const musicBufs = new Map();     // 'trail' → Promise<AudioBuffer>
   let current = null;              // { key, src, gain }
@@ -49,14 +50,24 @@ export function createAudio(base = './assets/audio/') {
     musicBus = ctx.createGain(); musicBus.gain.value = 1; musicBus.connect(master);
     loadSfx();
     if (wantKey) setTimeout(() => setMusic(wantKey, true), 0);
-    // white noise buffer reused by steps, wind, avalanche
+    // white noise buffer reused by one-shot effects (steps, gusts, avalanche, splash)
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    // continuous wind bed
-    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-    windFilter = ctx.createBiquadFilter(); windFilter.type = 'bandpass'; windFilter.frequency.value = 420; windFilter.Q.value = 0.6;
-    windGain = ctx.createGain(); windGain.gain.value = 0.0;
-    src.connect(windFilter); windFilter.connect(windGain); windGain.connect(master); src.start();
+    // Dramatic altitude harmonic score layer (pure low-passed synth chords — zero noise/hiss!)
+    const lpf = ctx.createBiquadFilter(); lpf.type = 'lowpass'; lpf.frequency.value = 340; lpf.Q.value = 0.7;
+    lpf.connect(musicBus);
+    const mkDrone = (freq, type) => {
+      const osc = ctx.createOscillator(); osc.type = type; osc.frequency.value = freq;
+      const g = ctx.createGain(); g.gain.value = 0;
+      osc.connect(g); g.connect(lpf); osc.start();
+      return { osc, g };
+    };
+    score = {
+      lpf,
+      low: mkDrone(73.42, 'sine'),       // D2 deep orchestral cello root
+      fifth: mkDrone(110.0, 'triangle'), // A2 alpine fifth
+      hi: mkDrone(174.61, 'triangle'),   // F3 minor dramatic swell at high altitude
+    };
     return true;
   }
 
@@ -166,10 +177,61 @@ export function createAudio(base = './assets/audio/') {
     oxygen: () => { noise(0.28, { freq: 5200, q: 1.2, gain: 0.12, attack: 0.02, decay: 0.28 }); tone(660, 0.18, { type: 'triangle', gain: 0.06, delay: 0.05 }); tone(990, 0.22, { type: 'triangle', gain: 0.05, delay: 0.12 }); },
     crampons: () => { tone(2093, 0.12, { type: 'square', gain: 0.025 }); tone(2637, 0.14, { type: 'square', gain: 0.02, delay: 0.07 }); sample('unlock', 0.3) || synth.unlock(); },
     rope: () => { noise(0.2, { freq: 900, q: 1.5, gain: 0.1 }); tone(523, 0.25, { type: 'triangle', gain: 0.06, delay: 0.05 }); tone(784, 0.3, { type: 'triangle', gain: 0.06, delay: 0.14 }); },
-    beep: () => { tone(880, 0.12, { type: 'square', gain: 0.035 }); tone(880, 0.12, { type: 'square', gain: 0.035, delay: 0.2 }); },
+    beep: () => { tone(62, 0.16, { type: 'sine', gain: 0.16, slide: 0.62 }); tone(58, 0.18, { type: 'sine', gain: 0.13, slide: 0.6, delay: 0.22 }); tone(740, 0.14, { type: 'sine', gain: 0.03, delay: 0.02 }); },
     gasp: () => { noise(0.6, { freq: 1600, q: 0.7, gain: 0.08, attack: 0.1, decay: 0.6 }); tone(330, 0.9, { type: 'sine', gain: 0.06, slide: 0.5, delay: 0.2 }); },
     gate: () => { tone(330, 0.4, { type: 'sine', gain: 0.08 }); tone(262, 0.5, { type: 'sine', gain: 0.07, delay: 0.2 }); },
+    anchor: () => { noise(0.08, { freq: 2900, q: 2.4, gain: 0.15 }); tone(1220, 0.09, { type: 'triangle', gain: 0.055, slide: 0.72 }); },
+    radio: () => { noise(0.05, { freq: 2400, q: 1.8, gain: 0.06 }); tone(1046, 0.06, { type: 'sine', gain: 0.035, delay: 0.04 }); tone(1318, 0.07, { type: 'sine', gain: 0.03, delay: 0.11 }); },
+    fork: () => { [523, 659, 784].forEach((f, i) => tone(f, 0.18, { type: 'triangle', gain: 0.055, delay: i * 0.06 })); },
+    crumble_crack: () => { noise(0.045, { freq: 3800, q: 3.0, gain: 0.14 }); tone(2200, 0.06, { type: 'triangle', gain: 0.045, slide: 0.55 }); },
+    crumble_fall: () => { tone(340, 0.42, { type: 'sine', gain: 0.11, slide: 0.28 }); noise(0.35, { freq: 1100, q: 1.0, gain: 0.14, decay: 0.35 }); },
+    shelter: () => { noise(0.28, { freq: 260, q: 0.7, gain: 0.14, type: 'lowpass', attack: 0.04, decay: 0.28 }); },
+    badge: () => { duck(1.3); [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => { tone(f, 0.32, { type: 'triangle', gain: 0.065, delay: i * 0.08 }); }); bell(1568, 0.035); },
+    prayer_chime: () => { tone(528, 1.3, { type: 'sine', gain: 0.045, attack: 0.02 }); tone(1056, 0.9, { type: 'sine', gain: 0.022, attack: 0.03 }); tone(1584, 0.65, { type: 'sine', gain: 0.012, attack: 0.04 }); },
   };
+
+  // Cinematic low timpani pulse for high altitude & avalanche tension (no white noise!)
+  function timpani(gain = 0.08, pitch = 58) {
+    if (!ctx || !musicOn || !enabled) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(pitch, t);
+    o.frequency.exponentialRampToValueAtTime(pitch * 0.62, t + 0.26);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.32);
+    o.connect(g); g.connect(musicBus); o.start(t); o.stop(t + 0.35);
+  }
+
+  function setIntensity(progress = 0, { avalanche = false, o2Low = false, inPlay = false, dt = 0.016 } = {}) {
+    if (!ctx || !score) return;
+    const t = ctx.currentTime;
+    const active = inPlay && musicOn && enabled;
+    const p = Math.max(0, Math.min(1, progress));
+    const lowTarget = active ? Math.max(0, (p - 0.28) / 0.72) * 0.085 + (avalanche ? 0.045 : 0) : 0;
+    const fifthTarget = active ? Math.max(0, (p - 0.42) / 0.58) * 0.048 + (avalanche ? 0.025 : 0) : 0;
+    const hiTarget = active ? Math.max(0, (p - 0.64) / 0.36) * 0.036 + (avalanche ? 0.018 : 0) : 0;
+    score.low.g.gain.setTargetAtTime(lowTarget, t, 0.45);
+    score.fifth.g.gain.setTargetAtTime(fifthTarget, t, 0.55);
+    score.hi.g.gain.setTargetAtTime(hiTarget, t, 0.65);
+    score.lpf.frequency.setTargetAtTime(280 + p * 360 + (avalanche ? 180 : 0), t, 0.5);
+    // Gently elevate base music track volume as the climb intensifies
+    if (current && active) {
+      current.gain.gain.setTargetAtTime(MUSIC_VOL * (0.94 + p * 0.32 + (avalanche ? 0.12 : 0)), t, 0.6);
+    }
+    // Rhythmic timpani / dramatic altitude pulse above 56%, or urgent pulse during avalanche
+    if (active && (avalanche || p >= 0.56 || o2Low)) {
+      pulseT -= dt;
+      if (pulseT <= 0) {
+        const period = avalanche ? 0.42 : p >= 0.86 ? 0.68 : 1.18 - (p - 0.56) * 1.1;
+        pulseT = Math.max(0.38, period);
+        timpani(avalanche ? 0.13 : 0.055 + p * 0.06, avalanche ? 66 : 56 + p * 6);
+      }
+    } else {
+      pulseT = 0.2;
+    }
+  }
 
   return {
     unlock: ensure,
@@ -179,6 +241,7 @@ export function createAudio(base = './assets/audio/') {
     music: (key) => setMusic(key),
     stats: () => ({ sfx: buffers.size, current: current?.key || null, state: ctx?.state || 'none', loopEnd: current?.src.loopEnd, dur: current?.src.buffer.duration }),
     suspend(hidden) { if (!ctx) return; if (hidden) ctx.suspend?.(); else ctx.resume?.(); },
-    setWind(level) { if (windGain && ctx) windGain.gain.setTargetAtTime(enabled ? level : 0, ctx.currentTime, 0.6); if (windFilter && ctx) windFilter.frequency.setTargetAtTime(380 + level * 900, ctx.currentTime, 0.8); },
+    setWind() {},
+    setIntensity,
   };
 }

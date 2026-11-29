@@ -6,53 +6,62 @@ export const CAMERA = {
   // Offset from the follow target (world units = lane cells). Camera sits behind-right and above,
   // so forward (−z) runs up the screen and lanes read as near-horizontal bands.
   offset: new THREE.Vector3(1.8, 8.4, 9.0),
-  viewWidth: 6.6,      // cells visible across a portrait phone
-  minViewHeight: 11.0, // keep enough look-ahead on short screens
+  viewWidth: 6.6,       // cells visible across a portrait phone
+  minViewHeight: 11.4,  // portrait / tablet floor
+  desktopViewHeight: 12.6, // taller look-ahead on MacBook / desktop widescreen
 };
 
 export function createScene(canvas) {
-  // MSAA everywhere: on Apple's tile-based GPUs (iPhone/iPad) 4× MSAA is nearly free and keeps voxel edges,
-  // ropes and ladder rungs smooth instead of stair-stepped. Native density up to 2×.
-  const dpr = window.devicePixelRatio || 1;
+  // MSAA everywhere: on Apple Silicon / iPad tile GPUs 4× MSAA is fast and keeps voxel edges crisp.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(dpr, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setClearColor(0x000000, 0); // CSS gradient sky shows through
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(new THREE.Color(PALETTE.day.skyHorizon), 15.0, 17.9);
+  scene.fog = new THREE.Fog(new THREE.Color(PALETTE.day.skyHorizon), 22.0, 28.5);
 
-  const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 120);
+  const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 140);
 
   // Light: neutral-warm ambient + key light from the upper left (ART-BIBLE §3)
   const ambient = new THREE.HemisphereLight(0xF6F1F0, 0xC5D5E8, 2.1);
   scene.add(ambient);
   const sun = new THREE.DirectionalLight(0xFFFDFB, 2.4);
   sun.castShadow = true;
-  // big screens (iPad, desktop) show cells ~1.5× larger: a 2048 shadow map keeps shadow edges crisp there
+  // big screens (MacBook, iPad) show cells larger: a 2048 shadow map keeps shadow edges crisp there
   const bigScreen = Math.min(window.screen?.width || 0, window.screen?.height || 0) >= 700;
   sun.shadow.mapSize.set(bigScreen ? 2048 : 1024, bigScreen ? 2048 : 1024);
   const sc = sun.shadow.camera;
-  sc.left = -11; sc.right = 11; sc.top = 11; sc.bottom = -11; sc.near = 1; sc.far = 60;
+  sc.left = -13; sc.right = 13; sc.top = 15; sc.bottom = -13; sc.near = 1; sc.far = 70;
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.02;
-  
+
   scene.add(sun, sun.target);
 
-  let zoom = 1, baseHalfW = CAMERA.viewWidth / 2;
+  let zoom = 1, baseHalfW = CAMERA.viewWidth / 2, baseViewH = CAMERA.minViewHeight, isWide = false;
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    // Cap effective pixel budget on huge Retina/4K displays so 60/120fps stays rock-solid with MSAA
+    const dpr = window.devicePixelRatio || 1;
+    const budgetDpr = Math.sqrt(5200000 / Math.max(1, w * h));
+    renderer.setPixelRatio(Math.max(1.25, Math.min(dpr, 2, budgetDpr)));
     renderer.setSize(w, h, false);
     const aspect = w / h;
+    isWide = aspect >= 1.2 && w >= 760;
     let viewW = CAMERA.viewWidth;
     let viewH = viewW / aspect;
-    if (viewH < CAMERA.minViewHeight) { viewH = CAMERA.minViewHeight; viewW = viewH * aspect; }
+    const minH = isWide ? CAMERA.desktopViewHeight : CAMERA.minViewHeight;
+    if (viewH < minH) { viewH = minH; viewW = viewH * aspect; }
     baseHalfW = viewW / 2;
-    // shadow frustum covers the whole visible area (wide iPad landscape sees ~16 cells across)
-    const ext = Math.max(11, baseHalfW + 4);
-    if (sc.right !== ext) { sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix(); }
+    baseViewH = viewH;
+    // shadow frustum covers the whole visible area including extra ahead lanes on MacBook
+    const extX = Math.max(12, baseHalfW + 4);
+    const extY = Math.max(14, viewH * 1.15);
+    if (sc.right !== extX || sc.top !== extY) {
+      sc.left = -extX; sc.right = extX; sc.top = extY; sc.bottom = -extY;
+      sc.updateProjectionMatrix();
+    }
     viewW /= zoom; viewH /= zoom;
     camera.left = -viewW / 2; camera.right = viewW / 2;
     camera.top = viewH / 2; camera.bottom = -viewH / 2;
@@ -63,13 +72,14 @@ export function createScene(canvas) {
 
   const target = new THREE.Vector3();
   function follow(x, z, lerp = 1) {
-    // Track the player loosely sideways, firmly forwards (look-ahead up the screen)
+    // Track the player loosely sideways, firmly forwards (more look-ahead on MacBook/desktop)
+    const lead = isWide ? 2.5 : 1.9;
     target.x += (x * 0.55 - target.x) * lerp;
-    target.z += (z - 1.6 - target.z) * lerp;
+    target.z += (z - lead - target.z) * lerp;
     camera.position.set(target.x + CAMERA.offset.x, CAMERA.offset.y, target.z + CAMERA.offset.z);
     camera.lookAt(target.x, 0, target.z);
-    sun.position.set(target.x - 7, 14, target.z + 5);
-    sun.target.position.set(target.x, 0, target.z);
+    sun.position.set(target.x - 7, 15, target.z + 5);
+    sun.target.position.set(target.x, 0, target.z - 2);
   }
   follow(0, 0, 1);
 
@@ -81,16 +91,41 @@ export function createScene(canvas) {
     dusk:    { amb: 1.6, sky: 0xE7D3E3, gnd: 0x8E97C0, sun: 1.5, sunC: 0xF7C9C8 },
     night:   { amb: 1.15, sky: 0x9FB2DD, gnd: 0x3B4A78, sun: 0.65, sunC: 0xB8C8F0 },
     sunrise: { amb: 1.9, sky: 0xFBE3DA, gnd: 0xB8B4D6, sun: 2.3, sunC: 0xFFD7B8 },
+    glacier: { amb: 2.05, sky: 0xE6F4FC, gnd: 0xA8CDE8, sun: 2.3, sunC: 0xF2FAFF },
+    ridge:   { amb: 1.75, sky: 0xE5DFEC, gnd: 0x8D95AE, sun: 2.0, sunC: 0xFFE6CC },
+    golden:  { amb: 2.0, sky: 0xFDE9D8, gnd: 0xC8B8C4, sun: 2.35, sunC: 0xFFD9B3 },
+    k2_day:  { amb: 1.95, sky: 0xEBF2FB, gnd: 0xA8BDD9, sun: 2.3, sunC: 0xF5F8FF },
+    k2_dusk: { amb: 1.5, sky: 0xD8CEE4, gnd: 0x7A83AE, sun: 1.55, sunC: 0xF4C4D0 },
   };
+  let activeTheme = 'alpine', lastMoodKey = 'day';
   function mood(key, horizonHex) {
-    const m = MOODS[key] || MOODS.day;
+    lastMoodKey = key;
+    let m = MOODS[key] || MOODS.day;
+    if (activeTheme === 'after_dark') {
+      m = key === 'night'
+        ? { amb: 1.05, sky: 0x8CA6DB, gnd: 0x26355C, sun: 0.72, sunC: 0xAEC6F5 }
+        : { amb: 1.28, sky: 0x99B2E3, gnd: 0x324472, sun: 1.05, sunC: 0xC2D7FF };
+    } else if (activeTheme === 'aurora') {
+      m = { amb: 1.30, sky: 0x7FE3CC, gnd: 0x273B66, sun: 1.02, sunC: 0xC6F5EA };
+    } else if (activeTheme === 'alpenglow') {
+      m = key === 'night'
+        ? { amb: 1.25, sky: 0xC79BB8, gnd: 0x3D355E, sun: 0.95, sunC: 0xF5B8A8 }
+        : { amb: 1.95, sky: 0xFFE0D1, gnd: 0x8F7AA3, sun: 2.35, sunC: 0xFFC099 };
+    }
     ambient.intensity = m.amb; ambient.color.setHex(m.sky); ambient.groundColor.setHex(m.gnd);
     sun.intensity = m.sun; sun.color.setHex(m.sunC);
     if (horizonHex) scene.fog.color.set(horizonHex);
+  }
+  function setTheme(theme, horizonHex) {
+    activeTheme = theme || 'alpine';
+    mood(lastMoodKey, horizonHex);
   }
 
   function setZoom(z) { if (Math.abs(z - zoom) < 0.001) return; zoom = z; resize(); }
   // half-width (cells) of the world that can ever be on screen at play zoom: camera half-width + sideways follow + tilt margin
   const worldSpan = () => baseHalfW + 2.2 + 2.5;
-  return { renderer, scene, camera, sun, follow, resize, mood, setZoom, worldSpan, get zoom() { return zoom; } };
+  // how many rows ahead/behind to build so the upper horizon never cuts off on MacBook or mobile
+  const lookAhead = () => Math.max(10, Math.ceil(baseViewH * 0.85) + (isWide ? 4 : 2));
+  const fogRange = () => isWide ? [23.5, 30.5] : [19.0, 24.5];
+  return { renderer, scene, camera, sun, follow, resize, mood, setTheme, setZoom, worldSpan, lookAhead, fogRange, get isWide() { return isWide; }, get zoom() { return zoom; } };
 }

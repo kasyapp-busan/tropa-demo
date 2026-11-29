@@ -1,14 +1,14 @@
 // Visual layer: lanes, movers, props, player animation, effects, sky. Reads world + sim; never mutates them.
 import * as THREE from '../vendor/three.module.min.js';
-import { COLS, DECO, moverX, seracState, windState, isPlatformLane, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving } from './world.js';
-import { HOP_TIME } from './sim.js';
+import { COLS, DECO, moverX, seracState, windState, chuteState, isPlatformLane, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving } from './world.js';
+import { HOP_TIME, CRUMBLE_TIME } from './sim.js';
 import { makePropMesh, getPropGeometry, FACES_PLUS_X } from './props.js';
 import { createBatch, placeMatrix } from './batch.js';
 import { altitudeAt, BIOMES, BASE_ALT, M_PER_LANE } from './world.js';
 import { PALETTE } from './palette.js';
 import { KASYM_BEST_LANE } from './personal.js';
 
-const AHEAD = 6, BEHIND = 6;
+const DEFAULT_AHEAD = 10, BEHIND = 7;
 
 // Ground colour sets: [top colours…] (per-cell variation), side tint
 const GROUNDS = {
@@ -16,6 +16,10 @@ const GROUNDS = {
   snow: ['#FFFBF5', '#F6F4F2', '#EEF2F7', '#FFFFFF', '#F1EEF4'],
   ice: ['#DDEBF6', '#CFE3F3', '#E6F1F9', '#C9DEEF', '#F2F8FC'],
   blueice: ['#CFE3F3', '#BCD6EC', '#DCEAF6', '#B6D2EA', '#E8F2FA'],
+  deepice: ['#8CC5EA', '#79B7E2', '#9ED1F0', '#6DAAD9', '#B3DDF5'],
+  obsidian: ['#525A6E', '#485064', '#5E667A', '#424A5C', '#697288'],
+  granite: ['#7B8294', '#6E7587', '#8A91A3', '#62697B', '#DCE4F0'],
+  pass: ['#CBBBA4', '#BEAD96', '#D7C8B3', '#F5EFE6', '#B3A28B'],
   yellowrock: ['#CDB98A', '#C2AC7B', '#D8C79C', '#FFFBF5', '#B9A274', '#F4EEE3'],
   scree: ['#9C948C', '#8C8279', '#A8A097', '#E3ECF8', '#857D76'],
   camp: ['#B9B2A8', '#AFA597', '#C9C1B4', '#FFFBF5'],
@@ -76,9 +80,10 @@ function signPost(text, x, color = '#F4F1EA', big = false) {
   const pole = new THREE.Mesh(sgeo(0.05, 1.3, 0.05), smat('#8C6A4A')); pole.position.y = 0.65;
   const cloth = new THREE.Mesh(sgeo(0.42, 0.26, 0.03), smat(color)); cloth.position.set(0.23, 1.12, 0);
   grp.add(pole, cloth);
-  const cv = document.createElement('canvas'); cv.width = (big ? 512 : 320) * 2; cv.height = 128;
-  const cx = cv.getContext('2d'); cx.scale(2, 2); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.92)'; cx.beginPath(); cx.roundRect(2, 6, cv.width / 2 - 4, 52, 14); cx.fill();
-  cx.fillStyle = big ? '#FFFBF5' : '#182744'; cx.font = `700 ${big ? 28 : 26}px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, cv.width / 4, 33);
+  const baseW = Math.max(big ? 512 : 340, Math.min(640, text.length * 19 + 54));
+  const cv = document.createElement('canvas'); cv.width = baseW * 2; cv.height = 128;
+  const cx = cv.getContext('2d'); cx.scale(2, 2); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.94)'; cx.beginPath(); cx.roundRect(2, 6, baseW - 4, 52, 14); cx.fill();
+  cx.fillStyle = big ? '#FFFBF5' : '#182744'; cx.font = `700 ${big ? 28 : 25}px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, baseW / 2, 33);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false })); sp.userData.ownTex = true;
   const w = (cv.width / cv.height) * 0.4; sp.scale.set(w, 0.4, 1); sp.position.set(0.25, 1.7, 0); grp.add(sp);
@@ -87,8 +92,8 @@ function signPost(text, x, color = '#F4F1EA', big = false) {
 }
 
 // Small non-blocking ground details so no cell looks empty (stones, snow tufts, cracks, route wands, cairns)
-const TRACK = { moraine: '#968C82', snow: '#E4E8EF', ice: '#C3D8EA', blueice: '#AFCBE3', yellowrock: '#BBA67A', scree: '#8A827B' };
-const STONES = { moraine: ['#8C8279', '#9C948C', '#7A7068'], scree: ['#857D76', '#6E6862'], yellowrock: ['#B9A274', '#A58F63'], snow: ['#87A1C1', '#9CB0CC'], ice: ['#8FBDDF', '#A9CDE8'], blueice: ['#7FAAD3', '#94BBDD'], camp: ['#8C8279', '#9C948C'] };
+const TRACK = { moraine: '#968C82', snow: '#E4E8EF', ice: '#C3D8EA', blueice: '#AFCBE3', deepice: '#6DAAD9', obsidian: '#6A7389', granite: '#99A1B3', pass: '#B6A58D', yellowrock: '#BBA67A', scree: '#8A827B' };
+const STONES = { moraine: ['#8C8279', '#9C948C', '#7A7068'], scree: ['#857D76', '#6E6862'], obsidian: ['#3A4154', '#4B5368', '#788299'], granite: ['#596073', '#6E7588', '#A5ADC0'], pass: ['#A3937D', '#8C7B66', '#E8DFD1'], yellowrock: ['#B9A274', '#A58F63'], snow: ['#87A1C1', '#9CB0CC'], ice: ['#8FBDDF', '#A9CDE8'], blueice: ['#7FAAD3', '#94BBDD'], deepice: ['#5A96C7', '#79B4DF', '#D6ECFA'], camp: ['#8C8279', '#9C948C'] };
 function addDetails(batch, lane, n, platform, span = DECO) {
   if (platform) {
     // icicles / snow on crevasse lips
@@ -97,9 +102,9 @@ function addDetails(batch, lane, n, platform, span = DECO) {
   }
   const ground = lane.type === 'camp' ? 'camp' : lane.ground;
   const stones = STONES[ground] || STONES.snow;
-  const snowy = ['snow', 'ice', 'blueice'].includes(ground);
+  const snowy = ['snow', 'ice', 'blueice', 'deepice'].includes(ground);
   for (let x = -span; x <= span; x++) {
-    if (lane.obstacles.has(x)) continue;
+    if (lane.obstacles.has(x) || lane.fragile?.has(x)) continue;
     const r = hash2(x * 13, n * 7), r2 = hash2(n * 11, x * 3);
     const ox = x + (r2 - 0.5) * 0.6, oz = (r - 0.5) * 0.6;
     if (r < 0.28) { // little stones
@@ -197,8 +202,9 @@ function yetiLaneOf(world) {
 }
 
 export function createView(scene, world, sim, opts = {}) {
-  // how far the ground + scenery extend sideways: DECO on phones, wider on iPad landscape / desktop
+  // how far the ground + scenery extend sideways and ahead: wider & deeper on MacBook / desktop
   let SPAN = Math.max(DECO, Math.ceil(opts.getSpan?.() || DECO));
+  let AHEAD = Math.max(DEFAULT_AHEAD, Math.ceil(opts.getAhead?.() || DEFAULT_AHEAD));
   const reduced = opts.reducedMotion;
   const root = new THREE.Group();
   scene.add(root);
@@ -231,7 +237,10 @@ export function createView(scene, world, sim, opts = {}) {
     for (let x = -SPAN; x <= SPAN; x++) {
       let y = -0.17, hex;
       const r = hash2(n, x);
-      if (lane.type === 'slide') { hex = pal[Math.floor(r * pal.length)]; if (Math.abs(x) > COLS) { hex = '#E3F1FA'; y += 0.04 + r * 0.06; } }
+      if (lane.fragile?.has(x)) {
+        // Dark crevasse chasm sits underneath a crumbling cornice slab
+        hex = '#263B5E'; y = -0.95;
+      } else if (lane.type === 'slide') { hex = pal[Math.floor(r * pal.length)]; if (Math.abs(x) > COLS) { hex = '#E3F1FA'; y += 0.04 + r * 0.06; } }
       else if (platform) {
         if (lane.type === 'stream') { hex = r < 0.5 ? '#9CC6E4' : '#8FBDDF'; y = -0.32; }
         else { hex = r < 0.5 ? '#3E5F8F' : '#355585'; y = -0.95; }
@@ -248,6 +257,47 @@ export function createView(scene, world, sim, opts = {}) {
     }
     blocks.instanceMatrix.needsUpdate = true; blocks.instanceColor.needsUpdate = true;
     g.add(blocks);
+
+    // K2 crumbling snow cornice slabs (sit over the chasm until stepped on for CRUMBLE_TIME)
+    if (lane.fragile?.size) {
+      view.extras.fragile = new Map();
+      for (const fxCol of lane.fragile) {
+        const fg = new THREE.Group();
+        const slab = new THREE.Mesh(sgeo(0.94, 0.28, 0.94), smat('#D7ECF8'));
+        slab.position.y = -0.14; slab.receiveShadow = true; fg.add(slab);
+        // Dark-blue crack lines across the top so fragile tiles read immediately
+        const cr1 = new THREE.Mesh(sgeo(0.76, 0.015, 0.05), smat('#4C76A8')); cr1.position.set(0, 0.008, -0.12); cr1.rotation.y = 0.35; fg.add(cr1);
+        const cr2 = new THREE.Mesh(sgeo(0.55, 0.015, 0.045), smat('#4C76A8')); cr2.position.set(0.1, 0.008, 0.16); cr2.rotation.y = -0.5; fg.add(cr2);
+        const rim = new THREE.Mesh(sgeo(0.94, 0.04, 0.06), smat('#FFFFFF')); rim.position.set(0, -0.01, 0.44); fg.add(rim);
+        fg.position.set(fxCol, 0, 0);
+        if (sim.state.collapsed?.has(`${n},${fxCol}`)) fg.visible = false;
+        g.add(fg);
+        view.extras.fragile.set(fxCol, fg);
+      }
+    }
+
+    // K2 vertical rockfall chutes (warning reticle + growing shadow + falling granite boulder)
+    if (lane.type === 'chute' && lane.chutes) {
+      view.extras.chutes = [];
+      for (const ch of lane.chutes) {
+        const ringMat = new THREE.MeshBasicMaterial({ color: '#E87A4A', transparent: true, opacity: 0.25 });
+        const ring = new THREE.Group();
+        const r1 = new THREE.Mesh(sgeo(0.86, 0.02, 0.08), ringMat); r1.position.set(0, 0.015, -0.4);
+        const r2 = new THREE.Mesh(sgeo(0.86, 0.02, 0.08), ringMat); r2.position.set(0, 0.015, 0.4);
+        const r3 = new THREE.Mesh(sgeo(0.08, 0.02, 0.86), ringMat); r3.position.set(-0.4, 0.015, 0);
+        const r4 = new THREE.Mesh(sgeo(0.08, 0.02, 0.86), ringMat); r4.position.set(0.4, 0.015, 0);
+        ring.add(r1, r2, r3, r4);
+        ring.position.set(ch.col, 0, 0);
+        g.add(ring);
+        const shMat = new THREE.MeshBasicMaterial({ color: '#182744', transparent: true, opacity: 0 });
+        const shadow = new THREE.Mesh(sgeo(0.75, 0.015, 0.75), shMat);
+        shadow.position.set(ch.col, 0.01, 0);
+        g.add(shadow);
+        const rock = makePropMesh('chute_boulder') || makePropMesh('rock_chunk');
+        if (rock) { rock.visible = false; rock.position.set(ch.col, 8, 0); g.add(rock); }
+        view.extras.chutes.push({ ch, ring, ringMat, shadow, shMat, rock });
+      }
+    }
 
     if (platform && lane.type !== 'stream') {
       // crevasse lips: snow edges hanging over the gap
@@ -305,10 +355,13 @@ export function createView(scene, world, sim, opts = {}) {
       const x = side * c;
       if (hash2(n * 7 + 3, x) < 0.55) { const kind = lane.deco[Math.floor(hash2(x, n * 13) * lane.deco.length)].kind; place(kind, x + (hash2(n, x) - 0.5) * 0.3, 0.85 + hash2(x, n) * 0.35, hash2(x * 7, n) * Math.PI * 2); }
     }
-    // far "valley walls" for depth: big ice towers / rock ribs at the outermost columns
-    if (!platform) for (const side of [-1, 1]) {
+    // far "valley walls" for depth: only on non-traffic lanes so cross-moving NPCs never clip through edge rocks
+    const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac';
+    if (!platform && !hasCrossTraffic) for (const side of [-1, 1]) {
       if (hash2(n * 3, side) < 0.7) {
-        const wall = ['icefall', 'lhotse', 'cwm', 'camp1', 'camp2', 'camp3'].includes(lane.biome) ? 'serac_tall' : lane.biome === 'death_zone' || lane.biome === 'summit' ? 'ice_block_b' : 'boulder_c';
+        const wall = ['icefall', 'lhotse', 'cwm', 'camp1', 'camp2', 'camp3', 'blue_glacier', 'serac_field', 'bottleneck'].includes(lane.biome) ? 'serac_tall'
+          : ['abruzzi', 'house_chimney', 'black_pyramid', 'karakoram_ridge'].includes(lane.biome) ? 'slate_boulder'
+          : lane.biome === 'death_zone' || lane.biome === 'summit' || lane.biome === 'k2_summit' ? 'ice_block_b' : 'boulder_c';
         place(wall, side * (SPAN + 0.2), 1.2 + hash2(n, side * 9) * 0.6, hash2(side, n) * 6.28);
       }
     }
@@ -323,17 +376,24 @@ export function createView(scene, world, sim, opts = {}) {
     } else addDetails(batch, lane, n, platform, SPAN);
     if (lane.type === 'queue') for (let x = -SPAN; x <= SPAN; x += 3) { batch.addBox(x - 0.03, 0, -0.15, 0.06, 0.62, 0.06, '#C9D2DC'); }
     if (lane.obstacles.get(2) === 'snowman') addSnowman(batch, 2);
-    if (n === KASYM_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
+    if (world.mountain !== 'k2' && n === KASYM_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
     const yl = yetiLaneOf(world);
     if (yl && n < yl && n >= yl - 3 && !platform) addYetiPrints(batch, -4.0 + (yl - n) * 1.15);
     if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
     if (lane.special === 'summit') place('summit_tripod', 0.5, 1.2);
+    if (lane.landmark === 'resting_climber') place('resting_climber', -(COLS + 1.1), 1.05, 0.25);
+    if (lane.landmark === 'memorial_cairn') place('memorial_cairn', COLS + 1.1, 1.05, -0.2);
+    if (lane.special === 'fork' && lane.fork) {
+      // Glowing left/right fork floor markers leading into each branch
+      for (let c = -COLS; c <= -1; c++) batch.addBox(c - 0.42, 0.015, -0.42, 0.84, 0.02, 0.84, '#6FB7E8', false);
+      for (let c = 1; c <= COLS; c++) batch.addBox(c - 0.42, 0.015, -0.42, 0.84, 0.02, 0.84, '#E89B5F', false);
+    }
     if (lane.special === 'gate') {
       batch.addBox(-COLS - 1, 0.52, 0.27, COLS * 2 + 2, 0.06, 0.06, '#8F263F');
       for (let k = -COLS - 1; k <= COLS + 1; k++) batch.addBox(k - 0.11, 0.3, 0.29, 0.22, 0.24, 0.02, PALETTE.prayerFlags[(k + 10) % 5]);
     }
-    // prayer-flag strings over camps and some Base Camp lanes (merged, no extra draw calls)
-    if ((n < -4 || n > 3) && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'base_camp' && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
+    // prayer-flag strings over camps, Base Camp and Prayer Pass lanes (merged, no extra draw calls)
+    if ((n < -4 || n > 3) && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'prayer_pass' && !platform && hash2(n, 99) < 0.45) || ((lane.biome === 'base_camp' || lane.biome === 'k2_base') && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
       const y0 = 1.7, x0 = -DECO + 1.5, x1 = DECO - 1.5, N = 30;
       for (let k = 0; k <= N; k++) {
         const u = k / N, x = x0 + (x1 - x0) * u, y = y0 - Math.sin(u * Math.PI) * 0.45;
@@ -356,8 +416,15 @@ export function createView(scene, world, sim, opts = {}) {
       if (f.lane !== n) continue;
       g.add(signPost(f.label, f.side * (COLS + 0.85), f.color));
     }
-    const sign = SIGNS.get(n);
+    const sign = (world.signs || SIGNS).get(n);
     if (sign) g.add(signPost(sign.text, sign.side * (COLS + 1.3), sign.color, sign.big));
+    if (lane.special === 'fork' && lane.fork) {
+      g.add(signPost(lane.fork.left.tag, -(COLS + 0.9), '#4A9CD6', false));
+      g.add(signPost(lane.fork.right.tag, COLS + 0.9, '#C86D46', false));
+    }
+    if (lane.landmark === 'resting_climber' && world.mountain === 'everest') {
+      g.add(signPost('Зелёные ботинки · 8 500 м', -(COLS + 1.3), '#5E6690', false));
+    }
     if (lane.special === 'yeti') { const y = makeYeti(); y.position.set(-(COLS + 0.8), 0, -0.1); y.scale.setScalar(1.15); y.rotation.y = 0.5; g.add(y); view.extras.yeti = y; }
     if (lane.special === 'dog') { const dog = makePropMesh('dog'); if (dog) { dog.position.set(COLS + 0.9, 0, 0); dog.rotation.y = -Math.PI / 2; g.add(dog); view.extras.dog = dog; } }
 
@@ -385,6 +452,7 @@ export function createView(scene, world, sim, opts = {}) {
     root.remove(view.group);
     view.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh && o.geometry && o.geometry !== blockGeo && !o.userData.shared && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isSprite && o.material.map && o.userData.ownTex) { o.material.map.dispose(); o.material.dispose(); } });
     view.extras.flagMat?.dispose(); view.extras.streakMat?.dispose();
+    if (view.extras.chutes) for (const c of view.extras.chutes) { c.ringMat.dispose(); c.shMat.dispose(); }
     laneViews.delete(view.n);
   }
 
@@ -394,18 +462,21 @@ export function createView(scene, world, sim, opts = {}) {
   let facingAngle = Math.PI, landSquash = 0, deathAnim = null, bumpT = 0, bumpDir = null, slideLean = 0, ropeT = 0;
   const FACING = { up: Math.PI, down: 0, left: -Math.PI / 2, right: Math.PI / 2 };
 
-  // ---------- effects ----------
-  const fx = [];
+  // ---------- effects (pooled so bursts never allocate meshes mid-frame) ----------
+  const fx = [], fxPool = [];
   const fxGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
   const fxMats = {};
   const fxMat = (hex) => fxMats[hex] || (fxMats[hex] = new THREE.MeshLambertMaterial({ color: hex }));
   function burst(x, y, z, hex, count, speed = 1.6, up = 1.8, life = 0.45, size = 1) {
+    const mat = fxMat(hex);
     for (let k = 0; k < count; k++) {
-      const p = new THREE.Mesh(fxGeo, fxMat(hex));
+      let p;
+      if (fxPool.length) { p = fxPool.pop(); p.material = mat; p.visible = true; }
+      else if (fx.length < 110) { p = new THREE.Mesh(fxGeo, mat); root.add(p); }
+      else { const oldest = fx.shift(); p = oldest.p; p.material = mat; p.visible = true; }
       p.scale.setScalar(size * (0.7 + Math.random() * 0.6));
       p.position.set(x, y, z);
       const a = Math.random() * Math.PI * 2;
-      root.add(p);
       fx.push({ p, vx: Math.cos(a) * speed * (0.4 + Math.random()), vz: Math.sin(a) * speed * (0.4 + Math.random()), vy: up * (0.6 + Math.random() * 0.6), life, t: 0 });
     }
   }
@@ -495,9 +566,43 @@ export function createView(scene, world, sim, opts = {}) {
   let weatherK = 0, weatherPhase = null;
   function setWeather(w) { weatherK = w ? w.k : 0; weatherPhase = w ? w.phase : null; }
 
-  // headlamp for night
-  const headlamp = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: typeof document.createElement === 'function' ? makeGlowTex() : null, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-  headlamp.rotation.x = -Math.PI / 2; headlamp.position.set(0, 0.02, -1.0); player.root.add(headlamp);
+  // headlamp for night (brighter & wider in K2 Bottleneck)
+  const headlamp = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 4.6), new THREE.MeshBasicMaterial({ map: typeof document.createElement === 'function' ? makeGlowTex() : null, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  headlamp.rotation.x = -Math.PI / 2; headlamp.position.set(0, 0.03, -1.6); player.root.add(headlamp);
+
+  // Active ice-axe anchor ring around player's boots (K2)
+  const anchorRingMat = new THREE.MeshBasicMaterial({ color: '#F2C872', transparent: true, opacity: 0, depthWrite: false });
+  const anchorRing = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.52, 20), anchorRingMat);
+  anchorRing.rotation.x = -Math.PI / 2; anchorRing.position.y = 0.04;
+  player.root.add(anchorRing);
+
+  // Racing Ghost Climbers (translucent voxel climber silhouettes for PB & Kasym)
+  function makeGhost(hex, label) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshLambertMaterial({ color: hex, transparent: true, opacity: 0.44, depthWrite: false });
+    const body = new THREE.Mesh(sgeo(0.42, 0.52, 0.30), mat); body.position.y = 0.46;
+    const head = new THREE.Mesh(sgeo(0.30, 0.30, 0.30), mat); head.position.y = 0.88;
+    const legs = new THREE.Mesh(sgeo(0.36, 0.24, 0.24), mat); legs.position.y = 0.12;
+    const halo = new THREE.Sprite(glowMatFn()); halo.scale.set(1.25, 1.25, 1); halo.position.y = 0.55;
+    g.add(body, head, legs, halo);
+    if (label && typeof document.createElement === 'function') {
+      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+      const cx = cv.getContext('2d');
+      cx.fillStyle = 'rgba(24,39,68,0.72)'; cx.beginPath(); cx.roundRect(24, 12, 208, 40, 14); cx.fill();
+      cx.fillStyle = '#FFFBF5'; cx.font = '700 22px -apple-system, Segoe UI, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillText(label, 128, 33);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.88, fog: false }));
+      sp.scale.set(1.6, 0.4, 1); sp.position.set(0, 1.38, 0); g.add(sp);
+    }
+    g.visible = false;
+    root.add(g);
+    return g;
+  }
+  const ghosts = {
+    pb: makeGhost('#F28FB0', 'Рекорд'),
+    kasym: makeGhost('#74B8F0', 'Касым'),
+  };
 
   // ---------- events from sim ----------
   function onEvents(events) {
@@ -514,10 +619,18 @@ export function createView(scene, world, sim, opts = {}) {
       if (e.type === 'pickup') {
         const v = laneViews.get(e.lane); const mesh = v && v.pickups.get(e.x);
         if (mesh) { mesh.visible = false; }
-        const col = { token_flag: '#F2C872', tea_thermos: '#C84664', o2_bottle: '#E87A4A', crampons: '#C9D2DC', sherpa_rope: '#D4574E' }[e.kind] || '#9AA7B6';
+        const col = { token_flag: '#F2C872', tea_thermos: '#C84664', o2_bottle: '#E87A4A', crampons: '#C9D2DC', sherpa_rope: '#D4574E', ice_axe_pickup: '#F2C872' }[e.kind] || '#9AA7B6';
         burst(e.x, 0.5, -e.lane, col, e.bonus > 1 ? 16 : 8, 1.4, 2.4, 0.5, e.bonus > 1 ? 1.2 : 0.9);
       }
       if (e.type === 'rope') { burst(e.x, 0.5, -e.lane, '#D4574E', 10, 1.8, 2.6, 0.6); burst(e.x, 0.5, -e.lane, '#F2C872', 10, 1.8, 2.6, 0.6); landSquash = 1; ropeT = 0.5; }
+      if (e.type === 'axe_save') { burst(e.x, 0.5, -e.lane, '#F2C872', 12, 2.0, 2.8, 0.6); burst(e.x, 0.5, -e.lane, '#DDE6F0', 8, 1.6, 2.2, 0.5); landSquash = 1; ropeT = 0.45; }
+      if (e.type === 'anchor_on') { burst(e.x, 0.12, -e.lane, '#F2C872', 8, 1.5, 1.8, 0.35, 0.85); landSquash = 0.85; }
+      if (e.type === 'fork_choice') {
+        burst(s.x, 0.8, -s.lane, e.side === 'left' ? '#6FB7E8' : '#E89B5F', 18, 2.2, 3.0, 0.75, 1.15);
+        rebuildAbove(s.lane - 1);
+      }
+      if (e.type === 'crumble_drop') { burst(e.x, 0.0, -e.lane, '#B3DDF5', 10, 1.4, 1.2, 0.5, 1.1); }
+      if (e.type === 'wind_shelter') { burst(e.x, 0.4, -e.lane, '#FFFFFF', 6, 1.1, 1.0, 0.35, 0.7); }
       if (e.type === 'slide') slideLean = 1;
       if (e.type === 'avalanche_warn') { aval.visible = true; avalRise = 0; avalFade = 1; }
       if (e.type === 'avalanche_end') burst(s.x, 1.0, -s.lane, '#F2C872', 18, 2.2, 3.4, 0.9, 1.2);
@@ -569,7 +682,7 @@ export function createView(scene, world, sim, opts = {}) {
     // stream lanes in/out of range
     const center = Math.round(laneF);
     for (let n = center - BEHIND; n <= center + AHEAD; n++) if (!laneViews.has(n)) buildLane(n);
-    for (const v of [...laneViews.values()]) if (v.n < center - BEHIND - 1 || v.n > center + AHEAD + 1) disposeLane(v);
+    for (const v of laneViews.values()) if (v.n < center - BEHIND - 1 || v.n > center + AHEAD + 1) disposeLane(v);
 
     // movers + lane extras
     for (const v of laneViews.values()) {
@@ -581,8 +694,49 @@ export function createView(scene, world, sim, opts = {}) {
         const visible = Math.abs(cx) < SPAN + 3;
         mv.holder.visible = visible;
         if (lane.stepper) { const mov = queueMoving(lane, t); mv.mesh.position.y = mov ? Math.abs(Math.sin(t * 14 + mv.phase)) * 0.05 : 0; mv.mesh.rotation.z = mov ? Math.sin(t * 14 + mv.phase) * 0.05 : Math.sin(t * 1.5 + mv.phase) * 0.015; }
+        else if (mv.m.kind === 'snowball') { mv.mesh.rotation.z = -lane.dir * (t * lane.speed * 2.8 + mv.phase); mv.mesh.position.y = Math.abs(Math.sin(t * 6 + mv.phase)) * 0.06; }
         else if (FACES_PLUS_X.has(mv.m.kind)) { mv.mesh.position.y = Math.abs(Math.sin(t * 7 * lane.speed + mv.phase)) * 0.05; mv.mesh.rotation.z = Math.sin(t * 7 * lane.speed + mv.phase) * 0.04; }
         if (mv.m.kind === 'ice_floe') mv.mesh.position.y = Math.sin(t * 2 + mv.phase) * 0.02;
+      }
+      if (v.extras.fragile) {
+        for (const [col, fg] of v.extras.fragile) {
+          const k = `${v.n},${col}`;
+          if (sim.state.collapsed?.has(k)) { fg.visible = false; continue; }
+          fg.visible = true;
+          const el = sim.state.crumble?.get(k);
+          if (el != null) {
+            const p = Math.min(1, el / CRUMBLE_TIME);
+            fg.position.x = col + Math.sin(t * 58) * (0.04 + p * 0.05);
+            fg.position.y = -p * 0.14;
+          } else { fg.position.x = col; fg.position.y = 0; }
+        }
+      }
+      if (v.extras.chutes) {
+        for (const co of v.extras.chutes) {
+          const st = chuteState(co.ch, t);
+          if (st.warning) {
+            const pulse = 0.55 + 0.45 * Math.sin(t * 24);
+            co.ringMat.color.set('#D4574E'); co.ringMat.opacity = 0.4 + 0.55 * pulse;
+            co.shMat.opacity = 0.12 + 0.35 * st.progress;
+            const sc = 0.35 + 0.65 * st.progress; co.shadow.scale.set(sc, 1, sc);
+            if (co.rock) co.rock.visible = false;
+          } else if (st.falling) {
+            co.ringMat.color.set('#D4574E'); co.ringMat.opacity = Math.max(0, 1 - st.progress * 1.4);
+            co.shMat.opacity = 0.5 * (1 - Math.abs(st.progress - 0.65));
+            co.shadow.scale.set(1.1, 1, 1.1);
+            if (co.rock) {
+              co.rock.visible = true;
+              const y = Math.max(0, (1 - st.progress * 1.45) * 9.5);
+              co.rock.position.set(co.ch.col, y, st.progress > 0.65 ? (st.progress - 0.65) * 2.2 : 0);
+              co.rock.rotation.x = st.progress * 8;
+              co.rock.rotation.z = st.progress * 4;
+            }
+          } else {
+            co.ringMat.color.set('#E87A4A'); co.ringMat.opacity = 0.16;
+            co.shMat.opacity = 0;
+            if (co.rock) co.rock.visible = false;
+          }
+        }
       }
       if (lane.type === 'serac') {
         const st = seracState(lane, t);
@@ -629,6 +783,8 @@ export function createView(scene, world, sim, opts = {}) {
     if (ropeT > 0) { ropeT -= dt; y += Math.sin((ropeT / 0.5) * Math.PI) * 0.5; }
     if (landSquash > 0) { sy *= 1 - landSquash * 0.16; landSquash = Math.max(0, landSquash - dt / 0.09); }
     if (s.riding) y += 0.06;
+    if (s.anchor > 0) { sy *= 0.88; anchorRingMat.opacity = 0.72 + 0.2 * Math.sin(t * 16); anchorRing.scale.setScalar(1 + 0.08 * Math.sin(t * 14)); }
+    else { anchorRingMat.opacity += (0 - anchorRingMat.opacity) * Math.min(1, dt * 14); }
     if (bumpT > 0) { bumpT -= dt; const d = Math.sin((bumpT / 0.12) * Math.PI) * 0.12; const dir = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[bumpDir] || [0, 0]; pr.position.x += dir[0] * d; pr.position.z += dir[1] * d; }
     const target = FACING[s.facing] ?? Math.PI;
     let diff = target - facingAngle; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -646,7 +802,7 @@ export function createView(scene, world, sim, opts = {}) {
       if (d.cause === 'oxygen') { pr.rotation.z = Math.min(1.4, tt * 2.2); player.body.position.y = 0; }
       else if (d.cause === 'avalanche') { player.body.scale.set(1.1, Math.max(0.05, 1 - tt * 3), 1.1); }
       else if (d.cause.startsWith('hit') || d.cause === 'serac' || d.cause === 'queue') { player.body.scale.set(1.25, Math.max(0.12, 1 - tt * 8), 1.25); pr.rotation.z = 0; }
-      else if (d.cause === 'crevasse' || d.cause === 'stream') { player.body.position.y = -tt * tt * 9; pr.rotation.z = tt * 2; }
+      else if (d.cause === 'crevasse' || d.cause === 'stream' || d.cause === 'crumble') { player.body.position.y = -tt * tt * 9; pr.rotation.z = tt * 2; }
       else if (d.cause === 'swept' || d.cause === 'wind') { player.body.position.y = -tt * tt * 6; pr.position.x += Math.sign(s.x) * tt * 2; }
     }
     if (birdAnim) {
@@ -660,12 +816,12 @@ export function createView(scene, world, sim, opts = {}) {
 
     updateAvalanche(dt, t);
 
-    // fx
+    // fx (pooled)
     for (let i = fx.length - 1; i >= 0; i--) {
       const f = fx[i]; f.t += dt;
       f.vy -= 9 * dt; f.p.position.x += f.vx * dt; f.p.position.y = Math.max(0.03, f.p.position.y + f.vy * dt); f.p.position.z += f.vz * dt;
       const life = 1 - f.t / f.life; f.p.scale.multiplyScalar(life > 0 ? 0.985 : 0);
-      if (f.t >= f.life) { root.remove(f.p); fx.splice(i, 1); }
+      if (f.t >= f.life) { f.p.visible = false; fxPool.push(f.p); fx.splice(i, 1); }
     }
     for (const fp of prints) { fp.t += dt; fp.p.material.opacity = Math.max(0, 0.55 - fp.t * 0.05); }
 
@@ -688,10 +844,23 @@ export function createView(scene, world, sim, opts = {}) {
       if (flock.userData.x > 10) flock.visible = false;
     }
 
-    // sky + night headlamp
+    // Racing Ghost Climbers
+    const gData = opts.getGhosts?.(t, laneF);
+    for (const key of ['pb', 'kasym']) {
+      const gm = ghosts[key], gd = gData?.[key];
+      if (gd && Math.abs(gd.lane - laneF) <= AHEAD + 3) {
+        gm.visible = true;
+        gm.position.set(gd.x, Math.abs(Math.sin(t * 7)) * 0.08, -gd.lane);
+      } else { gm.visible = false; }
+    }
+
+    // sky + night headlamp (active at night AND throughout After Dark / Aurora themes!)
     const lane = world.getLane(Math.max(0, Math.round(laneF)));
+    const theme = opts.getTheme?.() || 'alpine';
+    const darkTheme = theme === 'after_dark' || theme === 'aurora';
     setSky(lane.sky);
-    headlamp.material.opacity += ((lane.sky === 'night' ? 0.55 : 0) - headlamp.material.opacity) * 0.1;
+    const hlTarget = (lane.sky === 'night' || darkTheme) ? (world.mountain === 'k2' && lane.sky === 'night' ? 0.92 : 0.74) : 0;
+    headlamp.material.opacity += (hlTarget - headlamp.material.opacity) * 0.1;
 
     // camera shake offset (returned to caller)
     const off = shakeAmt > 0.001 ? { x: (Math.random() - 0.5) * shakeAmt, z: (Math.random() - 0.5) * shakeAmt } : { x: 0, z: 0 };
@@ -700,16 +869,27 @@ export function createView(scene, world, sim, opts = {}) {
   }
 
   function reset() {
-    for (const v of [...laneViews.values()]) disposeLane(v);
+    for (const v of laneViews.values()) disposeLane(v);
     deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI; slideLean = 0; ropeT = 0;
     aval.visible = false; weatherK = 0; weatherPhase = null;
-    for (const f of fx) root.remove(f.p); fx.length = 0;
-    for (const p of prints) root.remove(p.p); prints.length = 0;
+    for (const f of fx) { f.p.visible = false; fxPool.push(f.p); } fx.length = 0;
+    for (const p of prints) { p.p.visible = false; }
     player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);
   }
 
-  // screen size changed (rotation): rebuild lanes at the new width on the next frame
-  function relayout(span) { const s = Math.max(DECO, Math.ceil(span)); if (s === SPAN) return; SPAN = s; for (const v of [...laneViews.values()]) disposeLane(v); }
+  // screen size changed (rotation / MacBook window resize): rebuild lanes at the new width/look-ahead on next frame
+  function relayout(span, ahead) {
+    const s = Math.max(DECO, Math.ceil(span));
+    const a = ahead ? Math.max(DEFAULT_AHEAD, Math.ceil(ahead)) : AHEAD;
+    if (s === SPAN && a === AHEAD) return;
+    const widthChanged = s !== SPAN;
+    SPAN = s; AHEAD = a;
+    if (widthChanged) for (const v of laneViews.values()) disposeLane(v);
+  }
 
-  return { update, onEvents, reset, relayout, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world) };
+  function rebuildAbove(laneNum) {
+    for (const v of laneViews.values()) if (v.n > laneNum) disposeLane(v);
+  }
+
+  return { update, onEvents, reset, relayout, rebuildAbove, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world) };
 }
