@@ -37,8 +37,37 @@ export const GATE_LANE = 450; // last South Col lane; above it opens on 31 Dec
 export const CHECKPOINTS = [
   { at: 46, name: 'Ледопад Кхумбу' }, { at: 121, name: 'Лагерь I' }, { at: 181, name: 'Лагерь II' },
   { at: 222, name: 'Отметка 6 650 м' }, { at: 313, name: 'Лагерь III' }, { at: 380, name: 'Жёлтый пояс' },
-  { at: 446, name: 'Южное седло' }, { at: 523, name: 'Балкон' },
+  { at: 446, name: 'Южное седло' }, { at: 523, name: 'Балкон' }, { at: 583, name: 'Южная вершина' },
 ];
+
+// ---------- special set pieces (one per section) ----------
+// Icefall: once per run an avalanche rolls up from behind at a seeded lane; climb CHASE_LEN rows to outrun it.
+export const CHASE_LEN = 12;
+// Death Zone: an oxygen tank that runs down; bottles on the trodden route refill it.
+export const O2_FROM = GATE_LANE + 1;
+export const O2_BOTTLE = 0.45;                     // a bottle refills a bit under half the tank
+export const o2TankSeconds = (lane) => 46 - 10 * Math.max(0, Math.min(1, (lane - O2_FROM) / (SUMMIT_LANE - O2_FROM)));
+// Hillary Step: three stop-and-go queues of climbers on the fixed rope, a calm rope lane between each.
+export const QUEUE_LANES = new Set([588, 590, 592]);
+const QUEUE_GAPS = new Set([587, 589, 591, 593]);
+// Geneva Spur: the one stretch with weather. Whiteouts come and go; the clear window after one pays double flags.
+export const STORM = { from: 384, to: 440 };
+const WEATHER = [['clear', 7], ['calm', 5], ['warn', 2.5], ['whiteout', 9]];
+const WEATHER_PERIOD = WEATHER.reduce((a, [, d]) => a + d, 0);
+export function weatherAt(world, lane, t) {
+  if (lane < STORM.from || lane > STORM.to) return null;
+  let p = ((t + world.stormPhase) % WEATHER_PERIOD + WEATHER_PERIOD) % WEATHER_PERIOD;
+  for (const [phase, d] of WEATHER) {
+    if (p < d) {
+      let k = 0; // whiteout strength 0..1 (clouds gather during 'warn', clear over the last 1.5 s)
+      if (phase === 'warn') k = 0.3 * (p / d);
+      if (phase === 'whiteout') k = Math.min(1, 0.3 + 0.7 * p / 1.2, (d - p) / 1.5);
+      return { phase, k, left: d - p, dur: d };
+    }
+    p -= d;
+  }
+  return { phase: 'calm', k: 0, left: 0, dur: 1 };
+}
 export function checkpointLanes(world) {
   return CHECKPOINTS.map((c) => {
     let lane = c.at;
@@ -61,14 +90,16 @@ function difficulty(lane) {
 const RECIPES = {
   base_camp: [['safe', 5], ['yaks', 3], ['porters', 2], ['trekkers', 2], ['stream', 2]],
   icefall: [['safe_ice', 4], ['crevasse', 4], ['serac', 2], ['sherpas', 1]],
-  cwm: [['safe', 4], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1]],
-  lhotse: [['rope', 4], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1]],
+  cwm: [['safe', 4], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1], ['slide', 1]],
+  lhotse: [['rope', 4], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1], ['slide', 1]],
   yellow_band: [['rope', 3], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
   death_zone: [['safe', 4], ['headlamps', 2], ['serac', 2], ['wind', 2], ['rope', 3]],
 };
-const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind']);
+const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind', 'queue']);
 const PLATFORM = new Set(['stream', 'crevasse', 'crevasse_wide']);
 export const isPlatformLane = (t) => PLATFORM.has(t);
+// glassy ice: a hop keeps sliding until a block, the edge, or the end of the ice field (crampons stop it)
+export const isSlideLane = (t) => t === 'slide';
 
 function weightedPick(rng, list) {
   let total = 0;
@@ -87,6 +118,8 @@ export function createWorld(seed, opts = {}) {
   const now = opts.now || new Date();
   const summitOpen = opts.nogate || now >= SUMMIT_OPEN;
   const YETI_FROM = ((baseSeed >>> 3) & 1) ? 26 + ((baseSeed >>> 5) % 50) : -1;
+  const AVAL_LANE = 64 + ((baseSeed >>> 7) % 24);          // calm lane where the avalanche starts (64..87)
+  const stormPhase = ((baseSeed >>> 11) % 1000) / 1000 * WEATHER_PERIOD;
   // Guaranteed walkable column per safe lane (random walk) so static props never wall you in.
   const pathCol = new Map();
   function pathAt(lane) {
@@ -112,6 +145,9 @@ export function createWorld(seed, opts = {}) {
     if (biome.camp) return 'camp';
     if (lane <= 2) return 'safe';
     if (lane === FLAG_6650_LANE) return 'rope_flag';
+    if (QUEUE_LANES.has(lane)) return 'queue';
+    if (QUEUE_GAPS.has(lane)) return 'rope';
+    if (lane === AVAL_LANE) return 'safe_ice';
     const recipe = RECIPES[biome.id] || RECIPES.base_camp;
     // Never 4 deadly lanes in a row; after 2 deadly in a row, raise safe odds.
     const prev1 = lane > 0 ? getLane(lane - 1).type : 'safe';
@@ -120,12 +156,19 @@ export function createWorld(seed, opts = {}) {
     let [type] = weightedPick(rng, recipe);
     // Runs of the same moving type read like real traffic ("roads").
     if (DEADLY.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
+    // ice fields: 2–3 glassy rows in a row
+    let iceRun = 0; for (const p of [prev1, prev2, prev3]) { if (p === 'slide') iceRun++; else break; }
+    if (iceRun === 1) type = 'slide';
+    else if (iceRun >= 2) { if (iceRun === 2 && rng.chance(0.4)) type = 'slide'; else if (type === 'slide') type = biome.id === 'lhotse' ? 'rope' : 'safe'; }
+    // the avalanche run-out: no crevasses or seracs to wait for while it chases you
+    if (lane > AVAL_LANE && lane <= AVAL_LANE + CHASE_LEN && (PLATFORM.has(type) || type === 'serac')) type = rng.chance(0.65) ? 'safe_ice' : 'sherpas';
     // Hard cap: never 4 hazard lanes in a row (applied last so nothing overrides it).
     if (DEADLY.has(type) && DEADLY.has(prev1) && DEADLY.has(prev2) && DEADLY.has(prev3)) type = recipe.find(([t]) => !DEADLY.has(t))?.[0] || 'safe';
     return type;
   }
 
   function makeMovers(lane, type, rng, d) {
+    if (type === 'queue') return makeQueue(lane, rng);
     const dir = rng.chance(0.5) ? 1 : -1;
     const spec = {
       yaks:        { kinds: ['yak', 'yak_light'], len: 1.5, gap: [2.5, 5.5], speed: [0.9, 1.6], group: [1, 3] },
@@ -177,6 +220,23 @@ export function createWorld(seed, opts = {}) {
     return { dir, speed, movers: kept, platform: !!spec.platform };
   }
 
+  // Hillary Step queue: a tight line of climbers with headlamps that shuffles forward a step, then stands.
+  // Gaps between rope teams are the only way through.
+  function makeQueue(n, rng) {
+    const dir = n % 4 === 0 ? 1 : -1;
+    const movers = [];
+    let x = rng.range(-WRAP / 2, WRAP / 2);
+    const start = x;
+    for (;;) {
+      const g = rng.int(3, 5);
+      if (x + g * 0.86 - start > WRAP - 2.2) break;
+      for (let i = 0; i < g; i++) { movers.push({ x0: x, len: 0.6, kind: 'climber_night' }); x += 0.86; }
+      x += rng.range(2.0, 2.6); // the gap: a clear 2.2–2.8 cells between rope teams
+    }
+    const period = rng.range(1.7, 2.1), move = 0.55, step = rng.range(1.0, 1.25);
+    return { dir, movers, platform: false, speed: step / period, stepper: { period, move, step, phase: rng.range(0, period) } };
+  }
+
   function getLane(n) {
     if (lanes.has(n)) return lanes.get(n);
     const rng = makeRng(baseSeed ^ Math.imul(n + 7919, 2246822519));
@@ -213,15 +273,18 @@ export function createWorld(seed, opts = {}) {
         : biome.id === 'death_zone' ? ['boulder_a', 'boulder_c', 'oxygen_stack'] : ['boulder_a', 'boulder_b', 'gear_barrel', 'ice_block_a'],
       safe_ice: ['ice_block_a', 'ice_block_b', 'serac_tall', 'ice_block_a'],
       safe_rock: ['boulder_a', 'boulder_b', 'boulder_c'],
+      slide: ['ice_block_a', 'ice_block_b'],
       rope: ['rope_anchor', 'ice_block_a', 'boulder_c'],
       rope_flag: ['rope_anchor', 'ice_block_a'],
       camp: biome.id === 'south_col' ? ['tent_orange', 'tent_yellow', 'oxygen_stack', 'boulder_c'] : ['tent_orange', 'tent_yellow', 'tent_mess', 'gear_barrel', 'oxygen_stack', 'puja_chorten'],
     }[type];
     const path = pathAt(n);
+    if (type === 'slide') lane.ground = 'glass';
     if (staticKinds) {
-      const density = type === 'camp' ? 0.32 : 0.18 + 0.12 * d;
+      const density = type === 'camp' ? 0.32 : type === 'slide' ? 0.2 : 0.18 + 0.12 * d;
       for (let c = -COLS; c <= COLS; c++) {
         if (c === path || n <= 0 || (n <= 1 && Math.abs(c) <= 1)) continue;
+        if (type === 'slide' && Math.abs(c) === COLS) continue; // the edges of an ice field are always free: a sure way up
         if (rng.chance(density)) {
           const kind = rng.pick(staticKinds);
           if (kind === 'tent_mess') { if (c < COLS && c + 1 !== path && !lane.obstacles.has(c)) { lane.obstacles.set(c, kind); lane.obstacles.set(c + 1, 'tent_mess_tail'); c++; } continue; }
@@ -234,11 +297,21 @@ export function createWorld(seed, opts = {}) {
         if (rng.chance(0.06)) lane.pickups.set(c, 'token_flag');
         else if (rng.chance(0.012)) lane.pickups.set(c, 'tea_thermos');
         else if (rng.chance(0.02) && n > 3) lane.pickups.set(c, 'litter');
+        else if (n > 30 && type !== 'camp' && rng.chance(0.006)) lane.pickups.set(c, 'sherpa_rope');
+        else if (n > 110 && type !== 'camp' && rng.chance(0.006)) lane.pickups.set(c, 'crampons');
+        else if (n >= O2_FROM && rng.chance(0.01)) lane.pickups.set(c, 'o2_bottle');
+      }
+      // Death Zone: the first calm lane of every 10 has an oxygen bottle on the trodden route (and each queue gap)
+      if (n >= O2_FROM && n < SUMMIT_LANE) {
+        const b0 = O2_FROM + Math.floor((n - O2_FROM) / 10) * 10;
+        let earlier = false; for (let k = b0; k < n; k++) if (!DEADLY.has(getLane(k).type)) { earlier = true; break; }
+        if (!earlier || QUEUE_GAPS.has(n)) lane.pickups.set(path, 'o2_bottle');
       }
     }
     // Banks: the rows right before/after a crevasse or stream stay clear, so stepping off a ladder or floe
     // (forward or back) is never blocked by a rock or ice block.
-    if (!PLATFORM.has(type) && n > 0 && (PLATFORM.has(peekType(n - 1)) || PLATFORM.has(peekType(n + 1)))) {
+    const below = n > 0 ? peekType(n - 1) : 'safe', above = n > 0 ? peekType(n + 1) : 'safe';
+    if (!PLATFORM.has(type) && n > 0 && (PLATFORM.has(below) || PLATFORM.has(above) || (type !== 'slide' && (below === 'slide' || above === 'slide')))) {
       for (const c of [...lane.obstacles.keys()]) if (Math.abs(c) <= COLS) lane.obstacles.delete(c);
     }
     if (type === 'rope_flag') lane.special = 'flag_6650';
@@ -262,7 +335,7 @@ export function createWorld(seed, opts = {}) {
     return lane;
   }
 
-  return { getLane, pathAt, summitOpen, seed: baseSeed, yetiFrom: YETI_FROM };
+  return { getLane, pathAt, summitOpen, seed: baseSeed, yetiFrom: YETI_FROM, avalancheLane: AVAL_LANE, stormPhase };
 }
 
 function decoFor(biome, type) {
@@ -274,8 +347,14 @@ function decoFor(biome, type) {
 
 // ---------- dynamic queries (time-based, analytic) ----------
 export function moverX(lane, m, t) {
-  return wrapX(m.x0 + lane.dir * lane.speed * t);
+  return wrapX(m.x0 + lane.dir * (lane.stepper ? stepDisp(lane.stepper, t) : lane.speed * t));
 }
+// stop-and-go: shuffle `step` cells over `move` seconds (eased), then stand for the rest of the period
+function stepDisp(st, t) {
+  const u = (t + st.phase) / st.period, k = Math.floor(u), f = Math.min(1, (u - k) * st.period / st.move);
+  return (k + f * f * (3 - 2 * f)) * st.step;
+}
+export const queueMoving = (lane, t) => ((((t + lane.stepper.phase) % lane.stepper.period) + lane.stepper.period) % lane.stepper.period) < lane.stepper.move;
 
 // Deadly overlap with moving things at column-float x (player half-width 0.32)
 export function hazardAt(lane, x, t) {

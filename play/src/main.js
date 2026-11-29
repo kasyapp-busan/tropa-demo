@@ -2,7 +2,8 @@
 import { createScene } from './scene.js';
 import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
-import { createWorld, altitudeAt, biomeAt, checkpointLanes } from './world.js';
+import { createWorld, altitudeAt, biomeAt, checkpointLanes, weatherAt, O2_FROM, QUEUE_LANES } from './world.js';
+import * as THREE from '../vendor/three.module.min.js';
 import { createSim } from './sim.js';
 import { createView, SIGNS } from './view.js';
 import { createInput } from './input.js';
@@ -41,7 +42,8 @@ async function boot() {
   let reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !save.get().settings.motion;
   audio.setEnabled(save.get().settings.sound);
   audio.setMusicEnabled(save.get().settings.music !== false);
-  const onSky = (key) => { sky.set(key); mood(key, sky.colors(key).hor); document.body.classList.toggle('night', key === 'night' || key === 'dusk'); };
+  const fogBase = new THREE.Color(), fogWhite = new THREE.Color('#EEF2F7');
+  const onSky = (key) => { sky.set(key); mood(key, sky.colors(key).hor); fogBase.copy(scene.fog.color); document.body.classList.toggle('night', key === 'night' || key === 'dusk'); };
   onSky('day');
 
   await loadProps('./assets/props/');
@@ -191,7 +193,15 @@ async function boot() {
     for (const e of events) {
       if (e.type === 'land') audio.play(e.riding ? 'ladder' : 'step', e.ground);
       if (e.type === 'bump') audio.play(e.gate ? 'gate' : 'bump');
-      if (e.type === 'pickup') audio.play(e.kind === 'token_flag' ? 'token' : e.kind === 'tea_thermos' ? 'tea' : 'litter');
+      if (e.type === 'pickup') audio.play({ token_flag: 'token', tea_thermos: 'tea', o2_bottle: 'oxygen', crampons: 'crampons', sherpa_rope: 'rope' }[e.kind] || 'litter');
+      if (e.type === 'rope') audio.play('shield');
+      if (e.type === 'slide') audio.play('slide');
+      if (e.type === 'avalanche_warn') audio.play('serac_warn');
+      if (e.type === 'avalanche_end') audio.play('unlock');
+      if (e.type === 'o2_low') audio.play('beep');
+      if (e.type === 'weather' && e.phase === 'clear' && e.from) audio.play('camp');
+      if (e.type === 'progress' && e.lane === O2_FROM) setTimeout(() => hud.toast('Кислород', 'баллон тает — новые лежат на тропе', 2400), 1900);
+      if (e.type === 'progress' && e.lane === Math.min(...QUEUE_LANES) - 1) setTimeout(() => hud.toast('Пробка на ступени Хиллари', 'проскочи в просвет между связками', 2200), 300);
       if (e.type === 'shield') audio.play('shield');
       if (e.type === 'gust') audio.play('gust');
       if (e.type === 'vulture_warn') audio.play('vulture');
@@ -201,7 +211,7 @@ async function boot() {
       if (e.type === 'death') {
         const c = e.cause;
         if (c === 'gate' || c === 'summit') continue;
-        audio.play(c === 'stream' ? 'splash' : c === 'crevasse' || c === 'swept' || c === 'wind' ? 'fall' : c === 'serac' ? 'avalanche' : c === 'vulture' ? 'vulture' : 'hit');
+        audio.play(c === 'stream' ? 'splash' : c === 'crevasse' || c === 'swept' || c === 'wind' ? 'fall' : c === 'serac' || c === 'avalanche' ? 'avalanche' : c === 'vulture' ? 'vulture' : c === 'oxygen' ? 'gasp' : 'hit');
       }
     }
   }
@@ -209,7 +219,7 @@ async function boot() {
   const dbg = document.getElementById('debug');
   if (DEBUG) dbg.style.display = 'block';
 
-  let acc = 0, last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0;
+  let acc = 0, last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0, rumbleT = 0;
   function update(dt) {
     if (game.paused) return;
     if (mode === 'play') {
@@ -238,6 +248,15 @@ async function boot() {
     while (acc >= STEP) { update(STEP); acc -= STEP; }
     const p1 = performance.now();
     if (wardrobe.isOpen) { wardrobe.frame(dt); audio.music('menu'); return; }
+    // Geneva Spur weather: whiteout pulls the fog in close and turns it white
+    const wx = mode === 'play' || mode === 'results' ? weatherAt(world, sim.state.lane, sim.state.t) : null;
+    const wk = wx ? wx.k : 0;
+    view.setWeather(wx);
+    scene.fog.near = 15 - wk * 3.2; scene.fog.far = 17.9 - wk * 2.5;
+    scene.fog.color.copy(fogBase).lerp(fogWhite, wk);
+    // avalanche: a continuous rumble while it rolls
+    const ch = sim.state.chase;
+    if (ch && ch.phase === 'run' && sim.state.alive && !game.paused) { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = 0.75; audio.play('rumble', Math.max(0.2, 1 - (sim.state.lane - ch.front) / 8)); } }
     const v = view.update(game.paused ? 0 : dt, sim.state.t);
     const p2 = performance.now();
     // menus: frame her higher on screen, closer, facing us so the outfit shows
@@ -264,7 +283,7 @@ async function boot() {
       audio.music(mode === 'play' ? (sim.state.lane >= 313 ? 'heights' : 'trail') : onResults ? (sim.state.maxLane >= 313 ? 'heights' : 'trail') : 'menu');
     }
     sky.progress(Math.min(1, sim.state.maxLane / 600));
-    audio.setWind(Math.min(0.5, 0.08 + sim.state.lane / 900));
+    audio.setWind(Math.min(0.85, 0.08 + sim.state.lane / 900 + wk * 0.4));
     game.frames++; fpsT += dt; fpsN++;
     if (fpsT >= 0.5) {
       game.fps = Math.round(fpsN / fpsT); fpsT = 0; fpsN = 0;

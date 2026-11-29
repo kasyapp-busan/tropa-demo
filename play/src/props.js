@@ -68,6 +68,10 @@ const FALLBACK = {
   summit_tripod(l) { box(l, 6, 0, 6, 2, 18, 2, '#C9D2DC'); box(l, 2, 8, 7, 12, 2, 1, '#5B8FD0'); box(l, 2, 11, 7, 12, 2, 1, '#E9C24F'); box(l, 2, 14, 7, 12, 2, 1, '#D4574E'); },
   token_flag(l) { const c = ['#5B8FD0', '#F4F1EA', '#D4574E', '#6BA368', '#E9C24F']; for (let i = 0; i < 5; i++) box(l, i, 0, 0, 1, 5, 1, c[i]); },
   tea_thermos(l) { box(l, 2, 0, 2, 4, 6, 4, '#7A2338'); box(l, 2, 6, 2, 4, 1, 4, '#FAF6F0'); },
+  // Death Zone oxygen bottle (orange, grey regulator), crampons (steel frame + red straps), a coiled Sherpa rope
+  o2_bottle(l) { box(l, 1, 0, 1, 4, 10, 4, '#E87A4A'); box(l, 1, 7, 1, 4, 1, 4, '#FAF6F0'); box(l, 2, 10, 2, 2, 2, 2, '#C9D2DC'); box(l, 0, 12, 2, 4, 1, 2, '#5E6690'); box(l, 4, 11, 2, 2, 2, 2, '#9AA7B6'); },
+  crampons(l) { for (const x of [0, 5]) { box(l, x, 1, 0, 3, 1, 8, '#C9D2DC'); for (const z of [0, 3, 6]) { box(l, x, 0, z, 1, 1, 1, '#9AA7B6'); box(l, x + 2, 0, z + 1, 1, 1, 1, '#9AA7B6'); } box(l, x, 2, 2, 3, 1, 1, '#D4574E'); box(l, x, 2, 5, 3, 1, 1, '#D4574E'); box(l, x - 1, 2, 2, 1, 2, 1, '#D4574E'); box(l, x + 3, 2, 5, 1, 2, 1, '#D4574E'); } },
+  sherpa_rope(l) { for (let y = 0; y < 4; y++) for (let a = 0; a < 24; a++) { const t = (a / 24) * Math.PI * 2; const x = Math.round(4 + Math.cos(t) * 3.6), z = Math.round(4 + Math.sin(t) * 3.6); l.push([x, y, z, (y + Math.floor(a / 3)) % 2 ? '#F2C872' : '#D4574E']); } box(l, 7, 0, 3, 3, 1, 1, '#D4574E'); box(l, 9, 0, 3, 1, 1, 3, '#C9D2DC'); },
   litter(l) { box(l, 0, 0, 0, 3, 1, 2, '#D46A9F'); box(l, 3, 0, 1, 2, 1, 1, '#9AA7B6'); },
   ice_chunk(l) { box(l, 0, 0, 1, 12, 9, 11, '#C9E3F4'); box(l, 2, 9, 3, 8, 3, 7, '#E3F1FA'); },
   rock_chunk(l) { box(l, 0, 0, 1, 11, 9, 11, '#8C8279'); box(l, 2, 9, 3, 7, 2, 7, '#9C948C'); },

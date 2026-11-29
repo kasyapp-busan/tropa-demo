@@ -1,6 +1,8 @@
-// Player simulation: grid hops, riding ladders/floes, hazards, pickups, vulture, gate.
+// Player simulation: grid hops, riding ladders/floes, hazards, pickups, vulture, gate,
+// plus the set pieces: icefall avalanche chase, glassy ice slides, Geneva Spur weather, Death Zone oxygen.
 // Pure logic (no three.js). Emits events for the renderer and audio.
-import { COLS, GATE_LANE, SUMMIT_LANE, hazardAt, platformAt, platformSpan, moverX, windState, isPlatformLane, altitudeAt } from './world.js';
+import { COLS, GATE_LANE, SUMMIT_LANE, hazardAt, platformAt, platformSpan, moverX, windState, isPlatformLane, isSlideLane, altitudeAt,
+  CHASE_LEN, O2_FROM, O2_BOTTLE, o2TankSeconds, weatherAt } from './world.js';
 
 export const LAND_TOL = 0.42; // landing on a moving ladder/floe is forgiving: you get pulled onto it
 
@@ -8,6 +10,12 @@ export const HOP_TIME = 0.135;      // seconds per hop (snappy)
 export const IDLE_VULTURE = 9.5;    // seconds without moving before the lammergeier comes
 export const BACK_LIMIT = 5;        // lanes you may retreat below your best before it comes
 export const SHIELD_INVULN = 1.2;
+export const SLIDE_TIME = 0.07;     // seconds per cell sliding on glassy ice
+export const CRAMPON_ROWS = 30;     // crampons last this many new rows
+export const ROPE_INVULN = 1.5;
+// avalanche: rumbles for CHASE_WARN s, then rolls up from CHASE_START lanes behind at CHASE_SPEED lanes/s
+export const CHASE_WARN = 1.6, CHASE_START = 5, CHASE_SPEED = 1.5;
+const FALLS = new Set(['crevasse', 'stream', 'swept', 'wind']); // what the Sherpa rope catches
 
 export function createSim(world, opts = {}) {
   const s = {
@@ -15,6 +23,9 @@ export function createSim(world, opts = {}) {
     riding: null, rideOffset: 0, alive: true, cause: null, maxLane: 0, tokens: 0, litter: 0,
     shield: 0, invuln: 0, idle: 0, queue: null, events: [], windGust: new Map(), vultureWarned: false,
     started: false, collected: new Set(), deathT: 0, summited: false,
+    sliding: false, crampons: 0, rope: 0, o2: 1, o2Low: false,
+    chase: null,          // { phase: 'warn' | 'run' | 'done', front (lane float), t0 }
+    weather: null,        // Geneva Spur only: { phase, k, left, dur }
   };
 
   const emit = (type, data = {}) => s.events.push({ type, t: s.t, ...data });
@@ -26,6 +37,9 @@ export function createSim(world, opts = {}) {
     if (s.hop >= 0) { s.queue = dir; return; } // buffer one input during a hop
     startHop(dir);
   }
+
+  // the lane she's (mostly) in as a float, for the avalanche front
+  const laneF = () => (s.hop >= 0 ? s.fromLane + (s.toLane - s.fromLane) * Math.min(1, s.hop) : s.lane);
 
   function startHop(dir) {
     // On a ladder/floe your position is continuous. Hops onto another platform (or along this one) keep it;
@@ -49,12 +63,25 @@ export function createSim(world, opts = {}) {
     const target = laneObj(tl);
     if (!targetPlat && target.obstacles.has(tx)) { emit('bump', { dir, prop: target.obstacles.get(tx) }); return; }
     s.fromX = s.x; s.fromLane = s.lane; s.toX = tx; s.toLane = tl; s.hop = 0;
-    s.riding = null;
+    s.riding = null; s.sliding = false;
     emit('hop', { dir, fromLane: s.lane, toLane: tl });
   }
 
+  // on glassy ice (no crampons) keep going the way she hopped: until a block, the edge, or the end of the ice
+  function nextSlide() {
+    if (s.crampons > 0 || !isSlideLane(laneObj(s.lane).type)) return null;
+    const d = s.facing;
+    if (d === 'left' || d === 'right') {
+      const nx = s.x + (d === 'left' ? -1 : 1);
+      return Math.abs(nx) <= COLS && !laneObj(s.lane).obstacles.has(nx) ? [s.lane, nx] : null;
+    }
+    const nl = s.lane + (d === 'up' ? 1 : -1), L = laneObj(nl);
+    return isSlideLane(L.type) && !L.obstacles.has(s.x) ? [nl, s.x] : null;
+  }
+
   function land() {
-    s.hop = -1; s.x = s.toX; s.lane = s.toLane;
+    const wasSliding = s.sliding;
+    s.hop = -1; s.x = s.toX; s.lane = s.toLane; s.sliding = false;
     const lane = laneObj(s.lane);
     if (isPlatformLane(lane.type)) {
       const p = platformAt(lane, s.x, s.t, LAND_TOL);
@@ -66,25 +93,58 @@ export function createSim(world, opts = {}) {
     }
     if (s.lane > s.maxLane) {
       s.maxLane = s.lane;
+      if (s.crampons > 0 && --s.crampons === 0) emit('crampons_off');
       emit('progress', { lane: s.lane, alt: altitudeAt(s.lane), biome: lane.biome });
       if (s.lane >= SUMMIT_LANE && !s.summited) { s.summited = true; s.summitT = s.t; emit('summit'); }
+      if (s.lane === world.avalancheLane && !s.chase) { s.chase = { phase: 'warn', t0: s.t, front: s.lane - CHASE_START }; emit('avalanche_warn'); }
+      if (s.chase && s.chase.phase !== 'done' && s.lane >= world.avalancheLane + CHASE_LEN) { s.chase.phase = 'done'; s.chase.t0 = s.t; s.tokens += 5; emit('avalanche_end', { bonus: 5 }); }
     }
     const key = `${s.lane},${s.x}`;
     const pk = lane.pickups.get(s.x);
     if (pk && !s.collected.has(key)) {
       s.collected.add(key);
-      if (pk === 'token_flag') s.tokens++;
+      const bonus = pk === 'token_flag' && s.weather?.phase === 'clear' ? 2 : 1; // Geneva Spur clear window: double flags
+      if (pk === 'token_flag') s.tokens += bonus;
       if (pk === 'tea_thermos') s.shield = 1;
       if (pk === 'litter') s.litter++;
-      emit('pickup', { kind: pk, lane: s.lane, x: s.x });
+      if (pk === 'o2_bottle') s.o2 = Math.min(1, s.o2 + O2_BOTTLE);
+      if (pk === 'crampons') s.crampons = CRAMPON_ROWS;
+      if (pk === 'sherpa_rope') s.rope = 1;
+      emit('pickup', { kind: pk, lane: s.lane, x: s.x, bonus });
     }
-    emit('land', { lane: s.lane, x: s.x, ground: lane.ground, riding: !!s.riding });
+    const next = nextSlide();
+    if (next) {
+      // keep sliding: a flat, fast "hop" to the next cell (inputs buffer until she stops)
+      s.fromX = s.x; s.fromLane = s.lane; s.toLane = next[0]; s.toX = next[1]; s.hop = 0; s.sliding = true;
+      if (!wasSliding) emit('slide', { lane: s.lane, x: s.x, dir: s.facing });
+      return;
+    }
+    emit('land', { lane: s.lane, x: s.x, ground: lane.ground, riding: !!s.riding, slid: wasSliding });
     if (s.queue) { const q = s.queue; s.queue = null; startHop(q); }
+  }
+
+  // Sherpa rope: a fall is caught and she's pulled back onto the nearest solid ground behind
+  function rescue() {
+    const want = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
+    for (let k = s.lane - (isPlatformLane(laneObj(s.lane).type) ? 1 : 0); k >= s.lane - 4; k--) {
+      const L = laneObj(k);
+      if (isPlatformLane(L.type)) continue;
+      for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
+        const x = want + dx;
+        if (Math.abs(x) > COLS || L.obstacles.has(x)) continue;
+        s.rope = 0; s.invuln = ROPE_INVULN; s.riding = null; s.hop = -1; s.sliding = false; s.queue = null;
+        s.lane = k; s.x = x; s.idle = 0;
+        emit('rope', { lane: k, x });
+        return true;
+      }
+    }
+    return false;
   }
 
   function die(cause) {
     if (!s.alive) return;
-    if (s.shield && cause !== 'crevasse' && cause !== 'stream' && cause !== 'vulture' && cause !== 'swept') {
+    if (s.rope && FALLS.has(cause) && rescue()) return;
+    if (s.shield && !FALLS.has(cause) && !['vulture', 'avalanche', 'oxygen'].includes(cause)) {
       s.shield = 0; s.invuln = SHIELD_INVULN; emit('shield'); return;
     }
     s.alive = false; s.cause = cause; s.deathT = s.t; s.riding = null; s.hop = -1;
@@ -99,7 +159,7 @@ export function createSim(world, opts = {}) {
     if (s.started) s.idle += dt;
 
     if (s.hop >= 0) {
-      s.hop += dt / HOP_TIME;
+      s.hop += dt / (s.sliding ? SLIDE_TIME : HOP_TIME);
       const k = Math.min(1, s.hop);
       s.x = s.fromX + (s.toX - s.fromX) * k;
       if (s.hop >= 1) land();
@@ -116,12 +176,35 @@ export function createSim(world, opts = {}) {
     const lane = laneObj(curLane);
     if (s.invuln <= 0) {
       const h = hazardAt(lane, s.x, s.t);
-      if (h) die(h === 'serac' ? 'serac' : 'hit:' + h);
+      if (h) die(h === 'serac' ? 'serac' : lane.type === 'queue' ? 'queue' : 'hit:' + h);
     }
     if (!s.alive) return;
 
+    // Icefall avalanche: rumble, then a wall of snow rolls up the lanes behind her
+    const ch = s.chase;
+    if (ch && ch.phase !== 'done') {
+      if (ch.phase === 'warn' && s.t - ch.t0 >= CHASE_WARN) { ch.phase = 'run'; emit('avalanche_run'); }
+      if (ch.phase === 'run') {
+        ch.front += CHASE_SPEED * dt;
+        if (ch.front >= laneF() - 0.3) { die('avalanche'); return; }
+      }
+    }
+
+    // Geneva Spur weather (pure function of time; the sim only needs it for the double-flag window)
+    const wNow = weatherAt(world, s.lane, s.t);
+    if ((wNow?.phase || null) !== (s.weather?.phase || null)) emit('weather', { phase: wNow?.phase || null, from: s.weather?.phase || null });
+    s.weather = wNow;
+
+    // Death Zone oxygen: the tank runs down while she climbs; empty = the end of the run
+    if (s.started && s.lane >= O2_FROM && s.lane < SUMMIT_LANE && !s.summited) {
+      s.o2 -= dt / o2TankSeconds(s.lane);
+      if (s.o2 < 0.28 && !s.o2Low) { s.o2Low = true; emit('o2_low'); }
+      if (s.o2 > 0.4) s.o2Low = false;
+      if (s.o2 <= 0) { s.o2 = 0; die('oxygen'); return; }
+    }
+
     // Wind gusts push you one column (Death Zone)
-    if (lane.type === 'wind' && s.hop < 0) {
+    if (lane.type === 'wind' && s.hop < 0 && !(s.crampons > 0)) {
       const w = windState(lane, s.t);
       const gustId = Math.floor((s.t + lane.phase) / lane.period);
       if (w.blowing && s.windGust.get(curLane) !== gustId) {

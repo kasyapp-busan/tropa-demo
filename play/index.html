@@ -53,14 +53,33 @@
     .toast { position: absolute; left: 50%; top: 22%; transform: translate(-50%, -8px); opacity: 0; transition: opacity .25s, transform .25s; background: rgba(250,246,240,.93); border-radius: 14px; padding: 10px 16px; text-align: center; box-shadow: 0 4px 0 #E6D9C4, 0 10px 24px rgba(24,39,68,.12); min-width: 180px; max-width: 80vw; }
     .toast.on { opacity: 1; transform: translate(-50%, 0); }
     .toast b { display: block; font: 700 18px/1.2 "PT Serif", Georgia, serif; } .toast span { display: block; font-size: 12px; margin-top: 3px; opacity: .75; }
-    .shield { position: absolute; right: 14px; top: calc(max(12px, env(safe-area-inset-top)) + 48px); font-size: 22px; opacity: 0; transition: opacity .2s; }
-    .shield.on { opacity: 1; }
+    .hud-items { position: absolute; right: 12px; top: calc(max(12px, env(safe-area-inset-top)) + 48px); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+    .it { display: none; align-items: center; gap: 4px; background: rgba(250,246,240,.85); border-radius: 11px; padding: 4px 8px; font-size: 18px; line-height: 1; box-shadow: 0 3px 0 #E6D9C4; }
+    .it.on { display: flex; animation: pop .3s ease; }
+    .it small { font: 800 12px -apple-system, sans-serif; color: var(--ink); }
+    .it .cramp { width: 20px; height: 14px; display: block; background:
+      linear-gradient(#D4574E,#D4574E) 3px 2px/14px 3px no-repeat, linear-gradient(#9AA7B6,#9AA7B6) 1px 7px/18px 3px no-repeat,
+      linear-gradient(#9AA7B6,#9AA7B6) 1px 10px/2px 4px no-repeat, linear-gradient(#9AA7B6,#9AA7B6) 7px 10px/2px 4px no-repeat, linear-gradient(#9AA7B6,#9AA7B6) 12px 10px/2px 4px no-repeat, linear-gradient(#9AA7B6,#9AA7B6) 17px 10px/2px 4px no-repeat; }
+    .o2, .wx { display: none; margin-top: 7px; align-items: center; gap: 6px; background: rgba(250,246,240,.85); border-radius: 10px; padding: 4px 8px; box-shadow: 0 3px 0 #E6D9C4; width: max-content; }
+    .o2.on, .wx.on { display: flex; }
+    .o2 b { font: 800 12px -apple-system, sans-serif; color: var(--ink); }
+    .o2 i, .wx i { width: 92px; height: 8px; border-radius: 4px; background: rgba(24,39,68,.12); overflow: hidden; display: block; }
+    .o2 u, .wx u { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #E87A4A, #F2A35E); transform-origin: 0 50%; transition: transform .25s; }
+    .o2.low { animation: o2pulse .6s ease-in-out infinite alternate; } .o2.low u { background: #D4574E; }
+    .o2.gulp { animation: pop .3s ease; }
+    @keyframes o2pulse { to { background: rgba(255,214,214,.95); } }
+    .wx span { font: 700 12px -apple-system, sans-serif; color: var(--ink); white-space: nowrap; }
+    .wx i { width: 46px; } .wx u { background: #9AA7B6; } .wx.clear { background: rgba(255,240,196,.95); box-shadow: 0 3px 0 #E9C24F; } .wx.clear u { background: #E9C24F; }
+    .wx.whiteout { background: rgba(255,255,255,.95); }
+    .tokens.gold { background: rgba(255,232,160,.98); }
+    .wo-veil { position: absolute; inset: 0; opacity: 0; transition: opacity .4s; background: radial-gradient(ellipse 78% 46% at 50% 54%, rgba(240,244,250,.15) 0%, rgba(240,244,250,.75) 55%, rgba(244,247,251,.97) 100%); }
+    .danger { position: absolute; left: 0; right: 0; bottom: 0; height: 42%; opacity: 0; background: linear-gradient(to top, rgba(255,255,255,.98) 0%, rgba(236,244,252,.8) 35%, rgba(236,244,252,0) 100%); }
     .pause-veil { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(24,39,68,.35); color: #FAF6F0; pointer-events: auto; font: 700 30px "PT Serif", Georgia, serif; }
     .pause-veil small { font: 600 13px -apple-system, sans-serif; margin-top: 6px; opacity: .85; }
     .pause-veil.on { display: flex; }
 
     /* Shell screens */
-    body:not(.playing) #hud .hud-left, body:not(.playing) #hud .hud-right, body:not(.playing) #hud .shield { opacity: 0; }
+    body:not(.playing) #hud .hud-left, body:not(.playing) #hud .hud-right, body:not(.playing) #hud .hud-items, body:not(.playing) #hud .danger, body:not(.playing) #hud .wo-veil { opacity: 0 !important; }
     #hud .hud-left, #hud .hud-right { transition: opacity .3s; }
     #shell { position: fixed; inset: 0; z-index: 6; display: none; }
     #shell.on { display: block; }

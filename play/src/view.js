@@ -1,6 +1,6 @@
 // Visual layer: lanes, movers, props, player animation, effects, sky. Reads world + sim; never mutates them.
 import * as THREE from '../vendor/three.module.min.js';
-import { COLS, DECO, moverX, seracState, windState, isPlatformLane, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE } from './world.js';
+import { COLS, DECO, moverX, seracState, windState, isPlatformLane, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving } from './world.js';
 import { HOP_TIME } from './sim.js';
 import { makePropMesh, getPropGeometry, FACES_PLUS_X } from './props.js';
 import { createBatch, placeMatrix } from './batch.js';
@@ -19,6 +19,7 @@ const GROUNDS = {
   yellowrock: ['#CDB98A', '#C2AC7B', '#D8C79C', '#FFFBF5', '#B9A274', '#F4EEE3'],
   scree: ['#9C948C', '#8C8279', '#A8A097', '#E3ECF8', '#857D76'],
   camp: ['#B9B2A8', '#AFA597', '#C9C1B4', '#FFFBF5'],
+  glass: ['#93CDF2', '#86C4EE', '#A2D6F5', '#7FBFEA', '#B0DDF7'], // glassy slide ice
 };
 const SKIES = {
   day: ['#89BCE8', '#CBE0F5', '#F7DEE6'],
@@ -230,7 +231,8 @@ export function createView(scene, world, sim, opts = {}) {
     for (let x = -SPAN; x <= SPAN; x++) {
       let y = -0.17, hex;
       const r = hash2(n, x);
-      if (platform) {
+      if (lane.type === 'slide') { hex = pal[Math.floor(r * pal.length)]; if (Math.abs(x) > COLS) { hex = '#E3F1FA'; y += 0.04 + r * 0.06; } }
+      else if (platform) {
         if (lane.type === 'stream') { hex = r < 0.5 ? '#9CC6E4' : '#8FBDDF'; y = -0.32; }
         else { hex = r < 0.5 ? '#3E5F8F' : '#355585'; y = -0.95; }
       } else {
@@ -256,6 +258,11 @@ export function createView(scene, world, sim, opts = {}) {
     if (lane.type === 'stream') {
       const shine = new THREE.Mesh(sgeo(SPAN * 2 + 1, 0.02, 0.08), _shineMat || (_shineMat = new THREE.MeshBasicMaterial({ color: '#E6F3FB', transparent: true, opacity: 0.7 })));
       shine.position.set(0, -0.14, 0.12); g.add(shine); view.extras.shine = shine;
+    }
+    if (lane.type === 'queue') {
+      // the fixed rope the queue is clipped to, with anchor stakes
+      const rope = new THREE.Mesh(sgeo(SPAN * 2 + 1, 0.035, 0.035), smat('#D4574E'));
+      rope.position.set(0, 0.55, -0.12); g.add(rope);
     }
     if (lane.type === 'rope' || lane.type === 'rope_flag') {
       const rope = new THREE.Mesh(sgeo(SPAN * 2 + 1, 0.035, 0.035), smat(n % 2 ? '#D4574E' : '#5B8FD0'));
@@ -305,7 +312,16 @@ export function createView(scene, world, sim, opts = {}) {
         place(wall, side * (SPAN + 0.2), 1.2 + hash2(n, side * 9) * 0.6, hash2(side, n) * 6.28);
       }
     }
-    addDetails(batch, lane, n, platform, SPAN);
+    if (lane.type === 'slide') {
+      // long white glints and a few blue cracks: reads as polished, slippery ice
+      for (let x = -COLS; x <= COLS; x++) {
+        if (lane.obstacles.has(x)) continue;
+        const r = hash2(x * 5, n * 3);
+        if (r < 0.55) batch.addBox(x - 0.32 + r * 0.2, 0.004, -0.3 + hash2(n, x) * 0.5, 0.42 + r * 0.3, 0.006, 0.05, '#F4FBFF', false);
+        if (r > 0.8) batch.addBox(x - 0.2, 0.004, -0.1, 0.03, 0.006, 0.36, '#6FA6D6', false);
+      }
+    } else addDetails(batch, lane, n, platform, SPAN);
+    if (lane.type === 'queue') for (let x = -SPAN; x <= SPAN; x += 3) { batch.addBox(x - 0.03, 0, -0.15, 0.06, 0.62, 0.06, '#C9D2DC'); }
     if (lane.obstacles.get(2) === 'snowman') addSnowman(batch, 2);
     if (n === KASYM_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
     const yl = yetiLaneOf(world);
@@ -357,6 +373,7 @@ export function createView(scene, world, sim, opts = {}) {
         if (kind === 'climber_night') { const glow = new THREE.Sprite(glowMatFn()); glow.scale.set(1.4, 1.4, 1); glow.position.set(lane.dir * 0.3, 0.9, 0); holder.add(glow); }
         g.add(holder);
         view.movers.push({ m, holder, mesh, phase: hash2(n, Math.round(m.x0 * 10)) * 6.28 });
+        if (lane.type === 'queue') holder.position.z = 0.05;
       }
     }
     root.add(g);
@@ -374,7 +391,7 @@ export function createView(scene, world, sim, opts = {}) {
   // ---------- player ----------
   const player = opts.player; // { root, body }
   root.add(player.root);
-  let facingAngle = Math.PI, landSquash = 0, deathAnim = null, bumpT = 0, bumpDir = null;
+  let facingAngle = Math.PI, landSquash = 0, deathAnim = null, bumpT = 0, bumpDir = null, slideLean = 0, ropeT = 0;
   const FACING = { up: Math.PI, down: 0, left: -Math.PI / 2, right: Math.PI / 2 };
 
   // ---------- effects ----------
@@ -432,6 +449,52 @@ export function createView(scene, world, sim, opts = {}) {
   flock.visible = false; root.add(flock);
   let flockT = 6;
 
+  // ---------- Icefall avalanche: a churning wall of snow blocks and powder that rolls up the lanes ----------
+  const AV_N = 150, AV_P = 18;
+  const aval = new THREE.Group(); aval.visible = false; root.add(aval);
+  const avBlocks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: '#FFFFFF' }), AV_N);
+  const avPowder = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: '#F4F8FC', transparent: true, opacity: 0.35, depthWrite: false }), AV_P);
+  avBlocks.frustumCulled = avPowder.frustumCulled = false; avBlocks.castShadow = true;
+  aval.add(avBlocks, avPowder);
+  const avSeed = Array.from({ length: AV_N + AV_P }, (_, i) => [hash2(i, 3), hash2(7, i), hash2(i * 3, 11), hash2(13, i * 5)]);
+  const avTint = new THREE.Color();
+  for (let i = 0; i < AV_N; i++) { avTint.set(avSeed[i][3] < 0.25 ? '#DCEAF6' : avSeed[i][3] < 0.4 ? '#C9E3F4' : '#FFFFFF'); avBlocks.setColorAt(i, avTint); }
+  let avalRise = 0, avalFade = 1;
+  const q4 = new THREE.Quaternion(), e3 = new THREE.Euler(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+  function updateAvalanche(dt, t) {
+    const ch = sim.state.chase;
+    if (!ch || !aval.visible) return;
+    if (ch.phase === 'done') { avalFade = Math.max(0, avalFade - dt * 0.7); if (avalFade <= 0) { aval.visible = false; return; } }
+    avalRise = Math.min(1, avalRise + dt / 1.2);
+    aval.position.z = -ch.front;
+    const w = SPAN + 2;
+    for (let i = 0; i < AV_N; i++) {
+      const [a, b, c, d] = avSeed[i];
+      const row = i % 5, x = -w + a * 2 * w, sz = (0.5 + b * 0.6) * (1 + row * 0.12);
+      const churn = t * (3 + c * 3) + d * 6.28;
+      // front row tumbles over itself; rows behind are bigger and stack higher (a solid snow front)
+      v3.set(x, (Math.abs(Math.sin(churn)) * (row === 0 ? 0.5 : 0.25) + row * 0.42 + sz / 2) * avalRise * avalFade - 0.25, 0.15 + row * 0.55 + c * 0.35);
+      e3.set(churn * 0.7, b * 3, churn * 0.4); q4.setFromEuler(e3); s3.setScalar(sz * (0.3 + 0.7 * avalFade));
+      m4.compose(v3, q4, s3); avBlocks.setMatrixAt(i, m4);
+    }
+    for (let j = 0; j < AV_P; j++) {
+      const [a, b, c, d] = avSeed[AV_N + j];
+      const x = -w + a * 2 * w, sz = 0.9 + b * 0.9, puff = (t * 0.6 + d) % 1;
+      v3.set(x + Math.sin(t + d * 6) * 0.3, (2.0 + puff * 1.4 + c * 0.6) * avalRise, 2.2 + c * 1.2 - puff * 0.6);
+      q4.identity(); s3.setScalar(sz * (0.6 + puff * 0.6) * avalFade); m4.compose(v3, q4, s3); avPowder.setMatrixAt(j, m4);
+    }
+    avPowder.material.opacity = 0.35 * avalFade;
+    // spray of snow off the front
+    if (ch.phase === 'run' && !reduced && Math.random() < 0.5) burst(sim.state.x + (Math.random() - 0.5) * 9, 0.6, -ch.front - 0.2, '#FFFFFF', 2, 1.2, 2.2, 0.5, 1.6);
+    avBlocks.instanceMatrix.needsUpdate = true; avPowder.instanceMatrix.needsUpdate = true;
+    if (ch.phase === 'run' && Math.abs(ch.front - sim.state.lane) < 6) shake(0.05);
+    if (ch.phase === 'warn') shake(0.03);
+  }
+
+  // Geneva Spur weather (set by main each frame): 0 calm … 1 whiteout
+  let weatherK = 0, weatherPhase = null;
+  function setWeather(w) { weatherK = w ? w.k : 0; weatherPhase = w ? w.phase : null; }
+
   // headlamp for night
   const headlamp = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: typeof document.createElement === 'function' ? makeGlowTex() : null, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   headlamp.rotation.x = -Math.PI / 2; headlamp.position.set(0, 0.02, -1.0); player.root.add(headlamp);
@@ -451,9 +514,13 @@ export function createView(scene, world, sim, opts = {}) {
       if (e.type === 'pickup') {
         const v = laneViews.get(e.lane); const mesh = v && v.pickups.get(e.x);
         if (mesh) { mesh.visible = false; }
-        const col = e.kind === 'token_flag' ? '#F2C872' : e.kind === 'tea_thermos' ? '#C84664' : '#9AA7B6';
-        burst(e.x, 0.5, -e.lane, col, 8, 1.4, 2.4, 0.5, 0.9);
+        const col = { token_flag: '#F2C872', tea_thermos: '#C84664', o2_bottle: '#E87A4A', crampons: '#C9D2DC', sherpa_rope: '#D4574E' }[e.kind] || '#9AA7B6';
+        burst(e.x, 0.5, -e.lane, col, e.bonus > 1 ? 16 : 8, 1.4, 2.4, 0.5, e.bonus > 1 ? 1.2 : 0.9);
       }
+      if (e.type === 'rope') { burst(e.x, 0.5, -e.lane, '#D4574E', 10, 1.8, 2.6, 0.6); burst(e.x, 0.5, -e.lane, '#F2C872', 10, 1.8, 2.6, 0.6); landSquash = 1; ropeT = 0.5; }
+      if (e.type === 'slide') slideLean = 1;
+      if (e.type === 'avalanche_warn') { aval.visible = true; avalRise = 0; avalFade = 1; }
+      if (e.type === 'avalanche_end') burst(s.x, 1.0, -s.lane, '#F2C872', 18, 2.2, 3.4, 0.9, 1.2);
       if (e.type === 'shield') burst(s.x, 0.6, -s.lane, '#C84664', 12, 2, 2.5, 0.6);
       if (e.type === 'death' && e.cause !== 'gate' && e.cause !== 'summit') startDeath(e.cause);
       if (e.type === 'summit') { for (let k = 0; k < 6; k++) setTimeout(() => burst(s.x + (Math.random() - 0.5) * 3, 1.2, -s.lane - Math.random() * 2, PALETTE.prayerFlags[k % 5], 14, 2.6, 4, 1.2, 1.4), k * 250); }
@@ -464,7 +531,8 @@ export function createView(scene, world, sim, opts = {}) {
     const s = sim.state;
     deathAnim = { cause, t: 0 };
     shake(cause === 'serac' ? 0.35 : 0.18);
-    if (cause.startsWith('hit') || cause === 'serac') burst(s.x, 0.4, -s.lane, '#FFFFFF', reduced ? 4 : 14, 2.4, 2.6, 0.6, 1.2);
+    if (cause === 'avalanche') burst(s.x, 0.4, -s.lane, '#FFFFFF', reduced ? 6 : 26, 2.8, 3.2, 0.9, 1.6);
+    if (cause.startsWith('hit') || cause === 'serac' || cause === 'queue') burst(s.x, 0.4, -s.lane, '#FFFFFF', reduced ? 4 : 14, 2.4, 2.6, 0.6, 1.2);
     if (cause === 'stream') burst(s.x, 0.0, -s.lane, '#9CC6E4', 14, 1.6, 3.2, 0.7, 1.0);
     if (cause === 'vulture') { birdAnim = { t: 0, x: s.x, z: -s.lane }; birdHolder.visible = true; }
   }
@@ -512,7 +580,8 @@ export function createView(scene, world, sim, opts = {}) {
         mv.holder.position.x = cx;
         const visible = Math.abs(cx) < SPAN + 3;
         mv.holder.visible = visible;
-        if (FACES_PLUS_X.has(mv.m.kind)) { mv.mesh.position.y = Math.abs(Math.sin(t * 7 * lane.speed + mv.phase)) * 0.05; mv.mesh.rotation.z = Math.sin(t * 7 * lane.speed + mv.phase) * 0.04; }
+        if (lane.stepper) { const mov = queueMoving(lane, t); mv.mesh.position.y = mov ? Math.abs(Math.sin(t * 14 + mv.phase)) * 0.05 : 0; mv.mesh.rotation.z = mov ? Math.sin(t * 14 + mv.phase) * 0.05 : Math.sin(t * 1.5 + mv.phase) * 0.015; }
+        else if (FACES_PLUS_X.has(mv.m.kind)) { mv.mesh.position.y = Math.abs(Math.sin(t * 7 * lane.speed + mv.phase)) * 0.05; mv.mesh.rotation.z = Math.sin(t * 7 * lane.speed + mv.phase) * 0.04; }
         if (mv.m.kind === 'ice_floe') mv.mesh.position.y = Math.sin(t * 2 + mv.phase) * 0.02;
       }
       if (lane.type === 'serac') {
@@ -545,7 +614,8 @@ export function createView(scene, world, sim, opts = {}) {
         y.rotation.y = 0.5 + Math.sin(t * 0.6) * 0.15;
         if (yetiWave > 0) yetiWave -= dt;
       }
-      for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * 2.2; pk.position.y = 0.14 + Math.sin(t * 3 + v.n) * 0.05; } }
+      const gold = weatherPhase === 'clear';
+      for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * (gold ? 4.4 : 2.2); pk.position.y = 0.14 + Math.sin(t * 3 + v.n) * 0.05; } }
     }
 
     // player transform
@@ -554,7 +624,9 @@ export function createView(scene, world, sim, opts = {}) {
     pr.position.z = -laneF;
     if (!birdAnim) pr.position.y = 0;
     let y = 0, sy = 1;
-    if (s.hop >= 0) { y = Math.sin(k * Math.PI) * 0.42; sy = 1 + Math.sin(k * Math.PI) * 0.14; }
+    if (s.hop >= 0 && !s.sliding) { y = Math.sin(k * Math.PI) * 0.42; sy = 1 + Math.sin(k * Math.PI) * 0.14; }
+    if (s.sliding) { slideLean = 1; if (!reduced && Math.random() < 0.35) burst(s.x, 0.04, -laneF, '#F4FBFF', 1, 0.6, 0.6, 0.25, 0.6); }
+    if (ropeT > 0) { ropeT -= dt; y += Math.sin((ropeT / 0.5) * Math.PI) * 0.5; }
     if (landSquash > 0) { sy *= 1 - landSquash * 0.16; landSquash = Math.max(0, landSquash - dt / 0.09); }
     if (s.riding) y += 0.06;
     if (bumpT > 0) { bumpT -= dt; const d = Math.sin((bumpT / 0.12) * Math.PI) * 0.12; const dir = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[bumpDir] || [0, 0]; pr.position.x += dir[0] * d; pr.position.z += dir[1] * d; }
@@ -562,7 +634,8 @@ export function createView(scene, world, sim, opts = {}) {
     let diff = target - facingAngle; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     facingAngle += diff * Math.min(1, dt * 28);
     let spin = 0; if (danceT > 0) { danceT = Math.max(0, danceT - dt); spin = (1 - danceT / 1.1) * Math.PI * 4; }
-    pr.rotation.set(0, facingAngle + spin, 0);
+    slideLean = Math.max(0, slideLean - dt * (s.sliding ? 0 : 5));
+    pr.rotation.set(-slideLean * 0.22, facingAngle + spin, 0);
     player.body.position.y = y;
     const xz = 1 / Math.sqrt(sy);
     player.body.scale.set(xz, sy, xz);
@@ -570,7 +643,9 @@ export function createView(scene, world, sim, opts = {}) {
     if (deathAnim) {
       deathAnim.t += dt;
       const d = deathAnim, tt = d.t;
-      if (d.cause.startsWith('hit') || d.cause === 'serac') { player.body.scale.set(1.25, Math.max(0.12, 1 - tt * 8), 1.25); pr.rotation.z = 0; }
+      if (d.cause === 'oxygen') { pr.rotation.z = Math.min(1.4, tt * 2.2); player.body.position.y = 0; }
+      else if (d.cause === 'avalanche') { player.body.scale.set(1.1, Math.max(0.05, 1 - tt * 3), 1.1); }
+      else if (d.cause.startsWith('hit') || d.cause === 'serac' || d.cause === 'queue') { player.body.scale.set(1.25, Math.max(0.12, 1 - tt * 8), 1.25); pr.rotation.z = 0; }
       else if (d.cause === 'crevasse' || d.cause === 'stream') { player.body.position.y = -tt * tt * 9; pr.rotation.z = tt * 2; }
       else if (d.cause === 'swept' || d.cause === 'wind') { player.body.position.y = -tt * tt * 6; pr.position.x += Math.sign(s.x) * tt * 2; }
     }
@@ -582,6 +657,8 @@ export function createView(scene, world, sim, opts = {}) {
       if (tt > 0.62) { pr.position.set(sx, sy2 - 0.9, birdHolder.position.z); }
       if (tt > 2.5) { birdAnim = null; birdHolder.visible = false; }
     }
+
+    updateAvalanche(dt, t);
 
     // fx
     for (let i = fx.length - 1; i >= 0; i--) {
@@ -595,10 +672,11 @@ export function createView(scene, world, sim, opts = {}) {
     // snow & birds
     const lnow = world.getLane(Math.max(0, Math.round(laneF)));
     const snowy = lnow.biome !== 'base_camp';
-    snow.material.opacity += ((snowy ? (lnow.sky === 'night' ? 0.9 : 0.65) : 0.25) - snow.material.opacity) * 0.05;
+    snow.material.opacity += ((snowy ? (lnow.sky === 'night' ? 0.9 : 0.65) : 0.25) + weatherK * 0.35 - snow.material.opacity) * 0.05;
+    snow.material.size = 0.07 + weatherK * 0.05;
     const sp = snowGeo.attributes.position.array;
     for (let i = 0; i < SNOW_N; i++) {
-      sp[i * 3 + 1] -= dt * (0.5 + (i % 5) * 0.12); sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * 0.2 + (lnow.type === 'wind' ? 2.5 : 0.15));
+      sp[i * 3 + 1] -= dt * (0.5 + (i % 5) * 0.12 + weatherK * 0.8); sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * 0.2 + (lnow.type === 'wind' ? 2.5 : 0.15) + weatherK * 4.5);
       if (sp[i * 3 + 1] < 0) { sp[i * 3 + 1] = 5 + Math.random(); sp[i * 3] = s.x + (Math.random() - 0.5) * 16; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
     }
     snowGeo.attributes.position.needsUpdate = true;
@@ -623,7 +701,8 @@ export function createView(scene, world, sim, opts = {}) {
 
   function reset() {
     for (const v of [...laneViews.values()]) disposeLane(v);
-    deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI;
+    deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI; slideLean = 0; ropeT = 0;
+    aval.visible = false; weatherK = 0; weatherPhase = null;
     for (const f of fx) root.remove(f.p); fx.length = 0;
     for (const p of prints) root.remove(p.p); prints.length = 0;
     player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);
@@ -632,5 +711,5 @@ export function createView(scene, world, sim, opts = {}) {
   // screen size changed (rotation): rebuild lanes at the new width on the next frame
   function relayout(span) { const s = Math.max(DECO, Math.ceil(span)); if (s === SPAN) return; SPAN = s; for (const v of [...laneViews.values()]) disposeLane(v); }
 
-  return { update, onEvents, reset, relayout, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, yetiLane: () => yetiLaneOf(world) };
+  return { update, onEvents, reset, relayout, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world) };
 }

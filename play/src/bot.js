@@ -53,12 +53,17 @@ export function createBot(world, sim, style = 'average') {
       // look one more lane ahead from the candidate cell
       if (survivable(ln + 1, cx, land + HOP_TIME + 0.15, P.look * 0.6)) sc += 3;
       if (dir !== 'up' && !stayOk) sc += 4;
+      const pk = world.getLane(ln).pickups.get(cx);
+      if (pk === 'o2_bottle' && s.o2 < 0.8) sc += 9; // go for oxygen on the way
+      // look for a bottle a lane or two ahead in this column when the tank runs low
+      if (s.o2 < 0.55 && dir !== 'down') for (let k = 1; k <= 3; k++) if (world.getLane(ln + k).pickups.get(cx) === 'o2_bottle') { sc += 5 - k; break; }
       sc += Math.random() * 0.5;
       if (!best || sc > best.sc) best = { dir, sc };
     }
     if (!best) { if (s.idle > 8.6) return 'up'; return null; }
     if (best.dir === 'up') return 'up';
     if (!stayOk) return best.dir;
+    if (s.chase?.phase === 'run' || s.o2 < 0.5) return best.dir; // no time to wait
     if (s.idle > P.patience) return best.dir; // reposition before the lammergeier comes
     return null;
   }

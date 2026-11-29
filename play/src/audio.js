@@ -161,6 +161,13 @@ export function createAudio(base = './assets/audio/') {
     vulture: () => { tone(1800, 0.25, { type: 'sawtooth', gain: 0.03, slide: 0.6 }); tone(1500, 0.3, { type: 'sawtooth', gain: 0.03, slide: 0.5, delay: 0.25 }); },
     bark: () => { tone(520, 0.09, { type: 'square', gain: 0.05, slide: 0.6 }); tone(560, 0.1, { type: 'square', gain: 0.05, slide: 0.55, delay: 0.16 }); },
     yakbell: () => bell(1240 + Math.random() * 200, 0.035),
+    rumble: (k = 1) => { noise(0.95, { freq: 140, q: 0.4, gain: 0.34 * k, type: 'lowpass', attack: 0.25, decay: 0.95 }); noise(0.6, { freq: 420, q: 0.5, gain: 0.08 * k, attack: 0.2, decay: 0.6 }); },
+    slide: () => { noise(0.35, { freq: 3400, q: 2.5, gain: 0.1, attack: 0.03, decay: 0.35 }); tone(1900, 0.3, { type: 'sine', gain: 0.025, slide: 1.3 }); },
+    oxygen: () => { noise(0.28, { freq: 5200, q: 1.2, gain: 0.12, attack: 0.02, decay: 0.28 }); tone(660, 0.18, { type: 'triangle', gain: 0.06, delay: 0.05 }); tone(990, 0.22, { type: 'triangle', gain: 0.05, delay: 0.12 }); },
+    crampons: () => { tone(2093, 0.12, { type: 'square', gain: 0.025 }); tone(2637, 0.14, { type: 'square', gain: 0.02, delay: 0.07 }); sample('unlock', 0.3) || synth.unlock(); },
+    rope: () => { noise(0.2, { freq: 900, q: 1.5, gain: 0.1 }); tone(523, 0.25, { type: 'triangle', gain: 0.06, delay: 0.05 }); tone(784, 0.3, { type: 'triangle', gain: 0.06, delay: 0.14 }); },
+    beep: () => { tone(880, 0.12, { type: 'square', gain: 0.035 }); tone(880, 0.12, { type: 'square', gain: 0.035, delay: 0.2 }); },
+    gasp: () => { noise(0.6, { freq: 1600, q: 0.7, gain: 0.08, attack: 0.1, decay: 0.6 }); tone(330, 0.9, { type: 'sine', gain: 0.06, slide: 0.5, delay: 0.2 }); },
     gate: () => { tone(330, 0.4, { type: 'sine', gain: 0.08 }); tone(262, 0.5, { type: 'sine', gain: 0.07, delay: 0.2 }); },
   };
 
