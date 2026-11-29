@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Арайлым v3 — гардероб и воксельный просмотрщик</title>
+  <style>
+    :root {
+      --sky-top: #89BCE8;
+      --sky-mid: #CBE0F5;
+      --sky-horizon: #F7DEE6;
+      --panel: #FAF6F0;
+      --panel-edge: #E6D9C4;
+      --ink: #182744;
+      --ink-soft: #557199;
+      --wine: #7A2338;
+      --wine-hi: #8F263F;
+      --snow: #FFFBF5;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      color: var(--ink);
+      background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 52%, var(--sky-horizon) 100%);
+      background-attachment: fixed;
+    }
+
+    .app {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: max(14px, env(safe-area-inset-top)) 14px max(28px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 4px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .meta {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+      opacity: 0.72;
+      white-space: nowrap;
+    }
+
+    .stage-card {
+      position: relative;
+      border-radius: 20px;
+      overflow: hidden;
+      background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 56%, var(--sky-horizon) 100%);
+      box-shadow: 0 10px 26px rgba(24, 39, 68, 0.14), inset 0 0 0 2px rgba(255, 251, 245, 0.65);
+    }
+
+    #main-canvas {
+      display: block;
+      width: 100%;
+      height: 390px;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #main-canvas:active {
+      cursor: grabbing;
+    }
+
+    .stage-hint {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink);
+      background: rgba(250, 246, 240, 0.80);
+      padding: 4px 10px;
+      border-radius: 999px;
+      pointer-events: none;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .panel {
+      background: var(--panel);
+      border-radius: 18px;
+      padding: 12px 14px;
+      box-shadow: 0 5px 0 var(--panel-edge), 0 10px 20px rgba(24, 39, 68, 0.09);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .section-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    button {
+      appearance: none;
+      -webkit-appearance: none;
+      border: 2px solid transparent;
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      background: var(--snow);
+      box-shadow: 0 3px 0 var(--panel-edge);
+      cursor: pointer;
+      touch-action: manipulation;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+    }
+
+    button:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 var(--panel-edge);
+    }
+
+    button.active {
+      background: var(--ink);
+      color: var(--snow);
+      box-shadow: 0 3px 0 #0D1933;
+    }
+
+    button.hop-btn {
+      background: var(--wine);
+      color: var(--snow);
+      box-shadow: 0 3px 0 #4F1423;
+      flex: 1 1 110px;
+    }
+
+    button.hop-btn:active {
+      background: var(--wine-hi);
+      box-shadow: 0 1px 0 #4F1423;
+    }
+
+    button.reset-btn {
+      padding: 5px 10px;
+      font-size: 11px;
+      border-radius: 9px;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+
+    .view-btn {
+      flex: 1 1 68px;
+      padding: 9px 8px;
+    }
+
+    .wardrobe-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .slot-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .slot-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      opacity: 0.82;
+    }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .chip-btn {
+      flex: 0 0 auto;
+      padding: 7px 10px;
+      font-size: 12px;
+      border-radius: 11px;
+      white-space: nowrap;
+    }
+
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 5px;
+      border: 1.5px solid rgba(24, 39, 68, 0.25);
+      flex-shrink: 0;
+    }
+
+    .swatch.none-swatch {
+      background: repeating-linear-gradient(
+        -45deg,
+        #FAF6F0,
+        #FAF6F0 3px,
+        #D5C8B5 3px,
+        #D5C8B5 6px
+      );
+    }
+
+    button.active .swatch {
+      border-color: rgba(255, 251, 245, 0.85);
+    }
+
+    .mini-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .mini-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mini-frame {
+      width: 100%;
+      max-width: 116px;
+      aspect-ratio: 92 / 100;
+      border-radius: 14px;
+      overflow: hidden;
+      background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 56%, var(--sky-horizon) 100%);
+      box-shadow: inset 0 0 0 1.5px rgba(255, 251, 245, 0.7), 0 3px 8px rgba(24, 39, 68, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mini-canvas {
+      width: 92px;
+      height: 100px;
+      display: block;
+    }
+
+    .mini-caption {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-soft);
+    }
+
+    .error-banner {
+      display: none;
+      background: #F4A9A8;
+      color: var(--ink);
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    @media (max-width: 460px) {
+      #main-canvas {
+        height: 315px;
+      }
+      .mini-grid {
+        gap: 6px;
+      }
+      .mini-frame {
+        border-radius: 12px;
+      }
+      .mini-canvas {
+        width: 80px;
+        height: 88px;
+      }
+      button {
+        font-size: 12px;
+        padding: 8px 9px;
+      }
+    }
+  </style>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <h1>Арайлым v3 — гардероб</h1>
+      <span class="meta" id="model-meta">Загрузка…</span>
+    </header>
+
+    <div class="error-banner" id="error-banner"></div>
+
+    <section class="stage-card">
+      <div class="stage-hint">Потяни, чтобы покрутить</div>
+      <canvas id="main-canvas"></canvas>
+    </section>
+
+    <section class="panel">
+      <div class="section-label">
+        <span>Ракурс и движение</span>
+      </div>
+      <div class="btn-row" id="view-controls">
+        <button class="view-btn" data-snap="front">Спереди</button>
+        <button class="view-btn" data-snap="back">Сзади</button>
+        <button class="view-btn" data-snap="left">Слева</button>
+        <button class="view-btn" data-snap="right">Справа</button>
+        <button class="view-btn active" id="auto-btn">Авто</button>
+        <button class="hop-btn" id="hop-btn">Прыжок</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-label">
+        <span>Игровой размер (~68 пкс, орто 45° / 35°)</span>
+      </div>
+      <div class="mini-grid">
+        <div class="mini-card">
+          <div class="mini-frame"><canvas class="mini-canvas" id="mini-front" width="92" height="100"></canvas></div>
+          <span class="mini-caption">Спереди</span>
+        </div>
+        <div class="mini-card">
+          <div class="mini-frame"><canvas class="mini-canvas" id="mini-back" width="92" height="100"></canvas></div>
+          <span class="mini-caption">Сзади</span>
+        </div>
+        <div class="mini-card">
+          <div class="mini-frame"><canvas class="mini-canvas" id="mini-left" width="92" height="100"></canvas></div>
+          <span class="mini-caption">Слева</span>
+        </div>
+        <div class="mini-card">
+          <div class="mini-frame"><canvas class="mini-canvas" id="mini-right" width="92" height="100"></canvas></div>
+          <span class="mini-caption">Справа</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-label">
+        <span>Гардероб</span>
+        <button class="reset-btn" id="reset-btn">По умолчанию</button>
+      </div>
+      <div class="wardrobe-list" id="wardrobe-controls"></div>
+    </section>
+  </main>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const SLOT_META = [
+      { key: 'outer',   title: 'Верхняя одежда', noneLabel: 'Без куртки' },
+      { key: 'pants',   title: 'Брюки', noneLabel: 'Нет' },
+      { key: 'shoes',   title: 'Обувь', noneLabel: 'Нет' },
+      { key: 'head',    title: 'Голова', noneLabel: 'Нет' },
+      { key: 'ears',    title: 'Уши', noneLabel: 'Нет' },
+      { key: 'neck',    title: 'Шарф', noneLabel: 'Нет' },
+      { key: 'jewelry', title: 'Украшения', noneLabel: 'Нет' },
+      { key: 'bag',     title: 'Сумка', noneLabel: 'Без сумки' },
+    ];
+
+    const ITEM_SWATCH = {
+      puffer_sky: '#BFD9F0',
+      puffer_black: '#292D36',
+      fleece_cream: '#F4ECDC',
+      cord_brown: '#8C7B6B',
+      jeans_blue: '#7697B6',
+      joggers_grey: '#B8BDC5',
+      cord_cream: '#F3EADB',
+      boots_chestnut: '#AC8463',
+      trainers_sky: '#7B9EC4',
+      trainers_cream: '#F5EFE4',
+      flats_pink: '#EAC4D0',
+      bandana_floral: '#4A6B53',
+      earmuffs_pink: '#F3B6C7',
+      earband_black: '#3A3A46',
+      scarf_stripes: '#9B7E66',
+      hoops_silver: '#D6DFE9',
+      bag_small_brown: '#8A583B',
+      bag_small_black: '#242630',
+      bag_large_brown: '#8A583B',
+      bag_large_black: '#242630',
+    };
+
+    const FACE_DEFS = [
+      { dir: [1, 0, 0],  corners: [[1,0,1],[1,0,0],[1,1,0],[1,1,1]], shade: 0.96 },
+      { dir: [-1, 0, 0], corners: [[0,0,0],[0,0,1],[0,1,1],[0,1,0]], shade: 0.96 },
+      { dir: [0, 1, 0],  corners: [[0,1,1],[1,1,1],[1,1,0],[0,1,0]], shade: 1.04 },
+      { dir: [0, -1, 0], corners: [[0,0,0],[1,0,0],[1,0,1],[0,0,1]], shade: 0.88 },
+      { dir: [0, 0, 1],  corners: [[0,0,1],[1,0,1],[1,1,1],[0,1,1]], shade: 1.00 },
+      { dir: [0, 0, -1], corners: [[1,0,0],[0,0,0],[0,1,0],[1,1,0]], shade: 0.98 },
+    ];
+
+    function compositeOutfit(body, outfits, itemsById, selection) {
+      const grid = new Map();
+      const applyLayer = (layer) => {
+        if (!layer || !layer.voxels) return;
+        for (const [x, y, z, colorKey] of layer.voxels) {
+          const hex = layer.colors[colorKey] || '#FF00FF';
+          grid.set(`${x},${y},${z}`, { x, y, z, hex });
+        }
+      };
+
+      const applyBackDrapedLayer = (layer) => {
+        if (!layer) return;
+        const minZByXY = new Map();
+        const maxZByXY = new Map();
+        const minZByY = new Map();
+        for (const { x, y, z } of grid.values()) {
+          const key = `${x},${y}`;
+          if (!minZByXY.has(key) || z < minZByXY.get(key)) minZByXY.set(key, z);
+          if (!maxZByXY.has(key) || z > maxZByXY.get(key)) maxZByXY.set(key, z);
+          if (!minZByY.has(y) || z < minZByY.get(y)) minZByY.set(y, z);
+        }
+
+        if (layer.voxels) {
+          // Preserve multi-voxel Z thickness & smooth vertical drape so long straight hair
+          // cascades sleekly behind puffy jacket baffles without stair-stepping into seams
+          const layerMaxZByXY = new Map();
+          for (const [x, y, defaultZ] of layer.voxels) {
+            const key = `${x},${y}`;
+            if (!layerMaxZByXY.has(key) || defaultZ > layerMaxZByXY.get(key)) {
+              layerMaxZByXY.set(key, defaultZ);
+            }
+          }
+          const rawBaseZ = new Map();
+          for (const [x, y, defaultZ] of layer.voxels) {
+            const key = `${x},${y}`;
+            if (rawBaseZ.has(key)) continue;
+            const colMin = minZByXY.get(key);
+            let baseZ;
+            if (colMin !== undefined) {
+              baseZ = colMin - 1;
+            } else {
+              const leftMin = minZByXY.get(`${x - 1},${y}`);
+              const rightMin = minZByXY.get(`${x + 1},${y}`);
+              const neighborMin = leftMin !== undefined && rightMin !== undefined
+                ? Math.min(leftMin, rightMin)
+                : (leftMin !== undefined ? leftMin : rightMin);
+              baseZ = neighborMin !== undefined
+                ? neighborMin - 1
+                : (minZByY.has(y) ? minZByY.get(y) - 1 : defaultZ);
+            }
+            rawBaseZ.set(key, baseZ);
+          }
+          for (const [x, y, defaultZ, colorKey] of layer.voxels) {
+            const hex = layer.colors[colorKey] || '#FF00FF';
+            const key = `${x},${y}`;
+            let smoothZ = rawBaseZ.get(key);
+            // Smooth across adjacent Y rows so hair doesn't indent into horizontal puffer seams
+            for (const dy of [-1, 1]) {
+              const nb = rawBaseZ.get(`${x},${y + dy}`);
+              if (nb !== undefined && nb < smoothZ) smoothZ = nb;
+            }
+            const depthOffset = layerMaxZByXY.get(key) - defaultZ;
+            const targetZ = smoothZ - depthOffset;
+            grid.set(`${x},${y},${targetZ}`, { x, y, z: targetZ, hex });
+          }
+        }
+
+        // Optional front face-framing strands draped cleanly over shoulders/outerwear
+        if (layer.frontVoxels) {
+          for (const [x, y, defaultZ, colorKey] of layer.frontVoxels) {
+            const hex = layer.colors[colorKey] || '#FF00FF';
+            const colMax = maxZByXY.get(`${x},${y}`);
+            const targetZ = colMax !== undefined
+              ? Math.min(11, Math.max(defaultZ, colMax + 1))
+              : defaultZ;
+            grid.set(`${x},${y},${targetZ}`, { x, y, z: targetZ, hex });
+          }
+        }
+      };
+
+      for (const slot of outfits.drawOrder) {
+        if (slot === 'body') {
+          applyLayer(body);
+        } else if (slot === 'hair') {
+          const itemId = selection.hair || 'hair_long';
+          if (itemId && itemId !== 'none') {
+            applyBackDrapedLayer(itemsById.get(itemId));
+          }
+        } else {
+          const itemId = selection[slot];
+          if (itemId && itemId !== 'none') {
+            applyLayer(itemsById.get(itemId));
+          }
+        }
+      }
+      return grid;
+    }
+
+    function buildCompositeGeometry(bodySize, voxelGrid) {
+      const [w, , d] = bodySize;
+      const offsetX = -w / 2;
+      const offsetZ = -d / 2;
+
+      const positions = [];
+      const normals = [];
+      const colors = [];
+      const indices = [];
+      const tmpColor = new THREE.Color();
+      let vertCount = 0;
+
+      for (const { x, y, z, hex } of voxelGrid.values()) {
+        for (const face of FACE_DEFS) {
+          const nx = x + face.dir[0];
+          const ny = y + face.dir[1];
+          const nz = z + face.dir[2];
+          if (voxelGrid.has(`${nx},${ny},${nz}`)) continue;
+
+          tmpColor.set(hex);
+          tmpColor.multiplyScalar(face.shade);
+
+          for (const [cx, cy, cz] of face.corners) {
+            positions.push(x + cx + offsetX, y + cy, z + cz + offsetZ);
+            normals.push(face.dir[0], face.dir[1], face.dir[2]);
+            colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+          }
+          indices.push(
+            vertCount, vertCount + 1, vertCount + 2,
+            vertCount, vertCount + 2, vertCount + 3
+          );
+          vertCount += 4;
+        }
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geom.setIndex(indices);
+      geom.computeBoundingSphere();
+      return geom;
+    }
+
+    function createSnowTile(scale = 1) {
+      const group = new THREE.Group();
+      const tileW = 14 * scale;
+      const tileH = 2.0 * scale;
+      const tileD = 14 * scale;
+      const topMat = new THREE.MeshLambertMaterial({ color: 0xFFFBF5, flatShading: true });
+      const sideMat = new THREE.MeshLambertMaterial({ color: 0xC5D5E8, flatShading: true });
+      const botMat = new THREE.MeshLambertMaterial({ color: 0x87A1C1, flatShading: true });
+
+      const tile = new THREE.Mesh(
+        new THREE.BoxGeometry(tileW, tileH, tileD),
+        [sideMat, sideMat, topMat, botMat, sideMat, sideMat]
+      );
+      tile.position.y = -tileH / 2;
+      tile.receiveShadow = false;
+      group.add(tile);
+
+      const shadowPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(tileW, tileD),
+        new THREE.ShadowMaterial({ color: 0x557199, opacity: 0.30 })
+      );
+      shadowPlane.rotation.x = -Math.PI / 2;
+      shadowPlane.position.y = 0.02 * scale;
+      shadowPlane.receiveShadow = true;
+      group.add(shadowPlane);
+
+      return group;
+    }
+
+    function createLighting(scene, scale = 1) {
+      // Three.js r155+ physical light scale: neutral-warm so pale powder blue stays crisp
+      const ambient = new THREE.AmbientLight(0xF8F2EE, 2.05);
+      scene.add(ambient);
+
+      const dirLight = new THREE.DirectionalLight(0xFFFDFB, 2.55);
+      dirLight.position.set(-14 * scale, 28 * scale, 16 * scale);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 1024;
+      dirLight.shadow.mapSize.height = 1024;
+      dirLight.shadow.camera.near = 2 * scale;
+      dirLight.shadow.camera.far = 75 * scale;
+      const d = 16 * scale;
+      dirLight.shadow.camera.left = -d;
+      dirLight.shadow.camera.right = d;
+      dirLight.shadow.camera.top = d;
+      dirLight.shadow.camera.bottom = -d;
+      dirLight.shadow.radius = 3.5;
+      dirLight.shadow.bias = -0.0006;
+      scene.add(dirLight);
+
+      return dirLight;
+    }
+
+    function createSnowPuffs(scale = 1) {
+      const group = new THREE.Group();
+      const mat = new THREE.MeshLambertMaterial({ color: 0xFFFBF5, flatShading: true });
+      const geo = new THREE.BoxGeometry(0.95 * scale, 0.95 * scale, 0.95 * scale);
+      const puffs = [];
+      const count = 6;
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(geo, mat);
+        m.visible = false;
+        const angle = (i / count) * Math.PI * 2 + 0.35;
+        group.add(m);
+        puffs.push({
+          mesh: m,
+          vx: Math.cos(angle) * (3.4 + (i % 2) * 1.1) * scale,
+          vz: Math.sin(angle) * (3.4 + (i % 2) * 1.1) * scale,
+          vy: (1.8 + (i % 3) * 0.55) * scale,
+        });
+      }
+      return { group, puffs };
+    }
+
+    function easeOutCubic(t) {
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('error-banner');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    async function fetchJson(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      return res.json();
+    }
+
+    async function init() {
+      let body, outfits;
+      const itemsById = new Map();
+      try {
+        [body, outfits] = await Promise.all([
+          fetchJson('./body.json'),
+          fetchJson('./outfits.json'),
+        ]);
+
+        const uniqueItemIds = new Set();
+        for (const list of Object.values(outfits.slots)) {
+          for (const id of list) {
+            if (id && id !== 'none') uniqueItemIds.add(id);
+          }
+        }
+        const loadedItems = await Promise.all(
+          Array.from(uniqueItemIds).map((id) => fetchJson(`./items/${id}.json`))
+        );
+        for (const item of loadedItems) {
+          itemsById.set(item.id, item);
+        }
+      } catch (err) {
+        showError(`Не удалось загрузить гардероб (${err.message}). Запустите локальный сервер: python3 -m http.server`);
+        return;
+      }
+
+      const selection = { ...outfits.default };
+      // URL overrides for sharing/screenshots: ?o=outer:puffer_black,pants:jeans_blue&view=back
+      const params = new URLSearchParams(location.search);
+      for (const pair of (params.get('o') || '').split(',').filter(Boolean)) {
+        const [slot, id] = pair.split(':');
+        if (slot in selection && (id === 'none' || itemsById.has(id))) selection[slot] = id;
+      }
+
+      const voxelMaterial = new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        flatShading: true,
+      });
+
+      // === MAIN VIEW ===
+      const mainCanvas = document.getElementById('main-canvas');
+      const mainRenderer = new THREE.WebGLRenderer({
+        canvas: mainCanvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
+      mainRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      mainRenderer.shadowMap.enabled = true;
+      mainRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      mainRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      mainRenderer.setClearColor(0x000000, 0);
+
+      const scale = (body.size && body.size[1]) ? (body.size[1] / 21) : 1;
+      const zoomMode = params.get('zoom');
+
+      const mainScene = new THREE.Scene();
+      createLighting(mainScene, scale);
+      mainScene.add(createSnowTile(scale));
+
+      const mainPivot = new THREE.Group();
+      const mainCharGroup = new THREE.Group();
+      mainPivot.add(mainCharGroup);
+      mainScene.add(mainPivot);
+
+      const mainPuffs = createSnowPuffs(scale);
+      mainScene.add(mainPuffs.group);
+
+      const mainCamera = new THREE.PerspectiveCamera(
+        (zoomMode === 'face' || zoomMode === 'feet') ? 26 : 32,
+        1,
+        0.5,
+        160 * scale
+      );
+      if (zoomMode === 'face') {
+        mainCamera.position.set(0, 16.9 * scale, 26.5 * scale);
+        mainCamera.lookAt(0, 16.0 * scale, 0);
+      } else if (zoomMode === 'feet') {
+        mainCamera.position.set(0, 6.5 * scale, 22 * scale);
+        mainCamera.lookAt(0, 2.5 * scale, 0);
+      } else {
+        mainCamera.position.set(0, 18.8 * scale, 50 * scale);
+        mainCamera.lookAt(0, 10.4 * scale, 0);
+      }
+
+      function resizeMain() {
+        const rect = mainCanvas.getBoundingClientRect();
+        const w = Math.max(1, Math.round(rect.width));
+        const h = Math.max(1, Math.round(rect.height));
+        mainRenderer.setSize(w, h, false);
+        mainCamera.aspect = w / h;
+        mainCamera.updateProjectionMatrix();
+      }
+      resizeMain();
+      window.addEventListener('resize', resizeMain);
+
+      // === FOUR SMALL GAME-SIZE ORTHOGRAPHIC VIEWS (~68 px tall, 45° yaw / 35° pitch) ===
+      const miniViews = [
+        { id: 'mini-front', rotY: 0 },
+        { id: 'mini-back',  rotY: Math.PI },
+        { id: 'mini-left',  rotY: -Math.PI / 2 },
+        { id: 'mini-right', rotY: Math.PI / 2 },
+      ].map((cfg) => ({
+        ...cfg,
+        canvas: document.getElementById(cfg.id),
+        ctx: document.getElementById(cfg.id).getContext('2d'),
+      }));
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const miniBaseW = 92;
+      const miniBaseH = 100;
+      const miniRenderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+      });
+      miniRenderer.setPixelRatio(dpr);
+      miniRenderer.setSize(miniBaseW, miniBaseH, false);
+      miniRenderer.shadowMap.enabled = true;
+      miniRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      miniRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      miniRenderer.setClearColor(0x000000, 0);
+
+      for (const mv of miniViews) {
+        mv.canvas.width = Math.round(miniBaseW * dpr);
+        mv.canvas.height = Math.round(miniBaseH * dpr);
+      }
+
+      const miniScene = new THREE.Scene();
+      createLighting(miniScene, scale);
+      miniScene.add(createSnowTile(scale));
+      const miniPivot = new THREE.Group();
+      const miniCharGroup = new THREE.Group();
+      miniPivot.add(miniCharGroup);
+      miniScene.add(miniPivot);
+
+      const frustumH = 31.5 * scale;
+      const aspect = miniBaseW / miniBaseH;
+      const frustumW = frustumH * aspect;
+      const miniCamera = new THREE.OrthographicCamera(
+        -frustumW / 2, frustumW / 2,
+        frustumH / 2, -frustumH / 2,
+        0.5, 160 * scale
+      );
+      const yawRad = THREE.MathUtils.degToRad(45);
+      const pitchRad = THREE.MathUtils.degToRad(35);
+      const dist = 54 * scale;
+      const targetY = 9.8 * scale;
+      miniCamera.position.set(
+        Math.sin(yawRad) * Math.cos(pitchRad) * dist,
+        targetY + Math.sin(pitchRad) * dist,
+        Math.cos(yawRad) * Math.cos(pitchRad) * dist
+      );
+      miniCamera.lookAt(0, targetY, 0);
+
+      let mainMesh = null;
+      let miniMesh = null;
+
+      function renderMinis() {
+        for (const mv of miniViews) {
+          miniPivot.rotation.y = mv.rotY;
+          miniRenderer.render(miniScene, miniCamera);
+          mv.ctx.clearRect(0, 0, mv.canvas.width, mv.canvas.height);
+          mv.ctx.drawImage(miniRenderer.domElement, 0, 0, mv.canvas.width, mv.canvas.height);
+        }
+      }
+
+      function rebuildCharacter() {
+        const voxelGrid = compositeOutfit(body, outfits, itemsById, selection);
+        const geom = buildCompositeGeometry(body.size, voxelGrid);
+
+        if (mainMesh) {
+          mainCharGroup.remove(mainMesh);
+          mainMesh.geometry.dispose();
+        }
+        if (miniMesh) {
+          miniCharGroup.remove(miniMesh);
+          miniMesh.geometry.dispose();
+        }
+
+        mainMesh = new THREE.Mesh(geom, voxelMaterial);
+        mainMesh.castShadow = true;
+        mainMesh.receiveShadow = false;
+        mainCharGroup.add(mainMesh);
+
+        miniMesh = new THREE.Mesh(geom, voxelMaterial);
+        miniMesh.castShadow = true;
+        miniMesh.receiveShadow = false;
+        miniCharGroup.add(miniMesh);
+
+        document.getElementById('model-meta').textContent =
+          `${body.size.join('×')} · ${voxelGrid.size} вокс.`;
+
+        renderMinis();
+      }
+
+      // === WARDROBE UI ===
+      const wardrobeContainer = document.getElementById('wardrobe-controls');
+      const slotButtons = new Map();
+
+      function syncWardrobeUI() {
+        for (const [slotKey, btns] of slotButtons.entries()) {
+          for (const btn of btns) {
+            btn.classList.toggle('active', btn.dataset.item === selection[slotKey]);
+          }
+        }
+      }
+
+      for (const meta of SLOT_META) {
+        const itemIds = outfits.slots[meta.key] || [];
+        const row = document.createElement('div');
+        row.className = 'slot-row';
+
+        const title = document.createElement('div');
+        title.className = 'slot-title';
+        title.textContent = meta.title;
+
+        const chipRow = document.createElement('div');
+        chipRow.className = 'chip-row';
+
+        const btns = [];
+        for (const itemId of itemIds) {
+          const btn = document.createElement('button');
+          btn.className = 'chip-btn';
+          btn.dataset.slot = meta.key;
+          btn.dataset.item = itemId;
+
+          const swatch = document.createElement('span');
+          swatch.className = 'swatch';
+          if (itemId === 'none') {
+            swatch.classList.add('none-swatch');
+          } else {
+            const item = itemsById.get(itemId);
+            const fallbackHex = item ? Object.values(item.colors)[0] : '#CCCCCC';
+            swatch.style.backgroundColor = ITEM_SWATCH[itemId] || fallbackHex;
+          }
+
+          const label = document.createElement('span');
+          if (itemId === 'none') {
+            label.textContent = meta.noneLabel;
+          } else {
+            const item = itemsById.get(itemId);
+            label.textContent = (item && item.label_ru) || itemId;
+          }
+
+          btn.append(swatch, label);
+          btn.addEventListener('click', () => {
+            selection[meta.key] = itemId;
+            syncWardrobeUI();
+            rebuildCharacter();
+          });
+
+          chipRow.appendChild(btn);
+          btns.push(btn);
+        }
+
+        slotButtons.set(meta.key, btns);
+        row.append(title, chipRow);
+        wardrobeContainer.appendChild(row);
+      }
+
+      document.getElementById('reset-btn').addEventListener('click', () => {
+        Object.assign(selection, outfits.default);
+        syncWardrobeUI();
+        rebuildCharacter();
+      });
+
+      syncWardrobeUI();
+      rebuildCharacter();
+
+      // === ROTATION, SNAP & DRAG CONTROLS ===
+      const SNAP_ANGLES = {
+        front: 0,
+        back: Math.PI,
+        left: Math.PI / 2,
+        right: -Math.PI / 2,
+      };
+
+      let autoRotate = true;
+      let currentYaw = 0.42;
+      let snapAnim = null;
+      let isDragging = false;
+      let lastPointerX = 0;
+      if (params.get('view') && params.get('view') in SNAP_ANGLES) {
+        autoRotate = false;
+        currentYaw = SNAP_ANGLES[params.get('view')];
+      } else if (zoomMode === 'face') {
+        autoRotate = false;
+        currentYaw = 0;
+      }
+
+      const autoBtn = document.getElementById('auto-btn');
+      const snapBtns = Array.from(document.querySelectorAll('[data-snap]'));
+
+      function setActiveSnapUI(activeName) {
+        for (const b of snapBtns) {
+          b.classList.toggle('active', b.dataset.snap === activeName);
+        }
+        autoBtn.classList.toggle('active', autoRotate);
+      }
+
+      function shortestAngleDelta(from, to) {
+        let diff = (to - from + Math.PI) % (Math.PI * 2) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        return diff;
+      }
+
+      for (const btn of snapBtns) {
+        btn.addEventListener('click', () => {
+          const name = btn.dataset.snap;
+          const target = SNAP_ANGLES[name];
+          autoRotate = false;
+          snapAnim = {
+            start: performance.now(),
+            duration: 240,
+            from: currentYaw,
+            delta: shortestAngleDelta(currentYaw, target),
+          };
+          setActiveSnapUI(name);
+        });
+      }
+
+      autoBtn.addEventListener('click', () => {
+        autoRotate = !autoRotate;
+        snapAnim = null;
+        setActiveSnapUI(null);
+      });
+
+      mainCanvas.addEventListener('pointerdown', (e) => {
+        isDragging = true;
+        autoRotate = false;
+        snapAnim = null;
+        lastPointerX = e.clientX;
+        mainCanvas.setPointerCapture(e.pointerId);
+        setActiveSnapUI(null);
+      });
+
+      mainCanvas.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - lastPointerX;
+        lastPointerX = e.clientX;
+        currentYaw += dx * 0.012;
+      });
+
+      const endDrag = () => { isDragging = false; };
+      mainCanvas.addEventListener('pointerup', endDrag);
+      mainCanvas.addEventListener('pointercancel', endDrag);
+
+      // === HOP ANIMATION (150 ms: squash 0.85 -> stretch 1.15 arc -> land) ===
+      const HOP_DURATION = 150;
+      const SETTLE_DURATION = 70;
+      const PUFF_DURATION = 260;
+      let hopStart = -1;
+      let puffStart = -1;
+
+      function triggerHop() {
+        hopStart = performance.now();
+        puffStart = -1;
+      }
+
+      document.getElementById('hop-btn').addEventListener('click', triggerHop);
+
+      function applyHopTransform(targetGroup, now) {
+        if (hopStart < 0) {
+          targetGroup.position.y = 0;
+          targetGroup.scale.set(1, 1, 1);
+          return false;
+        }
+
+        const elapsed = now - hopStart;
+        let y = 0;
+        let sy = 1;
+
+        if (elapsed <= HOP_DURATION) {
+          const t = elapsed / HOP_DURATION;
+          if (t < 0.22) {
+            const k = easeOutCubic(t / 0.22);
+            sy = 1 - 0.15 * k;
+            y = 0;
+          } else if (t < 0.82) {
+            const k = (t - 0.22) / 0.60;
+            const arc = Math.sin(k * Math.PI);
+            y = arc * 3.8 * scale;
+            sy = 0.85 + 0.30 * Math.sin(Math.min(1, k * 1.15) * Math.PI * 0.85);
+            sy = Math.min(1.15, Math.max(0.95, sy));
+          } else {
+            const k = easeOutCubic((t - 0.82) / 0.18);
+            y = 0;
+            sy = 1.0 - 0.15 * k;
+            if (puffStart < 0) puffStart = now;
+          }
+        } else if (elapsed <= HOP_DURATION + SETTLE_DURATION) {
+          const k = easeOutCubic((elapsed - HOP_DURATION) / SETTLE_DURATION);
+          y = 0;
+          sy = 0.85 + 0.15 * k;
+        } else {
+          hopStart = -1;
+          targetGroup.position.y = 0;
+          targetGroup.scale.set(1, 1, 1);
+          return true;
+        }
+
+        const xz = 1 / Math.sqrt(sy);
+        targetGroup.position.y = y;
+        targetGroup.scale.set(xz, sy, xz);
+        return true;
+      }
+
+      function updatePuffs(now) {
+        if (puffStart < 0) return;
+        const t = (now - puffStart) / PUFF_DURATION;
+        if (t >= 1) {
+          for (const p of mainPuffs.puffs) p.mesh.visible = false;
+          puffStart = -1;
+          return;
+        }
+        const k = easeOutCubic(t);
+        const s = Math.max(0.01, (1 - t) * 1.0);
+        for (const p of mainPuffs.puffs) {
+          p.mesh.visible = true;
+          p.mesh.position.set(p.vx * k, 0.45 * scale + p.vy * Math.sin(t * Math.PI), p.vz * k);
+          p.mesh.scale.setScalar(s);
+          p.mesh.rotation.y = t * 2.4;
+        }
+      }
+
+      // Expose clean hook for inspection & testing
+      window.__viewer = {
+        setOutfit(partial) {
+          Object.assign(selection, partial);
+          syncWardrobeUI();
+          rebuildCharacter();
+          mainRenderer.render(mainScene, mainCamera);
+        },
+        setYaw(rad) {
+          autoRotate = false;
+          snapAnim = null;
+          currentYaw = rad;
+          mainPivot.rotation.y = currentYaw;
+          setActiveSnapUI(null);
+          mainRenderer.render(mainScene, mainCamera);
+        },
+        getState() {
+          return { selection: { ...selection }, yaw: currentYaw };
+        },
+      };
+
+      // === RENDER LOOP ===
+      let lastTime = performance.now();
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        if (snapAnim) {
+          const t = Math.min(1, (now - snapAnim.start) / snapAnim.duration);
+          currentYaw = snapAnim.from + snapAnim.delta * easeOutCubic(t);
+          if (t >= 1) snapAnim = null;
+        } else if (autoRotate && !isDragging) {
+          currentYaw += dt * 0.45;
+        }
+
+        mainPivot.rotation.y = currentYaw;
+
+        const hopActive = applyHopTransform(mainCharGroup, now);
+        applyHopTransform(miniCharGroup, now);
+        updatePuffs(now);
+
+        mainRenderer.render(mainScene, mainCamera);
+        if (hopActive) {
+          renderMinis();
+        }
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    init();
+  </script>
+</body>
+</html>
