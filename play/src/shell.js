@@ -12,10 +12,8 @@ const CHARACTERS = [
   { id: 'yak', name: 'Як' },
   { id: 'dog', name: 'Пёс из лагеря' },
 ];
-const SLOT_TITLES = { outer: 'Куртка', pants: 'Брюки', shoes: 'Обувь', head: 'Голова', ears: 'Уши', neck: 'Шарф', bag: 'Сумка' };
-const NONE_LABEL = { outer: 'Без куртки', pants: 'Без брюк', shoes: 'Босиком', head: 'Без банданы', ears: 'Без наушников', neck: 'Без шарфа', bag: 'Без сумки' };
 
-export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettings, sfx, eggs, onEgg, checkpoint }) {
+export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettings, sfx, eggs, onEgg, checkpoint, onWardrobe, onRouteMap }) {
   let logoTaps = 0, logoT = 0;
   const root = document.createElement('div');
   root.id = 'shell';
@@ -55,7 +53,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
         <div class="tap">Нажми, чтобы идти</div>
         ${checkpoint?.() ? `<div class="cp-row"><button data-a="cp" class="primary">▶ С чекпоинта: ${checkpoint().name}</button></div>` : ''}
         <div class="title-buttons">
-          <button data-a="tent">⛺ Палатка</button>
+          <button data-a="tent">🧥 Гардероб</button>
           <button data-a="bag">🎒 Рюкзак <i>${d.tokens}</i></button>
           ${g.free || g.morning ? `<button data-a="gift" class="gift">🎁 Подарок</button>` : ''}
           <button data-a="settings" aria-label="Настройки">⚙</button>
@@ -97,7 +95,8 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
           </div>
           <div class="card-alt">${fmt(alt)} <small>м</small></div>
           <div class="card-place">${biome.name}</div>
-          <div class="bar"><i style="width:${Math.min(100, (run.maxLane / 600) * 100).toFixed(1)}%"></i></div>
+          <div class="route"><div class="route-slot"></div>
+            <div class="route-legend"><span><i style="background:#E8578A"></i>Сейчас</span><span><i style="background:#C84664"></i>Рекорд</span><span><i style="background:#5B8FD0"></i>Касым</span>${botAltitude() ? '<span><i style="background:#F2C872"></i>Экспедиция</span>' : ''}</div></div>
           <div class="card-row"><span>Рекорд</span><b>${fmt(altitudeAt(d.best))} м</b></div>
           <div class="card-row"><span>Флажки</span><b>+${run.tokens}</b></div>
           ${run.litter ? `<div class="card-row"><span>Чистая гора</span><b>+${run.litter}</b></div>` : ''}
@@ -106,11 +105,12 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
         <div class="results-buttons">
           ${cp ? `<button data-a="cp" class="primary wide">▶ С чекпоинта: ${cp.name}</button>` : ''}
           <button data-a="again" ${cp ? '' : 'class="primary"'}>${cp ? 'С начала' : 'Ещё раз'}</button>
-          <button data-a="tent">⛺ Палатка</button>
+          <button data-a="tent">🧥 Гардероб</button>
           <button data-a="home">Главная</button>
         </div>
       </div>`;
     root.className = 'on';
+    onRouteMap?.(root.querySelector('.route-slot'), run);
     root.querySelector('.results').addEventListener('click', (e) => {
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'tent') { sfx?.('ui'); tent(); return; }
@@ -120,38 +120,9 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
     });
   }
 
-  // ---------- tent: wardrobe + characters ----------
+  // ---------- wardrobe (full-screen 3D, see wardrobe.js) ----------
   let activeSlot = 'outer';
-  function tent() {
-    const d = save.get();
-    const sel = { ...wardrobe.outfits.default, ...(d.outfit || {}) };
-    const slots = Object.keys(SLOT_TITLES).filter((s) => (wardrobe.outfits.slots[s] || []).length > 1);
-    const charRow = CHARACTERS.map((c) => `<button data-char="${c.id}" class="${d.character === c.id ? 'active' : ''} ${isUnlocked(c.id) ? '' : 'locked'}">${isUnlocked(c.id) ? '' : '🔒 '}${c.name}</button>`).join('');
-    const tabs = slots.map((s) => `<button data-slot="${s}" class="${s === activeSlot ? 'active' : ''}">${SLOT_TITLES[s]}</button>`).join('');
-    const items = (wardrobe.outfits.slots[activeSlot] || []).map((id) => `<button data-item="${id}" class="${sel[activeSlot] === id ? 'active' : ''} ${isUnlocked(id) ? '' : 'locked'}">${isUnlocked(id) ? '' : '🔒 '}${id === 'none' ? NONE_LABEL[activeSlot] : itemLabel(id)}</button>`).join('');
-    root.innerHTML = `
-      <div class="screen tent">
-        <div class="sheet">
-          <div class="sheet-head"><b>Палатка</b><button data-a="close">Готово</button></div>
-          <div class="chars">${charRow}</div>
-          ${d.character === 'arailym' ? `<div class="tabs">${tabs}</div><div class="items">${items}</div>` : '<div class="char-note">Гардероб — только для Арайлым</div>'}
-          <div class="lock-note">🔒 вещи открываются в рюкзаке экспедиции</div>
-        </div>
-      </div>`;
-    root.className = 'on tent-on';
-    root.querySelector('.tent').addEventListener('click', (e) => {
-      const b = e.target.closest('button'); if (!b) return;
-      e.stopPropagation(); sfx?.('ui');
-      if (b.dataset.a === 'close') { title(); return; }
-      if (b.dataset.char) { if (!isUnlocked(b.dataset.char)) { bag(); return; } save.set({ character: b.dataset.char }); onCharacter(b.dataset.char); tent(); return; }
-      if (b.dataset.slot) { activeSlot = b.dataset.slot; tent(); return; }
-      if (b.dataset.item) {
-        if (!isUnlocked(b.dataset.item)) { bag(); return; }
-        const outfit = { ...(save.get().outfit || {}), [activeSlot]: b.dataset.item };
-        save.set({ outfit }); onOutfit(outfit); tent();
-      }
-    });
-  }
+  function tent(slot) { hide(); onWardrobe?.(slot || activeSlot); }
 
   // ---------- expedition bag (unlock machine) ----------
   function bag(reveal = null) {
@@ -188,7 +159,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
         setTimeout(() => bag(pick), 650);
         return;
       }
-      if (b.dataset.a === 'wear' && reveal) { const outfit = { ...(save.get().outfit || {}), [reveal.slot]: reveal.id }; save.set({ outfit, character: 'arailym' }); onCharacter('arailym'); onOutfit(outfit); activeSlot = reveal.slot; tent(); }
+      if (b.dataset.a === 'wear' && reveal) { const outfit = { ...(save.get().outfit || {}), [reveal.slot]: reveal.id }; save.set({ outfit, character: 'arailym' }); onCharacter('arailym'); onOutfit(outfit); activeSlot = reveal.slot; tent(reveal.slot); }
       if (b.dataset.a === 'play-as' && reveal) { save.set({ character: reveal.id }); onCharacter(reveal.id); title(); }
     });
   }
@@ -211,7 +182,7 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
     const got = eggs.list();
     return `<div class="eggs"><div class="eggs-head">Пасхалки <b>${got.length} / ${EGGS.length}</b></div>
       <div class="eggs-list">${EGGS.map((e) => got.includes(e.id) ? `<span class="got">${e.name}</span>` : '<span>???</span>').join('')}</div>
-      ${got.length < EGGS.length ? '<div class="eggs-hint">спрятаны на тропе, внизу и даже в меню</div>' : `<div class="eggs-hint">все найдены · +${EGG_REWARD} флажков получены</div>`}</div>`;
+      ${got.length < EGGS.length ? '<div class="eggs-hint">спрятаны на тропе, внизу, в меню и в гардеробе</div>' : `<div class="eggs-hint">все найдены · +${EGG_REWARD} флажков получены</div>`}</div>`;
   }
 
   // ---------- settings ----------
@@ -233,5 +204,5 @@ export function createShell({ wardrobe, onStart, onOutfit, onCharacter, onSettin
 
   function hide() { root.className = ''; root.innerHTML = ''; }
   const visible = () => root.classList.contains('on');
-  return { title, results, tent, bag, settings, hide, visible };
+  return { title, results, tent, bag, settings, hide, visible, isUnlocked };
 }

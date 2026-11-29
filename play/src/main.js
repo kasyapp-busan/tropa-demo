@@ -14,8 +14,10 @@ import { createShell } from './shell.js';
 import { createAudio } from './audio.js';
 import { save } from './save.js';
 import { createEggs } from './eggs.js';
+import { createWardrobe } from './wardrobe.js';
+import { createRouteCard } from './routecard.js';
 import { COLS } from './world.js';
-import { botAltitude, laneForAltitude, KASS_BEST_LANE } from './personal.js';
+import { botAltitude, laneForAltitude, KASYM_BEST_LANE } from './personal.js';
 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.get('debug') === '1';
@@ -48,11 +50,12 @@ async function boot() {
   player.setCharacter(save.get().character);
 
   let world, sim, view, bot, mode = 'title', snapCam = true, runCounted = false, eggRun = new Set();
+  const danceLog = [];
   const hud = createHud({ onPause: () => togglePause() });
   const flags = () => {
     const d = save.get(); const list = [];
     if (d.best > 4) list.push({ lane: d.best, label: 'Твой рекорд', color: '#C84664', side: -1 });
-    list.push({ lane: KASS_BEST_LANE, label: 'Касс', color: '#5B8FD0', side: 1 });
+    list.push({ lane: KASYM_BEST_LANE, label: 'Касым', color: '#5B8FD0', side: 1 });
     const ba = botAltitude(); if (ba) list.push({ lane: laneForAltitude(ba), label: 'Экспедиция сегодня', color: '#F2C872', side: -1 });
     return list;
   };
@@ -85,6 +88,7 @@ async function boot() {
   const game = { runs: 0, fps: 0, frames: 0, paused: false, get mode() { return mode; }, get state() { return sim?.state; }, get world() { return world; } };
   window.__game = game; game.audio = audio;
 
+  const routeCard = createRouteCard();
   const eggs = createEggs({ sfx: (n) => audio.play(n) });
   const shell = createShell({
     eggs,
@@ -92,11 +96,22 @@ async function boot() {
     wardrobe: player.wardrobe,
     onStart: (fromCheckpoint) => { audio.unlock(); startPlay(fromCheckpoint ? currentCheckpoint() : null); },
     checkpoint: currentCheckpoint,
+    onWardrobe: (slot) => wardrobe.open(slot),
+    onRouteMap: (slot, run) => routeCard.show(slot, { run: altitudeAt(run.maxLane), best: altitudeAt(Math.max(save.get().best, run.maxLane)), kasym: altitudeAt(KASYM_BEST_LANE), expedition: botAltitude() }),
     onOutfit: (o) => player.setOutfit(o),
     onCharacter: (c) => player.setCharacter(c),
     onSettings: (st) => { audio.setEnabled(st.sound); audio.setMusicEnabled(st.music !== false); reducedMotion = !st.motion; },
     sfx: (n) => { audio.unlock(); audio.play(n); },
   });
+
+  const wardrobe = createWardrobe({
+    renderer, assetBase: './assets/voxel/', wardrobe: player.wardrobe, isUnlocked: shell.isUnlocked,
+    sfx: (n) => { audio.unlock(); audio.play(n); },
+    onOutfit: (o) => player.setOutfit(o), onCharacter: (c) => player.setCharacter(c),
+    onClose: () => { snapCam = true; shell.title(); }, onBag: () => shell.bag(),
+    onEgg: (id) => { audio.unlock(); eggs.found(id); },
+  });
+  game.wardrobe = wardrobe;
 
   function startPlay(from = null) { if (mode !== 'play') { if (mode === 'results' || from) newRun(from); mode = 'play'; document.body.classList.add('playing'); } }
   function endRun() {
@@ -116,7 +131,7 @@ async function boot() {
   // screenshot/debug hooks for shell screens
   const scr = params.get('screen');
   if (scr === 'results') { mode = 'results'; shell.results({ maxLane: 231, cause: 'hit:yak', tokens: 7, litter: 2, newBest: true, summited: false }); }
-  if (scr === 'tent') shell.tent();
+  if (scr === 'tent') shell.tent(params.get('cat') || 'outer');
   if (scr === 'settings') shell.settings();
   if (params.get('egg')) setTimeout(() => { eggs.found(params.get('egg')); view.egg(params.get('egg')); }, 600);
   if (scr === 'bag') { save.set({ tokens: Math.max(save.get().tokens, 40) }); shell.bag(); }
@@ -127,6 +142,11 @@ async function boot() {
     if (mode === 'title') { shell.hide(); startPlay(); }
     if (mode !== 'play') return;
     sim.input(dir);
+    // Easter egg: left-right-left-right-left-right within 3 s = a little dance
+    if (dir === 'left' || dir === 'right') {
+      const now = performance.now(); danceLog.push([now, dir]); while (danceLog.length > 6) danceLog.shift();
+      if (danceLog.length === 6 && now - danceLog[0][0] < 3000 && danceLog.every((d, i) => i === 0 || d[1] !== danceLog[i - 1][1]) && !eggRun.has('dance') && !bot) { eggRun.add('dance'); danceLog.length = 0; eggs.found('dance'); view.egg('dance'); }
+    } else danceLog.length = 0;
   });
 
   window.addEventListener('resize', () => view?.relayout(worldSpan())); // iPad rotation: widen/narrow the valley
@@ -144,7 +164,9 @@ async function boot() {
     for (const e of events) {
       if (e.type === 'bump' && e.dir === 'right' && s.lane === 3 && s.x === COLS) hit('dog');
       if (e.type === 'bump' && e.prop === 'snowman') hit('snowman');
-      if (e.type === 'progress' && e.lane === KASS_BEST_LANE) hit('kass');
+      if (e.type === 'progress' && e.lane === KASYM_BEST_LANE) hit('kasym');
+      if (e.type === 'bump' && e.dir === 'right' && s.x === COLS && world.getLane(s.lane).special === 'flag_6650') hit('flag6650');
+      if (e.type === 'progress' && e.lane === 121) { const o = save.get().outfit || {}; if (['downsuit_red', 'parka_yellow'].includes(o.outer) && o.shoes === 'boots_8000' && save.get().character === 'arailym') hit('expedition'); }
       if (e.type === 'land') { const yl = view.yetiLane(); if (yl && Math.abs(e.lane - yl) <= 1 && e.x <= -2) hit('yeti'); }
     }
   }
@@ -215,6 +237,7 @@ async function boot() {
     const p0 = performance.now();
     while (acc >= STEP) { update(STEP); acc -= STEP; }
     const p1 = performance.now();
+    if (wardrobe.isOpen) { wardrobe.frame(dt); audio.music('menu'); return; }
     const v = view.update(game.paused ? 0 : dt, sim.state.t);
     const p2 = performance.now();
     // menus: frame her higher on screen, closer, facing us so the outfit shows

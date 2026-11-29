@@ -1,8 +1,8 @@
-// Personal layer: Kass's ghost flag, the bot's expedition altitude for today, gifts.
+// Personal layer: Kasym's ghost flag, the bot's expedition altitude for today, gifts.
 import { BASE_ALT, M_PER_LANE } from './world.js';
 
-// Kass updates this by hand when he beats it (lane number; altitude = 5364 + lane × 5.8 м).
-export const KASS_BEST_LANE = 140;
+// Kasym updates this by hand when he beats it (lane number; altitude = 5364 + lane × 5.8 м).
+export const KASYM_BEST_LANE = 140;
 
 // Bot expedition altitude by December date (from telegram-bot/expedition_route.py milestones)
 const BOT_POINTS = [[1, 5364], [2, 5520], [7, 6065], [13, 6520], [14, 6650], [15, 6880], [20, 7162], [25, 7950], [31, 8848]];

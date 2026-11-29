@@ -23,6 +23,8 @@ try {
   const raw = localStorage.getItem(KEY);
   if (raw) data = { ...structuredClone(DEFAULTS), ...JSON.parse(raw) };
 } catch { /* private mode etc. */ }
+// migrate: the owner's flag egg was once keyed 'kass' (his name is Касым)
+if (Array.isArray(data.eggs)) data.eggs = data.eggs.map((e) => (e === 'kass' ? 'kasym' : e));
 
 export const save = {
   get: () => data,

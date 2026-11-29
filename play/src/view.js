@@ -6,7 +6,7 @@ import { makePropMesh, getPropGeometry, FACES_PLUS_X } from './props.js';
 import { createBatch, placeMatrix } from './batch.js';
 import { altitudeAt, BIOMES, BASE_ALT, M_PER_LANE } from './world.js';
 import { PALETTE } from './palette.js';
-import { KASS_BEST_LANE } from './personal.js';
+import { KASYM_BEST_LANE } from './personal.js';
 
 const AHEAD = 6, BEHIND = 6;
 
@@ -157,7 +157,7 @@ function addSnowman(batch, sx) {
   B(-0.47, 0.62, -0.02, 0.27, 0.03, 0.03, '#8C6A4A'); B(0.2, 0.62, -0.02, 0.27, 0.03, 0.03, '#8C6A4A'); B(0.42, 0.62, -0.02, 0.03, 0.1, 0.03, '#8C6A4A');
   B(-0.21, 0.9, -0.08, 0.07, 0.15, 0.15, '#F2A7C0'); B(0.14, 0.9, -0.08, 0.07, 0.15, 0.15, '#F2A7C0'); B(-0.17, 1.1, -0.02, 0.34, 0.03, 0.04, '#E58FAE');
 }
-// a heart pressed into the snow next to Kass's flag
+// a heart pressed into the snow next to Kasym's flag
 function addSnowHeart(batch, cx) {
   const rows = ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'], c = 0.09;
   rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === 'X') batch.addBox(cx + (i - 3.5) * c, 0.125, -0.27 + j * c, c, 0.025, c, (i + j) % 2 ? '#E58FAE' : '#D9708F', false); }));
@@ -307,7 +307,7 @@ export function createView(scene, world, sim, opts = {}) {
     }
     addDetails(batch, lane, n, platform, SPAN);
     if (lane.obstacles.get(2) === 'snowman') addSnowman(batch, 2);
-    if (n === KASS_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
+    if (n === KASYM_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
     const yl = yetiLaneOf(world);
     if (yl && n < yl && n >= yl - 3 && !platform) addYetiPrints(batch, -4.0 + (yl - n) * 1.15);
     if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
@@ -470,7 +470,7 @@ export function createView(scene, world, sim, opts = {}) {
   }
 
   // ---------- Easter egg reactions ----------
-  let dogJoy = 0, yetiWave = 0;
+  let dogJoy = 0, yetiWave = 0, danceT = 0;
   function hearts(x, y, z, n = 18) {
     for (let k = 0; k < 3; k++) setTimeout(() => burst(x, y, z, ['#E58FAE', '#C84664', '#F2A7C0'][k], Math.ceil(n / 3), 1.6, 3, 0.9, 1.1), k * 140);
   }
@@ -478,6 +478,8 @@ export function createView(scene, world, sim, opts = {}) {
     const s = sim.state;
     if (id === 'dog') { dogJoy = 1.3; hearts(COLS + 0.9, 0.7, -3); }
     else if (id === 'snowman') hearts(2, 1.0, 3);
+    else if (id === 'dance') { danceT = 1.1; for (let k = 0; k < 4; k++) setTimeout(() => burst(s.x, 1.2, -s.lane, PALETTE.prayerFlags[k], 8, 1.8, 2.6, 0.8), k * 180); }
+    else if (id === 'flag6650') hearts(COLS + 0.8, 1.6, -s.lane, 24);
     else if (id === 'yeti') { yetiWave = 3; const yl = yetiLaneOf(world); hearts(-(COLS + 0.8), 1.4, -(yl ?? s.lane)); }
     else hearts(s.x, 1.0, -s.lane, 24);
   }
@@ -559,7 +561,8 @@ export function createView(scene, world, sim, opts = {}) {
     const target = FACING[s.facing] ?? Math.PI;
     let diff = target - facingAngle; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     facingAngle += diff * Math.min(1, dt * 28);
-    pr.rotation.set(0, facingAngle, 0);
+    let spin = 0; if (danceT > 0) { danceT = Math.max(0, danceT - dt); spin = (1 - danceT / 1.1) * Math.PI * 4; }
+    pr.rotation.set(0, facingAngle + spin, 0);
     player.body.position.y = y;
     const xz = 1 / Math.sqrt(sy);
     player.body.scale.set(xz, sy, xz);
