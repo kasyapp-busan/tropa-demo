@@ -109,6 +109,23 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     const ids = (wardrobe.outfits.slots[c.id] || []).filter((i) => i !== 'none');
     return [ids.filter(isUnlocked).length, ids.length];
   }
+  // Owned pieces on top; locked ones grouped in a recessed "not yet earned" tray below.
+  const card = (o) => `<button data-opt="${o.id}" class="${o.on ? 'on' : ''} ${o.locked ? 'locked' : ''}">
+            <span class="th">${o.thumb ? `<img src="${o.thumb}" alt="">` : '<span class="none">⌀</span>'}${o.locked ? `<i class="lk">🔒</i><i class="pr"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i>${ITEM_COST}</i>` : ''}</span>
+            <span class="nm">${o.name}</span></button>`;
+  function gridsHtml(options) {
+    const mine = options.filter((o) => !o.locked), shut = options.filter((o) => o.locked);
+    const onlyNone = mine.length > 0 && mine.every((o) => o.id === 'none');
+    const mineHtml = !mine.length ? '' : onlyNone && shut.length
+      ? `<div class="wd-grid wd-solo">${mine.map(card).join('')}<p><b>Пока ничего не куплено</b>Примерь вещь ниже — флажки собираются на тропе.</p></div>`
+      : `<div class="wd-grid">${mine.map(card).join('')}</div>`;
+    const shutHtml = !shut.length ? '' : `<section class="wd-locked">
+          <div class="wd-lhead"><span class="t">🔒 Закрыто <em>${shut.length}</em></span><span class="b"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i>${ITEM_COST} · нажми, чтобы примерить</span></div>
+          <div class="wd-grid">${shut.map(card).join('')}</div>
+        </section>`;
+    return `<div class="wd-scroll">${mineHtml}${shutHtml}</div>`;
+  }
+  let lastCat = null;
   function render() {
     const cats = slotsAvail();
     const c = cats.find((x) => x.id === cat) || cats[1];
@@ -117,6 +134,9 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     const curSel = saved(char);
     const options = isChar ? CHARACTERS.map((x) => ({ id: x.id, name: x.name, thumb: charThumb(x.id), locked: !isUnlocked(x.id), on: (previewing?.kind === 'char' ? previewing.id : char) === x.id }))
       : (wardrobe.outfits.slots[c.id] || []).map((id) => ({ id, name: id === 'none' ? (c.none || 'Без') : (wardrobe.itemsById.get(id)?.label_ru || id), thumb: id === 'none' ? '' : itemThumb(id), locked: !isUnlocked(id), on: (previewing?.kind === 'item' && previewing.slot === c.id ? previewing.id : curSel[c.id]) === id }));
+    const shutN = options.filter((o) => o.locked).length;
+    const prevSc = el.querySelector('.wd-scroll'), keepTop = prevSc && lastCat === c.id ? prevSc.scrollTop : 0;
+    lastCat = c.id;
     const d = save.get();
     const pv = previewing;
     const pvName = pv ? (pv.kind === 'char' ? CHARACTERS.find((x) => x.id === pv.id)?.name : wardrobe.itemsById.get(pv.id)?.label_ru) : '';
@@ -135,13 +155,11 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
             <button data-a="cancel" class="wd-x" aria-label="Снять">✕</button>
           </div>` : ''}
         <div class="wd-cats">${cats.map((x) => { const [o, n] = owned(x); return `<button data-cat="${x.id}" class="${x.id === c.id ? 'on' : ''} ${!isHumanChar(char) && x.id !== 'char' ? 'off' : ''}"><span class="ic">${x.icon}</span><span class="lb">${x.label}</span><span class="ct">${o}/${n}</span></button>`; }).join('')}</div>
-        <div class="wd-head"><b>${c.icon} ${c.label}</b><span>${options.length} ${options.length === 1 ? 'вариант' : options.length < 5 ? 'варианта' : 'вариантов'}</span></div>
-        ${clothesOff ? '<div class="wd-note">Одежда — для Арайлым и Касыма. Выбери персонажа во вкладке «Персонаж».</div>' : `
-        <div class="wd-grid">${options.map((o) => `<button data-opt="${o.id}" class="${o.on ? 'on' : ''} ${o.locked ? 'locked' : ''}">
-            <span class="th">${o.thumb ? `<img src="${o.thumb}" alt="">` : '<span class="none">⌀</span>'}${o.locked ? '<i class="lk">🔒</i>' : ''}</span>
-            <span class="nm">${o.name}</span></button>`).join('')}</div>`}
+        <div class="wd-head"><b>${c.icon} ${c.label}</b>${shutN && !clothesOff ? `<span>${owned(c)[0]} из ${owned(c)[1]} открыто</span><button class="wd-jump" data-a="jump" aria-label="К закрытым вещам">🔒 ${shutN} ↓</button>` : `<span>${options.length} ${options.length === 1 ? 'вариант' : options.length < 5 ? 'варианта' : 'вариантов'}</span>`}</div>
+        ${clothesOff ? '<div class="wd-note">Одежда — для Арайлым и Касыма. Выбери персонажа во вкладке «Персонаж».</div>' : gridsHtml(options)}
         ${pv && d.tokens < ITEM_COST ? `<div class="wd-hint">Ещё ${ITEM_COST - d.tokens} флажков — собирай их на тропе, или открой рюкзак за 25 (случайная вещь)</div>` : ''}
       </div>`;
+    const sc = el.querySelector('.wd-scroll'); if (sc) sc.scrollTop = keepTop;
     const catsEl = el.querySelector('.wd-cats'); const onBtn = catsEl.querySelector('.on');
     if (onBtn) catsEl.scrollLeft = Math.max(0, onBtn.offsetLeft - catsEl.clientWidth / 2 + onBtn.clientWidth / 2);
     requestAnimationFrame(layout);
@@ -150,6 +168,7 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     const b = e.target.closest('button'); if (!b) return;
     e.stopPropagation();
     if (b.dataset.a === 'done') { sfx?.('ui'); close(); return; }
+    if (b.dataset.a === 'jump') { sfx?.('ui'); const sc = el.querySelector('.wd-scroll'), lk = el.querySelector('.wd-locked'); if (sc && lk) sc.scrollTo({ top: lk.offsetTop - 6, behavior: 'smooth' }); return; }
     if (b.dataset.a === 'cancel') { sfx?.('ui'); previewing = null; applyLook(); render(); faceFront(); return; }
     if (b.dataset.a === 'bag') { sfx?.('ui'); close(); onBag?.(); return; }
     if (b.dataset.a === 'buy' && previewing) {
