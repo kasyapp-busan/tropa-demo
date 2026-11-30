@@ -10,14 +10,14 @@ export const HOP_TIME = 0.135;      // seconds per hop (snappy)
 export const IDLE_VULTURE = 8.0;    // seconds without moving before the lammergeier comes
 export const BACK_LIMIT = 5;        // lanes you may retreat below your best before it comes
 export const SHIELD_INVULN = 1.2;
-export const SLIDE_TIME = 0.07;     // seconds per cell sliding on glassy ice
+export const SLIDE_TIME = 0.052;    // seconds per cell sliding on glassy ice (crisp, responsive)
 export const CRAMPON_ROWS = 30;     // crampons last this many new rows
 export const ROPE_INVULN = 1.5;
 export const CRUMBLE_TIME = 0.90;   // seconds a fragile snow cornice holds before collapsing
 export const ANCHOR_MAX = 1.5;      // seconds you can hold the active ice-axe anchor (K2)
 export const ANCHOR_CD = 3.2;       // cooldown before anchoring again
 // avalanche: rumbles for CHASE_WARN s, then rolls up from CHASE_START lanes behind at CHASE_SPEED lanes/s
-export const CHASE_WARN = 1.6, CHASE_START = 5, CHASE_SPEED = 1.5;
+export const CHASE_WARN = 1.15, CHASE_START = 3.0, CHASE_SPEED = 1.55;
 const FALLS = new Set(['crevasse', 'stream', 'swept', 'wind', 'crumble']); // what the Sherpa rope catches
 
 export function createSim(world, opts = {}) {
@@ -169,9 +169,11 @@ export function createSim(world, opts = {}) {
       if (pk === 'ice_axe_pickup') s.axe = 1;
       emit('pickup', { kind: pk, lane: s.lane, x: s.x, bonus });
     }
-    const next = nextSlide();
+    // Let the player actively break out of a multi-cell ice slide with a new direction input so ice feels crisp, not sticky
+    const steerOut = wasSliding && s.queue && s.queue !== s.facing;
+    const next = steerOut ? null : nextSlide();
     if (next) {
-      // keep sliding: a flat, fast "hop" to the next cell (inputs buffer until she stops)
+      // keep sliding: a flat, fast "hop" to the next cell
       s.fromX = s.x; s.fromLane = s.lane; s.toLane = next[0]; s.toX = next[1]; s.hop = 0; s.sliding = true;
       if (!wasSliding) emit('slide', { lane: s.lane, x: s.x, dir: s.facing });
       return;

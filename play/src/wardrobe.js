@@ -132,8 +132,10 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     const isChar = c.id === 'char';
     const clothesOff = !isHumanChar(char) && !isChar;
     const curSel = saved(char);
+    const rawSlot = wardrobe.outfits.slots[c.id] || [];
+    const orderedSlot = rawSlot.includes('none') ? ['none', ...rawSlot.filter((id) => id !== 'none')] : rawSlot;
     const options = isChar ? CHARACTERS.map((x) => ({ id: x.id, name: x.name, thumb: charThumb(x.id), locked: !isUnlocked(x.id), on: (previewing?.kind === 'char' ? previewing.id : char) === x.id }))
-      : (wardrobe.outfits.slots[c.id] || []).map((id) => ({ id, name: id === 'none' ? (c.none || 'Без') : (wardrobe.itemsById.get(id)?.label_ru || id), thumb: id === 'none' ? '' : itemThumb(id), locked: !isUnlocked(id), on: (previewing?.kind === 'item' && previewing.slot === c.id ? previewing.id : curSel[c.id]) === id }));
+      : orderedSlot.map((id) => ({ id, name: id === 'none' ? (c.none || 'Без') : (wardrobe.itemsById.get(id)?.label_ru || id), thumb: id === 'none' ? '' : itemThumb(id), locked: !isUnlocked(id), on: (previewing?.kind === 'item' && previewing.slot === c.id ? previewing.id : curSel[c.id]) === id }));
     const shutN = options.filter((o) => o.locked).length;
     const prevSc = el.querySelector('.wd-scroll'), keepTop = prevSc && lastCat === c.id ? prevSc.scrollTop : 0;
     lastCat = c.id;
@@ -151,13 +153,13 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
         ${pv ? `<div class="wd-preview">
             <div class="wd-pv-text"><small>Примерка</small><b>🔒 ${pvName}</b></div>
             <button data-a="buy" class="primary" ${d.tokens < ITEM_COST ? 'disabled' : ''}>Купить · ${ITEM_COST}</button>
-            <button data-a="bag">🎒 Рюкзак</button>
+            <button data-a="bag">⛺ Лавка</button>
             <button data-a="cancel" class="wd-x" aria-label="Снять">✕</button>
           </div>` : ''}
         <div class="wd-cats">${cats.map((x) => { const [o, n] = owned(x); return `<button data-cat="${x.id}" class="${x.id === c.id ? 'on' : ''} ${!isHumanChar(char) && x.id !== 'char' ? 'off' : ''}"><span class="ic">${x.icon}</span><span class="lb">${x.label}</span><span class="ct">${o}/${n}</span></button>`; }).join('')}</div>
         <div class="wd-head"><b>${c.icon} ${c.label}</b>${shutN && !clothesOff ? `<span>${owned(c)[0]} из ${owned(c)[1]} открыто</span><button class="wd-jump" data-a="jump" aria-label="К закрытым вещам">🔒 ${shutN} ↓</button>` : `<span>${options.length} ${options.length === 1 ? 'вариант' : options.length < 5 ? 'варианта' : 'вариантов'}</span>`}</div>
         ${clothesOff ? '<div class="wd-note">Одежда — для Арайлым и Касыма. Выбери персонажа во вкладке «Персонаж».</div>' : gridsHtml(options)}
-        ${pv && d.tokens < ITEM_COST ? `<div class="wd-hint">Ещё ${ITEM_COST - d.tokens} флажков — собирай их на тропе, или открой рюкзак за 25 (случайная вещь)</div>` : ''}
+        ${pv && d.tokens < ITEM_COST ? `<div class="wd-hint">Ещё ${ITEM_COST - d.tokens} флажков — собирай их на тропе, или загляни в лавку шерпы за 25 (случайная вещь)</div>` : ''}
       </div>`;
     const sc = el.querySelector('.wd-scroll'); if (sc) sc.scrollTop = keepTop;
     const catsEl = el.querySelector('.wd-cats'); const onBtn = catsEl.querySelector('.on');
@@ -230,8 +232,14 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
   function layout() {
     if (!open) return;
     const sheet = el.querySelector('.wd-sheet');
-    const frac = sheet ? sheet.getBoundingClientRect().height / innerHeight : 0.46;
-    back.resize(innerWidth, innerHeight, Math.min(0.62, frac));
+    if (innerWidth >= 820) {
+      const rect = sheet ? sheet.getBoundingClientRect() : null;
+      const sideFrac = rect ? (innerWidth - rect.left) / innerWidth : 0.42;
+      back.resize(innerWidth, innerHeight, { sideFrac: Math.min(0.54, Math.max(0.25, sideFrac)) });
+    } else {
+      const frac = sheet ? sheet.getBoundingClientRect().height / innerHeight : 0.46;
+      back.resize(innerWidth, innerHeight, { sheetFrac: Math.min(0.62, frac) });
+    }
   }
   addEventListener('resize', () => { if (open) layout(); });
 
@@ -278,5 +286,6 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     document.body.classList.remove('wardrobe-on');
     onClose?.();
   }
-  return { open: openW, close, frame, get isOpen() { return open; } };
+  const getThumb = (kind, id) => (kind === 'char' ? charThumb(id) : itemThumb(id));
+  return { open: openW, close, frame, getThumb, get isOpen() { return open; } };
 }

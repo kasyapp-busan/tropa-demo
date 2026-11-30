@@ -56,7 +56,7 @@ const KASYM_WARDROBE_FREE = new Set([
 
 export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
-  onProfile, getRival, getSyncStatus,
+  onProfile, getRival, getSyncStatus, getThumb,
   sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
@@ -210,7 +210,7 @@ export function createShell({
           </div>
           <nav class="t-dock t-ui" aria-label="Меню">
             <button type="button" data-a="tent" class="dock-btn"><span class="ic">🧥</span><span class="lb">Гардероб</span></button>
-            <button type="button" data-a="bag" class="dock-btn"><span class="ic">🎒<i class="cnt">${d.tokens}</i></span><span class="lb">Рюкзак</span></button>
+            <button type="button" data-a="bag" class="dock-btn"><span class="ic">⛺<i class="cnt">${d.tokens}</i></span><span class="lb">Лавка</span></button>
             ${g.free || g.morning ? '<button type="button" data-a="gift" class="dock-btn gift"><span class="ic">🎁</span><span class="lb">Подарок</span></button>' : ''}
             ${!isK2 ? `<button type="button" data-a="mode" class="dock-btn mode-btn" title="Переключить: маршрут дня или свободный"><span class="ic">${d.mode === 'daily' ? '📅' : '🧭'}</span><span class="lb">${d.mode === 'daily' ? 'Маршрут дня' : 'Свободный'}</span></button>` : ''}
             <button type="button" data-a="settings" class="dock-btn"><span class="ic ic-gear">⚙</span><span class="lb">Настройки</span></button>
@@ -371,40 +371,108 @@ export function createShell({
   let activeSlot = 'outer';
   function tent(slot) { currentScreen = 'tent'; hide(); onWardrobe?.(slot || activeSlot); }
 
-  // ---------- expedition bag (unlock machine) ----------
-  function bag(reveal = null) {
+  // ---------- Sherpa's supply shop (unlock machine with live 3D voxel drop showcase!) ----------
+  const SLOT_NAMES = {
+    outer: 'Верх', pants: 'Низ', shoes: 'Обувь', head: 'Шапка',
+    eyes: 'Очки', ears: 'Уши', neck: 'Шея', hands: 'Руки', bag: 'В руке',
+  };
+  function bag(reveal = null, tab = 'shop', inspectId = null) {
     currentScreen = 'bag';
     const d = save.get();
     const remaining = pool().filter((p) => !isUnlocked(p.id));
+    const gotEggs = eggs ? eggs.list() : (d.eggs || []);
+    const sherpaThumb = getThumb?.('char', 'sherpa') || '';
+    const dropThumb = reveal ? (getThumb?.(reveal.kind, reveal.id) || '') : '';
+    const dropKind = reveal ? (reveal.kind === 'char' ? 'Новый спутник' : (SLOT_NAMES[reveal.slot] || 'Снаряжение')) : '';
+    const bunting = '<div class="shop-bunting" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>';
+    const isShelf = tab === 'shelf';
+    const selEgg = isShelf ? (EGGS.find((e) => e.id === inspectId) || EGGS.find((e) => gotEggs.includes(e.id)) || null) : null;
+    const selGot = selEgg ? gotEggs.includes(selEgg.id) : false;
+
+    const shelfHtml = `
+      <div class="shelf-grid">
+        ${EGGS.map((e) => {
+          const has = gotEggs.includes(e.id);
+          const on = selEgg?.id === e.id;
+          return `<button type="button" class="shelf-slot ${has ? 'got' : 'miss'}${on ? ' on' : ''}" data-egg="${e.id}" title="${has ? `${e.souvenir} — ${e.note}` : e.hint}">
+            <span class="sl-ic">${has ? e.icon : '?'}</span>
+            <span class="sl-nm">${has ? e.souvenir : 'Тайник'}</span>
+          </button>`;
+        }).join('')}
+      </div>
+      <div class="shelf-card">
+        ${selEgg
+          ? (selGot
+            ? `<div class="sc-ic">${selEgg.icon}</div><div class="sc-txt"><b>${selEgg.souvenir}</b><span>${selEgg.title} — ${selEgg.note}</span></div>`
+            : `<div class="sc-ic">🔒</div><div class="sc-txt"><b>Секретный сувенир</b><span>Подсказка: ${selEgg.hint}</span></div>`)
+          : `<div class="sc-ic">🏺</div><div class="sc-txt"><b>Полка пока пуста</b><span>Находи секреты на тропе, в меню и в гардеробе — каждая пасхалка принесёт сюда сувенир.</span></div>`}
+      </div>
+      ${gotEggs.length === EGGS.length ? `<div class="bag-hint">Вся коллекция собрана! +${EGG_REWARD} флажков получены</div>` : ''}
+      <div class="results-buttons shop-actions"><button type="button" data-a="close" class="primary">Назад</button></div>`;
+
+    const shopHtml = `
+      ${reveal ? `
+        <div class="shop-stage reveal-on">
+          <div class="shop-burst" aria-hidden="true"></div>
+          ${dropThumb ? `<img class="shop-drop" src="${dropThumb}" alt="${reveal.name}">` : '<div class="bag-icon open">🎁</div>'}
+        </div>
+        <div class="shop-tag">${dropKind}</div>
+        <div class="reveal"><b>${reveal.name}</b></div>
+        <div class="shop-quip">Шерпа доволен находкой — вещь уже в твоём гардеробе</div>
+      ` : `
+        <div class="shop-stage">
+          ${sherpaThumb ? `<img class="shop-keeper" src="${sherpaThumb}" alt="Шерпа">` : '<div class="bag-icon">⛺</div>'}
+        </div>
+        <div class="bag-sub">${remaining.length
+          ? `За ${BAG_COST} флажков шерпа достанет из тюка случайное снаряжение или нового спутника`
+          : 'Полки пусты — у тебя уже есть всё снаряжение и все спутники экспедиции!'}</div>
+      `}
+      <div class="results-buttons shop-actions">
+        ${remaining.length ? `<button type="button" data-a="open" class="primary" ${d.tokens < BAG_COST ? 'disabled' : ''}>${reveal ? `Ещё тюк · ${BAG_COST}` : `Открыть тюк · ${BAG_COST}`}</button>` : ''}
+        ${reveal && reveal.kind === 'item' ? '<button type="button" data-a="wear">🧥 Надеть</button>' : ''}
+        ${reveal && reveal.kind === 'char' ? '<button type="button" data-a="play-as">⛰ Играть</button>' : ''}
+        <button type="button" data-a="close">Назад</button>
+      </div>
+      ${d.tokens < BAG_COST && remaining.length ? `<div class="bag-hint">Собирай флажки на тропе: нужно ещё ${BAG_COST - d.tokens}</div>` : ''}`;
+
     root.innerHTML = `
       <div class="screen bag">
-        <div class="card bag-card">
-          <div class="bag-title">Рюкзак экспедиции</div>
-          <div class="bag-icon ${reveal ? 'open' : ''}">🎒</div>
-          ${reveal ? `<div class="reveal">Новое: <b>${reveal.name}</b></div>` : `<div class="bag-sub">${remaining.length ? `Открой рюкзак за ${BAG_COST} флажков — внутри вещь из гардероба Арайлым или новый персонаж` : 'Всё собрано! Ты открыла весь рюкзак.'}</div>`}
-          <div class="bag-tokens"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i> ${d.tokens}</div>
-          <div class="results-buttons">
-            ${remaining.length ? `<button data-a="open" class="primary" ${d.tokens < BAG_COST ? 'disabled' : ''}>Открыть · ${BAG_COST}</button>` : ''}
-            ${reveal && reveal.kind === 'item' ? '<button data-a="wear">Надеть</button>' : ''}
-            ${reveal && reveal.kind === 'char' ? '<button data-a="play-as">Играть</button>' : ''}
-            <button data-a="close">Назад</button>
+        <div class="card bag-card shop-card ${isShelf ? 'shelf-wide' : ''}">
+          ${bunting}
+          <div class="shop-top">
+            <div class="shop-head">
+              <div class="bag-title">Лавка шерпы</div>
+              <small>${isShelf ? `Полка сувениров · ${gotEggs.length} из ${EGGS.length}` : (remaining.length ? `На складе: ${remaining.length}` : 'Всё собрано!')}</small>
+            </div>
+            <div class="shop-bal"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i><span>${d.tokens}</span></div>
           </div>
-          ${d.tokens < BAG_COST && remaining.length ? `<div class="bag-hint">Собирай флажки на тропе: ещё ${BAG_COST - d.tokens}</div>` : ''}
+          <div class="shop-tabs" role="tablist">
+            <button type="button" data-tab="shop" class="${!isShelf ? 'on' : ''}">⛺ Склад</button>
+            <button type="button" data-tab="shelf" class="${isShelf ? 'on' : ''}">🏺 Сувениры <em>${gotEggs.length}/${EGGS.length}</em></button>
+          </div>
+          ${isShelf ? shelfHtml : shopHtml}
         </div>
       </div>`;
     root.className = 'on';
     root.querySelector('.bag').addEventListener('click', (e) => {
+      const tabBtn = e.target.closest('button[data-tab]');
+      if (tabBtn) { e.stopPropagation(); sfx?.('ui'); bag(null, tabBtn.dataset.tab); return; }
+      const eggBtn = e.target.closest('button[data-egg]');
+      if (eggBtn) { e.stopPropagation(); sfx?.('ui'); bag(null, 'shelf', eggBtn.dataset.egg); return; }
       const b = e.target.closest('button'); if (!b) return;
       e.stopPropagation();
       if (b.dataset.a === 'close') { sfx?.('ui'); title(); return; }
       if (b.dataset.a === 'open') {
         const dd = save.get(); if (dd.tokens < BAG_COST) return;
         const left = pool().filter((p) => !isUnlocked(p.id));
+        if (!left.length) return;
         const pick = left[Math.floor(Math.random() * left.length)];
         save.set({ tokens: dd.tokens - BAG_COST, unlocked: [...dd.unlocked, pick.id] });
         sfx?.('unlock');
-        root.querySelector('.bag-icon').classList.add('shake');
-        setTimeout(() => bag(pick), 650);
+        const st = root.querySelector('.shop-stage');
+        if (st) st.classList.add('shake');
+        b.disabled = true;
+        setTimeout(() => bag(pick, 'shop'), 580);
         return;
       }
       if (b.dataset.a === 'wear' && reveal) { const curC = save.get().character; const nextC = (curC === 'arailym' || curC === 'kasym') ? curC : 'arailym'; const outfit = { ...(save.get().outfit || {}), [reveal.slot]: reveal.id }; save.set({ outfit, character: nextC }); onCharacter(nextC); onOutfit(outfit); activeSlot = reveal.slot; tent(reveal.slot); }
@@ -435,9 +503,9 @@ export function createShell({
   function eggsBlock() {
     if (!eggs) return '';
     const got = eggs.list();
-    return `<div class="eggs"><div class="eggs-head">Пасхалки <b>${got.length} / ${EGGS.length}</b></div>
-      <div class="eggs-list">${EGGS.map((e) => got.includes(e.id) ? `<span class="got">${e.name}</span>` : '<span>???</span>').join('')}</div>
-      ${got.length < EGGS.length ? '<div class="eggs-hint">спрятаны на тропе, внизу, в меню и в гардеробе</div>' : `<div class="eggs-hint">все найдены · +${EGG_REWARD} флажков получены</div>`}</div>`;
+    return `<div class="eggs"><div class="eggs-head">Сувениры (пасхалки) <b>${got.length} / ${EGGS.length}</b></div>
+      <div class="eggs-list">${EGGS.map((e) => got.includes(e.id) ? `<span class="got" title="${e.note}">${e.icon} ${e.souvenir}</span>` : `<span title="${e.hint}">???</span>`).join('')}</div>
+      ${got.length < EGGS.length ? '<div class="eggs-hint">хранятся на полке в Лавке шерпы · спрятаны на тропе, в меню и в гардеробе</div>' : `<div class="eggs-hint">все найдены · +${EGG_REWARD} флажков получены</div>`}</div>`;
   }
 
   // ---------- settings ----------

@@ -165,6 +165,7 @@ const RECIPES = {
   bottleneck: [['safe_ice', 2], ['chute', 3], ['serac', 3], ['wind', 3], ['headlamps', 2], ['rope', 3]],
 };
 const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'snowballs', 'chute', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind', 'queue']);
+const CALM_SAFE = new Set(['safe', 'safe_ice', 'safe_rock', 'rope']);
 const PLATFORM = new Set(['stream', 'crevasse', 'crevasse_wide']);
 export const isPlatformLane = (t) => PLATFORM.has(t);
 // glassy ice: a hop keeps sliding until a block, the edge, or the end of the ice field (crampons stop it)
@@ -340,7 +341,11 @@ export function createWorld(seed, opts = {}) {
     const prev1 = lane > 0 ? getLane(lane - 1).type : 'safe';
     const prev2 = lane > 1 ? getLane(lane - 2).type : 'safe';
     const prev3 = lane > 2 ? getLane(lane - 3).type : 'safe';
-    let [type] = weightedPick(rng, recipe);
+    // Fewer breather safe lines the higher you climb (while keeping the 4-hazard hard cap intact).
+    const altFrac = Math.max(0, Math.min(1, lane / summitLane));
+    const safeMul = Math.max(0.06, (1 - altFrac) * (1 - altFrac));
+    const scaledRecipe = safeMul < 0.99 ? recipe.map(([t, w, p]) => [t, CALM_SAFE.has(t) ? w * safeMul : w, p]) : recipe;
+    let [type] = weightedPick(rng, scaledRecipe);
     // Runs of the same moving type read like real traffic ("roads").
     if (DEADLY.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
     // ice fields: always 2–3 glassy rows in a row (never leave a 1-row orphan right before a forced lane like 6 650 m or a camp)
@@ -354,7 +359,7 @@ export function createWorld(seed, opts = {}) {
     // the avalanche run-out: no crevasses, seracs or chutes to wait for while it chases you
     for (const av of avalancheLanes) {
       if (lane > av && lane <= av + CHASE_LEN && (PLATFORM.has(type) || type === 'serac' || type === 'chute')) {
-        type = rng.chance(0.65) ? (isK2 ? 'safe_rock' : 'safe_ice') : 'sherpas';
+        type = rng.chance(0.45) ? (isK2 ? 'safe_rock' : 'safe_ice') : 'sherpas';
       }
     }
     // Hard cap: never 4 hazard lanes in a row (applied last so nothing overrides it).
@@ -438,9 +443,9 @@ export function createWorld(seed, opts = {}) {
   // but flags, tea and gear land somewhere new every run. Uneven on purpose: little lines of flags,
   // empty stretches, and now and then something tempting out in the traffic.
   const PICKUPS = [ // [kind, chance per free cell, from lane]
-    ['token_flag', 0.032, 1], ['tea_thermos', 0.009, 1], ['litter', 0.018, 4],
-    ['sherpa_rope', 0.005, isK2 ? 18 : 31], ['crampons', 0.004, isK2 ? 60 : 111],
-    ...(isK2 ? [['ice_axe_pickup', 0.006, 36]] : []),
+    ['token_flag', 0.032, 1], ['tea_thermos', 0.0048, 1], ['litter', 0.018, 4],
+    ['sherpa_rope', 0.0028, isK2 ? 18 : 31], ['crampons', 0.004, isK2 ? 60 : 111],
+    ...(isK2 ? [['ice_axe_pickup', 0.0035, 36]] : []),
     ['o2_bottle', 0.01, o2From],
   ];
   function placePickups(lane, n, type, path, calm) {

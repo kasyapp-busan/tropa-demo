@@ -500,7 +500,7 @@ export function createView(scene, world, sim, opts = {}) {
   let birdAnim = null;
 
   // ambient: falling snow (Points, 1 draw call) and a flock of choughs crossing now and then
-  const SNOW_N = 260;
+  const SNOW_N = 520;
   const snowGeo = new THREE.BufferGeometry();
   const snowPos = new Float32Array(SNOW_N * 3);
   for (let i = 0; i < SNOW_N; i++) { snowPos[i * 3] = (Math.random() - 0.5) * 18; snowPos[i * 3 + 1] = Math.random() * 6; snowPos[i * 3 + 2] = (Math.random() - 0.5) * 18; }
@@ -566,15 +566,50 @@ export function createView(scene, world, sim, opts = {}) {
   let weatherK = 0, weatherPhase = null;
   function setWeather(w) { weatherK = w ? w.k : 0; weatherPhase = w ? w.phase : null; }
 
-  // headlamp for night (brighter & wider in K2 Bottleneck)
-  const headlamp = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 4.6), new THREE.MeshBasicMaterial({ map: typeof document.createElement === 'function' ? makeGlowTex() : null, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-  headlamp.rotation.x = -Math.PI / 2; headlamp.position.set(0, 0.03, -1.6); player.root.add(headlamp);
+  // headlamp for night (brighter & wider in K2 Bottleneck); world-space pivot keeps it flat on the ground and pointing ahead (+z in local character space)
+  const headlampPivot = new THREE.Group();
+  const headlamp = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 4.4), new THREE.MeshBasicMaterial({ map: typeof document.createElement === 'function' ? makeGlowTex() : null, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  headlamp.rotation.x = -Math.PI / 2; headlamp.position.set(0, 0.035, 1.25);
+  headlampPivot.add(headlamp); root.add(headlampPivot);
 
   // Active ice-axe anchor ring around player's boots (K2)
   const anchorRingMat = new THREE.MeshBasicMaterial({ color: '#F2C872', transparent: true, opacity: 0, depthWrite: false });
   const anchorRing = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.52, 20), anchorRingMat);
   anchorRing.rotation.x = -Math.PI / 2; anchorRing.position.y = 0.04;
   player.root.add(anchorRing);
+
+  // Warm pulsing Tea Shield protective aura around the player while carrying tea_thermos
+  const teaAuraMat = new THREE.MeshBasicMaterial({ color: '#F2A35E', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+  const teaAura = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.54, 24), teaAuraMat);
+  teaAura.rotation.x = -Math.PI / 2; teaAura.position.y = 0.09;
+  player.root.add(teaAura);
+  let teaSteamT = 0, saveBounce = 0;
+
+  // Pooled expanding 3D shockwave rings (tea shield save, Sherpa rescue, ice-axe arrest, special pickups)
+  const waveRings = [];
+  const ringGeo = new THREE.RingGeometry(0.32, 0.48, 24);
+  for (let i = 0; i < 4; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: '#F2C872', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+    const m = new THREE.Mesh(ringGeo, mat);
+    m.rotation.x = -Math.PI / 2; m.visible = false; root.add(m);
+    waveRings.push({ m, mat, t: 0, dur: 0.45, maxS: 2.6, active: false });
+  }
+  function spawnRing(x, y, z, color, maxS = 2.6, dur = 0.48) {
+    const w = waveRings.find((r) => !r.active) || waveRings[0];
+    w.active = true; w.t = 0; w.dur = dur; w.maxS = maxS;
+    w.mat.color.set(color); w.mat.opacity = 0.92;
+    w.m.position.set(x, y, z); w.m.scale.setScalar(0.45); w.m.visible = true;
+  }
+
+  // Dramatic 3D Sherpa Rope Rescue cameo: voxel Sherpa pops onto the safe bank with a taut crimson rope pulling you back!
+  const rescueGrp = new THREE.Group();
+  const rescueSherpa = makePropMesh('sherpa');
+  if (rescueSherpa) { rescueSherpa.rotation.y = Math.PI / 2; rescueGrp.add(rescueSherpa); }
+  const rescueRope = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1), new THREE.MeshBasicMaterial({ color: '#D4574E' }));
+  rescueRope.visible = false;
+  rescueGrp.visible = false;
+  root.add(rescueGrp, rescueRope);
+  let rescueAnim = null; // { t, sx, sz, fromX, fromZ, toX, toZ }
 
   // Racing Ghost Climbers (translucent voxel climber silhouettes for PB & Kasym)
   function makeGhost(hex, label) {
@@ -629,11 +664,41 @@ export function createView(scene, world, sim, opts = {}) {
       if (e.type === 'pickup') {
         const v = laneViews.get(e.lane); const mesh = v && v.pickups.get(e.x);
         if (mesh) { mesh.visible = false; }
-        const col = { token_flag: '#F2C872', tea_thermos: '#C84664', o2_bottle: '#E87A4A', crampons: '#C9D2DC', sherpa_rope: '#D4574E', ice_axe_pickup: '#F2C872' }[e.kind] || '#9AA7B6';
-        burst(e.x, 0.5, -e.lane, col, e.bonus > 1 ? 16 : 8, 1.4, 2.4, 0.5, e.bonus > 1 ? 1.2 : 0.9);
+        const col = { token_flag: '#F2C872', tea_thermos: '#E87A4A', o2_bottle: '#6FD8FF', crampons: '#A6DCFA', sherpa_rope: '#D4574E', ice_axe_pickup: '#F2C872' }[e.kind] || '#9AA7B6';
+        burst(e.x, 0.5, -e.lane, col, e.bonus > 1 ? 16 : 10, 1.4, 2.4, 0.5, e.bonus > 1 ? 1.2 : 0.9);
+        if (e.kind === 'tea_thermos') {
+          spawnRing(e.x, 0.12, -e.lane, '#F2A35E', 2.0, 0.45);
+          burst(e.x, 0.85, -e.lane, '#FFF6E8', 8, 0.6, 2.2, 0.7, 0.85);
+        } else if (e.kind === 'sherpa_rope' || e.kind === 'ice_axe_pickup') {
+          spawnRing(e.x, 0.12, -e.lane, col, 2.1, 0.45);
+        } else if (e.kind === 'crampons') {
+          spawnRing(e.x, 0.08, -e.lane, '#9EE0FF', 2.0, 0.42);
+        } else if (e.kind === 'o2_bottle') {
+          spawnRing(e.x, 0.15, -e.lane, '#6FD8FF', 2.2, 0.48);
+          burst(e.x, 0.7, -e.lane, '#D6F6FF', 10, 0.8, 2.8, 0.65, 0.75);
+        }
       }
-      if (e.type === 'rope') { burst(e.x, 0.5, -e.lane, '#D4574E', 10, 1.8, 2.6, 0.6); burst(e.x, 0.5, -e.lane, '#F2C872', 10, 1.8, 2.6, 0.6); landSquash = 1; ropeT = 0.5; }
-      if (e.type === 'axe_save') { burst(e.x, 0.5, -e.lane, '#F2C872', 12, 2.0, 2.8, 0.6); burst(e.x, 0.5, -e.lane, '#DDE6F0', 8, 1.6, 2.2, 0.5); landSquash = 1; ropeT = 0.45; }
+      if (e.type === 'rope') {
+        spawnRing(e.x, 0.14, -e.lane, '#D4574E', 2.8, 0.55);
+        spawnRing(e.x, 0.18, -e.lane, '#F2C872', 2.1, 0.42);
+        burst(e.x, 0.6, -e.lane, '#D4574E', 14, 2.0, 3.0, 0.65, 1.1);
+        burst(e.x, 0.7, -e.lane, '#F2C872', 12, 1.8, 2.8, 0.65, 1.0);
+        shake(0.11); landSquash = 1; ropeT = 0.6;
+        const side = e.x > 0 ? -1 : 1;
+        const sx = Math.max(-COLS, Math.min(COLS, e.x + side * 1.15)), sz = -e.lane + 0.35;
+        rescueAnim = { t: 0, sx, sz, fromX: e.x, fromZ: -e.lane - 1.15, toX: e.x, toZ: -e.lane };
+        rescueGrp.position.set(sx, 0, sz);
+        rescueGrp.scale.setScalar(1);
+        rescueGrp.visible = true;
+        rescueRope.visible = true;
+      }
+      if (e.type === 'axe_save') {
+        spawnRing(e.x, 0.12, -e.lane, '#F2C872', 2.8, 0.52);
+        spawnRing(e.x, 0.16, -e.lane, '#BCE8FF', 2.0, 0.40);
+        burst(e.x, 0.55, -e.lane, '#F2C872', 16, 2.3, 3.2, 0.65, 1.05);
+        burst(e.x, 0.55, -e.lane, '#EBF7FF', 14, 1.9, 2.6, 0.55, 0.95);
+        shake(0.13); landSquash = 1; ropeT = 0.5;
+      }
       if (e.type === 'anchor_on') { burst(e.x, 0.12, -e.lane, '#F2C872', 8, 1.5, 1.8, 0.35, 0.85); landSquash = 0.85; }
       if (e.type === 'fork_choice') {
         burst(s.x, 0.8, -s.lane, e.side === 'left' ? '#6FB7E8' : '#E89B5F', 18, 2.2, 3.0, 0.75, 1.15);
@@ -644,7 +709,13 @@ export function createView(scene, world, sim, opts = {}) {
       if (e.type === 'slide') slideLean = 1;
       if (e.type === 'avalanche_warn') { aval.visible = true; avalRise = 0; avalFade = 1; }
       if (e.type === 'avalanche_end') burst(s.x, 1.0, -s.lane, '#F2C872', 18, 2.2, 3.4, 0.9, 1.2);
-      if (e.type === 'shield') burst(s.x, 0.6, -s.lane, '#C84664', 12, 2, 2.5, 0.6);
+      if (e.type === 'shield') {
+        spawnRing(s.x, 0.22, -s.lane, '#C84664', 3.0, 0.52);
+        spawnRing(s.x, 0.28, -s.lane, '#F2C872', 2.2, 0.40);
+        burst(s.x, 0.7, -s.lane, '#F2A35E', 16, 2.4, 3.2, 0.65, 1.1);
+        burst(s.x, 0.9, -s.lane, '#FFF6E8', 12, 1.4, 3.0, 0.75, 0.95);
+        shake(0.14); saveBounce = 0.45;
+      }
       if (e.type === 'death' && e.cause !== 'gate' && e.cause !== 'summit') startDeath(e.cause);
       if (e.type === 'summit') { for (let k = 0; k < 6; k++) setTimeout(() => burst(s.x + (Math.random() - 0.5) * 3, 1.2, -s.lane - Math.random() * 2, PALETTE.prayerFlags[k % 5], 14, 2.6, 4, 1.2, 1.4), k * 250); }
     }
@@ -790,9 +861,56 @@ export function createView(scene, world, sim, opts = {}) {
     let y = 0, sy = 1;
     if (s.hop >= 0 && !s.sliding) { y = Math.sin(k * Math.PI) * 0.42; sy = 1 + Math.sin(k * Math.PI) * 0.14; }
     if (s.sliding) { slideLean = 1; if (!reduced && Math.random() < 0.35) burst(s.x, 0.04, -laneF, '#F4FBFF', 1, 0.6, 0.6, 0.25, 0.6); }
-    if (ropeT > 0) { ropeT -= dt; y += Math.sin((ropeT / 0.5) * Math.PI) * 0.5; }
+    if (ropeT > 0) { ropeT = Math.max(0, ropeT - dt); y += Math.sin((ropeT / 0.6) * Math.PI) * 0.62; }
+    if (saveBounce > 0) { saveBounce = Math.max(0, saveBounce - dt); y += Math.sin((saveBounce / 0.45) * Math.PI) * 0.44; }
     if (landSquash > 0) { sy *= 1 - landSquash * 0.16; landSquash = Math.max(0, landSquash - dt / 0.09); }
     if (s.riding) y += 0.06;
+    // Active Tea Shield protective aura + gentle rising warm steam wisps
+    if (s.shield > 0 && s.alive) {
+      teaAuraMat.opacity = 0.48 + 0.18 * Math.sin(t * 5.2);
+      teaAura.scale.setScalar(1 + 0.07 * Math.sin(t * 4.5));
+      teaAura.rotation.z = t * 1.4;
+      teaSteamT -= dt;
+      if (!reduced && teaSteamT <= 0) {
+        teaSteamT = 0.28;
+        burst(s.x + (Math.random() - 0.5) * 0.45, 0.55, -laneF + (Math.random() - 0.5) * 0.35, '#FFF4E0', 1, 0.25, 1.35, 0.55, 0.65);
+      }
+    } else {
+      teaAuraMat.opacity += (0 - teaAuraMat.opacity) * Math.min(1, dt * 10);
+    }
+    // Expanding 3D shockwave rings
+    for (const w of waveRings) {
+      if (!w.active) continue;
+      w.t += dt;
+      const p = w.t / w.dur;
+      if (p >= 1) { w.active = false; w.m.visible = false; continue; }
+      const ease = 1 - (1 - p) * (1 - p);
+      w.m.scale.setScalar(0.45 + ease * w.maxS);
+      w.mat.opacity = (1 - p) * 0.88;
+    }
+    // 3D Sherpa Rope Rescue cameo animation (pulls player up with taut crimson rope, cheers, fades!)
+    if (rescueAnim) {
+      rescueAnim.t += dt;
+      const rt = rescueAnim.t;
+      if (rt > 1.25) {
+        rescueAnim = null; rescueGrp.visible = false; rescueRope.visible = false;
+      } else {
+        const pull = Math.min(1, rt / 0.5);
+        rescueGrp.position.y = rt < 0.5 ? Math.sin(pull * Math.PI) * 0.12 : Math.abs(Math.sin((rt - 0.5) * 14)) * 0.14;
+        rescueGrp.rotation.z = rt < 0.5 ? (rescueAnim.sx > rescueAnim.toX ? -0.22 : 0.22) * Math.sin(pull * Math.PI) : 0;
+        if (rt > 0.9) rescueGrp.scale.setScalar(Math.max(0.01, 1 - (rt - 0.9) / 0.35));
+        if (rt < 0.58) {
+          const px = s.x, py = 0.45 + y, pz = -laneF;
+          const dx = px - rescueAnim.sx, dy = py - 0.62, dz = pz - rescueAnim.sz;
+          const len = Math.max(0.05, Math.hypot(dx, dy, dz));
+          rescueRope.position.set((px + rescueAnim.sx) * 0.5, (py + 0.62) * 0.5, (pz + rescueAnim.sz) * 0.5);
+          rescueRope.scale.set(1, 1, len);
+          rescueRope.lookAt(px, py, pz);
+        } else {
+          rescueRope.visible = false;
+        }
+      }
+    }
     if (s.anchor > 0) { sy *= 0.88; anchorRingMat.opacity = 0.72 + 0.2 * Math.sin(t * 16); anchorRing.scale.setScalar(1 + 0.08 * Math.sin(t * 14)); }
     else { anchorRingMat.opacity += (0 - anchorRingMat.opacity) * Math.min(1, dt * 14); }
     if (bumpT > 0) { bumpT -= dt; const d = Math.sin((bumpT / 0.12) * Math.PI) * 0.12; const dir = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[bumpDir] || [0, 0]; pr.position.x += dir[0] * d; pr.position.z += dir[1] * d; }
@@ -802,6 +920,8 @@ export function createView(scene, world, sim, opts = {}) {
     let spin = 0; if (danceT > 0) { danceT = Math.max(0, danceT - dt); spin = (1 - danceT / 1.1) * Math.PI * 4; }
     slideLean = Math.max(0, slideLean - dt * (s.sliding ? 0 : 5));
     pr.rotation.set(-slideLean * 0.22, facingAngle + spin, 0);
+    headlampPivot.position.set(s.x, 0, -laneF);
+    headlampPivot.rotation.y = facingAngle;
     player.body.position.y = y;
     const xz = 1 / Math.sqrt(sy);
     player.body.scale.set(xz, sy, xz);
@@ -838,20 +958,29 @@ export function createView(scene, world, sim, opts = {}) {
     // snow & birds
     const lnow = world.getLane(Math.max(0, Math.round(laneF)));
     const snowy = lnow.biome !== 'base_camp';
-    snow.material.opacity += ((snowy ? (lnow.sky === 'night' ? 0.9 : 0.65) : 0.25) + weatherK * 0.35 - snow.material.opacity) * 0.05;
-    snow.material.size = 0.07 + weatherK * 0.05;
+    const snowTarget = Math.min(1, (snowy ? (lnow.sky === 'night' ? 0.9 : 0.65) : 0.25) + weatherK * 0.65);
+    snow.material.opacity += (snowTarget - snow.material.opacity) * 0.08;
+    snow.material.size = 0.07 + weatherK * 0.11;
     const sp = snowGeo.attributes.position.array;
     for (let i = 0; i < SNOW_N; i++) {
-      sp[i * 3 + 1] -= dt * (0.5 + (i % 5) * 0.12 + weatherK * 0.8); sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * 0.2 + (lnow.type === 'wind' ? 2.5 : 0.15) + weatherK * 4.5);
-      if (sp[i * 3 + 1] < 0) { sp[i * 3 + 1] = 5 + Math.random(); sp[i * 3] = s.x + (Math.random() - 0.5) * 16; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
+      sp[i * 3 + 1] -= dt * (0.5 + (i % 5) * 0.12 + weatherK * 1.4);
+      sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * (0.2 + weatherK * 0.6) + (lnow.type === 'wind' ? 2.5 : 0.15) + weatherK * 9.5);
+      if (sp[i * 3] > s.x + 9) sp[i * 3] -= 18;
+      else if (sp[i * 3] < s.x - 9) sp[i * 3] += 18;
+      if (sp[i * 3 + 1] < 0) { sp[i * 3 + 1] = 5 + Math.random(); sp[i * 3] = s.x + (Math.random() - 0.5) * 18; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
     }
     snowGeo.attributes.position.needsUpdate = true;
     flockT -= dt;
-    if (flockT <= 0 && !flock.visible && lnow.sky !== 'night') { flock.visible = true; flock.userData = { x: -10, z: -laneF - 3 - Math.random() * 3, dir: 1 }; flockT = 12 + Math.random() * 10; }
+    if (flockT <= 0 && !flock.visible && lnow.sky !== 'night') {
+      flock.visible = true;
+      flock.userData = { x: s.x - 10, endX: s.x + 12, z: -laneF - 3 - Math.random() * 3, dir: 1 };
+      flockT = 12 + Math.random() * 10;
+    }
     if (flock.visible) {
-      flock.userData.x += dt * 3.2; flock.position.set(s.x + flock.userData.x, 2.6 + Math.sin(t * 2) * 0.15, flock.userData.z);
+      flock.userData.x += dt * 3.2;
+      flock.position.set(flock.userData.x, 2.6 + Math.sin(t * 2) * 0.15, flock.userData.z);
       for (const b of flock.children) { const a = Math.sin(t * 16 + b.position.x * 5) * 0.6; b.userData.wings[0].rotation.x = a; b.userData.wings[1].rotation.x = -a; }
-      if (flock.userData.x > 10) flock.visible = false;
+      if (flock.userData.x > flock.userData.endX) flock.visible = false;
     }
 
     // Racing Ghost Climbers (PB + live synced partner ghost)
@@ -883,6 +1012,9 @@ export function createView(scene, world, sim, opts = {}) {
     for (const v of laneViews.values()) disposeLane(v);
     deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI; slideLean = 0; ropeT = 0;
     aval.visible = false; weatherK = 0; weatherPhase = null;
+    rescueAnim = null; rescueGrp.visible = false; rescueRope.visible = false;
+    saveBounce = 0; teaAuraMat.opacity = 0;
+    for (const w of waveRings) { w.active = false; w.m.visible = false; }
     for (const f of fx) { f.p.visible = false; fxPool.push(f.p); } fx.length = 0;
     for (const p of prints) { p.p.visible = false; }
     player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);

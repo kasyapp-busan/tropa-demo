@@ -381,13 +381,21 @@ export function createEverestBackdrop() {
 
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 400);
   let t = 0;
-  function resize(w, h, sheetFrac = 0.46) {
+  function resize(w, h, opts = 0.46) {
     camera.aspect = w / h;
-    // frame her in the free space above the bottom sheet: shift the view so the centre sits higher
-    // the horizon sits at her chest, ~30% from the top on a phone: Everest rises above it, the ledge below
-    const shift = Math.max(0, sheetFrac * 0.5 - 0.03);
-    camera.setViewOffset(w, h, 0, h * shift, w, h);
-    camera.fov = w / h > 1 ? 34 : 50;
+    const isObj = opts && typeof opts === 'object';
+    const sideFrac = isObj ? (opts.sideFrac || 0) : 0;
+    const sheetFrac = isObj ? (opts.sheetFrac || 0) : opts;
+    if (sideFrac > 0) {
+      // Desktop side-panel mode: frame character & Everest dead-center in the left free stage!
+      camera.setViewOffset(w, h, w * (sideFrac * 0.5), h * -0.015, w, h);
+      camera.fov = 31;
+    } else {
+      // Phone bottom-sheet mode: frame character cleanly in the free space above the sheet
+      const shift = Math.max(0, sheetFrac * 0.5 - 0.03);
+      camera.setViewOffset(w, h, 0, h * shift, w, h);
+      camera.fov = w / h > 1 ? 34 : 50;
+    }
     camera.updateProjectionMatrix();
   }
   function update(dt) {

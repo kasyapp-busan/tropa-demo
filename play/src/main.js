@@ -55,7 +55,7 @@ async function boot() {
   let reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !save.get().settings.motion;
   audio.setEnabled(save.get().settings.sound);
   audio.setMusicEnabled(save.get().settings.music !== false);
-  const fogBase = new THREE.Color(), fogWhite = new THREE.Color('#EEF2F7');
+  const fogBase = new THREE.Color(), fogWhite = new THREE.Color('#F5F8FC');
   let activeTheme = save.get().theme || 'alpine';
   let lastSkyKey = 'day';
   const onSky = (key) => {
@@ -239,6 +239,7 @@ async function boot() {
     },
     getRival: () => sync?.getRival(),
     getSyncStatus: () => sync?.status(),
+    getThumb: (kind, id) => wardrobe?.getThumb(kind, id) || '',
     onProfile: (nextP) => {
       save.setProfile(nextP);
       const d = save.get();
@@ -440,7 +441,8 @@ async function boot() {
       if (e.type === 'land') audio.play(e.riding ? 'ladder' : 'step', e.ground);
       if (e.type === 'bump') audio.play(e.gate ? 'gate' : 'bump');
       if (e.type === 'pickup') audio.play({ token_flag: 'token', tea_thermos: 'tea', o2_bottle: 'oxygen', crampons: 'crampons', sherpa_rope: 'rope', ice_axe_pickup: 'crampons' }[e.kind] || 'litter');
-      if (e.type === 'rope' || e.type === 'axe_save') audio.play('shield');
+      if (e.type === 'rope') { audio.play('shield'); hud.toast('🪢 Шерпа вытянул!', 'верёвка удержала над пропастью', 1500); }
+      if (e.type === 'axe_save') { audio.play('shield'); hud.toast('⛏ Самозадержание!', 'ледоруб удержал на склоне', 1500); }
       if (e.type === 'anchor_on') audio.play('anchor');
       if (e.type === 'crumble_warn') audio.play('crumble_crack');
       if (e.type === 'crumble_drop') audio.play('crumble_fall');
@@ -453,7 +455,7 @@ async function boot() {
       if (e.type === 'weather' && e.phase === 'clear' && e.from) audio.play('prayer_chime');
       if (e.type === 'progress' && e.lane === world.o2From) setTimeout(() => hud.toast('Кислород', 'баллон тает — новые лежат на тропе', 2400), 1900);
       if (e.type === 'progress' && world.queueLanes.size && e.lane === Math.min(...world.queueLanes) - 1) setTimeout(() => hud.toast(world.mountain === 'k2' ? 'Траверс Бутылочного горлышка' : 'Пробка на ступени Хиллари', 'проскочи в просвет между связками', 2200), 300);
-      if (e.type === 'shield') audio.play('shield');
+      if (e.type === 'shield') { audio.play('shield'); hud.toast('☕ Чай спас!', 'горячий термос принял удар', 1400); }
       if (e.type === 'gust') audio.play('gust');
       if (e.type === 'vulture_warn') audio.play('vulture');
       if (e.type === 'summit') audio.play('summit');
@@ -472,6 +474,7 @@ async function boot() {
   if (DEBUG) dbg.style.display = 'block';
 
   let last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0, rumbleT = 0;
+  const hudEl = document.getElementById('hud'), projV = new THREE.Vector3();
   function update(dt) {
     if (game.paused) return;
     if (mode === 'play') {
@@ -507,8 +510,8 @@ async function boot() {
     const wk = wx ? wx.k : 0;
     view.setWeather(wx);
     const [fNear, fFar] = fogRange();
-    scene.fog.near = fNear - wk * (fNear - 12.2);
-    scene.fog.far = fFar - wk * (fFar - 15.8);
+    scene.fog.near = fNear - wk * (fNear - 10.1);
+    scene.fog.far = fFar - wk * (fFar - 13.2);
     scene.fog.color.copy(fogBase).lerp(fogWhite, wk);
     // avalanche: a continuous rumble while it rolls
     const ch = sim.state.chase;
@@ -526,6 +529,10 @@ async function boot() {
     camZ += (-v.laneF + zOff - camZ) * Math.min(1, dt * 7);
     const sh = reducedMotion ? { x: 0, z: 0 } : v.shake;
     follow(camX + sh.x, camZ + sh.z, 1);
+    camera.updateMatrixWorld();
+    projV.set(v.x, 0.45, -v.laneF).project(camera);
+    hudEl.style.setProperty('--px', `${((projV.x * 0.5 + 0.5) * 100).toFixed(1)}%`);
+    hudEl.style.setProperty('--py', `${((0.5 - projV.y * 0.5) * 100).toFixed(1)}%`);
     renderer.render(scene, camera);
     if (PERF) {
       const p3 = performance.now(); pf.upd += p1 - p0; pf.view += p2 - p1; pf.render += p3 - p2; pf.n++; pf.worst = Math.max(pf.worst, p3 - p0); pf.calls += renderer.info.render.calls; pf.tris += renderer.info.render.triangles;

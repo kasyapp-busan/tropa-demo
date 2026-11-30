@@ -137,7 +137,7 @@ export function createHud({ onPause, onAnchor }) {
         $('hud-wxtxt').textContent = { clear: '☀ Окно погоды · флажки ×2', calm: '⛅ Переменная облачность', warn: '🌨 Надвигается буран', whiteout: '🌨 Буран · держись тропы' }[ph] || '';
       });
       if (w) set('wxb', Math.round((w.left / w.dur) * 100), (v) => { $('hud-wxbar').style.transform = `scaleX(${v / 100})`; });
-      set('wo', w ? Math.round(w.k * 100) : 0, (v) => { $('hud-whiteout').style.opacity = (v / 100 * 0.92).toFixed(2); });
+      set('wo', w ? Math.round(w.k * 100) : 0, (v) => { $('hud-whiteout').style.opacity = (v / 100 * 0.98).toFixed(2); });
       // avalanche: snow glow rising from the bottom of the screen as the wall closes in
       let dk = 0; const ch = state.chase;
       if (ch && state.alive && ch.phase === 'warn') dk = 0.25 + 0.15 * Math.sin(performance.now() / 90);
