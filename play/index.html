@@ -436,6 +436,12 @@
   <div id="debug"></div>
   <div id="error"></div>
   <script type="module" src="./src/main.js"></script>
-  <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');</script>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+    }
+  </script>
 </body>
 </html>
