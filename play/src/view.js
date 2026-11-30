@@ -599,10 +599,20 @@ export function createView(scene, world, sim, opts = {}) {
     root.add(g);
     return g;
   }
+  let rivalGhostId = null;
   const ghosts = {
-    pb: makeGhost('#F28FB0', 'Рекорд'),
-    kasym: makeGhost('#74B8F0', 'Касым'),
+    pb: makeGhost('#F2C872', 'Рекорд'),
+    rival: makeGhost('#74B8F0', 'Касым'),
   };
+  function syncRivalGhostMeta() {
+    const meta = opts.getRivalMeta?.();
+    const id = meta?.id || 'kasym';
+    if (id === rivalGhostId) return;
+    rivalGhostId = id;
+    root.remove(ghosts.rival);
+    ghosts.rival = makeGhost(meta?.ghostColor || '#74B8F0', meta?.name || 'Касым');
+  }
+  syncRivalGhostMeta();
 
   // ---------- events from sim ----------
   function onEvents(events) {
@@ -844,9 +854,10 @@ export function createView(scene, world, sim, opts = {}) {
       if (flock.userData.x > 10) flock.visible = false;
     }
 
-    // Racing Ghost Climbers
+    // Racing Ghost Climbers (PB + live synced partner ghost)
+    syncRivalGhostMeta();
     const gData = opts.getGhosts?.(t, laneF);
-    for (const key of ['pb', 'kasym']) {
+    for (const key of ['pb', 'rival']) {
       const gm = ghosts[key], gd = gData?.[key];
       if (gd && Math.abs(gd.lane - laneF) <= AHEAD + 3) {
         gm.visible = true;

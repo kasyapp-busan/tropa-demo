@@ -10,15 +10,37 @@ const FACE_DEFS = [
       { dir: [0, 0, -1], corners: [[1,0,0],[0,0,0],[0,1,0],[1,1,0]], shade: 0.98 },
     ];
 
+const _wardrobeCache = new Map();
 export async function loadWardrobe(base) {
-  const get = async (u) => { const r = await fetch(base + u); if (!r.ok) throw new Error(u + ': HTTP ' + r.status); return r.json(); };
-  const [body, outfits] = await Promise.all([get('body.json'), get('outfits.json')]);
-  const ids = new Set(Object.values(outfits.default).filter((v) => v && v !== 'none'));
-  for (const list of Object.values(outfits.slots)) for (const id of list) if (id && id !== 'none') ids.add(id);
-  ids.add('hair_long');
-  const itemsById = new Map();
-  await Promise.all([...ids].map(async (id) => { try { itemsById.set(id, await get('items/' + id + '.json')); } catch (e) { console.warn(e.message); } }));
-  return { body, outfits, itemsById };
+  if (_wardrobeCache.has(base)) return _wardrobeCache.get(base);
+  const p = (async () => {
+    const get = async (u, tries = 2) => {
+      for (let i = 0; i < tries; i++) {
+        try {
+          const r = await fetch(base + u);
+          if (!r.ok) throw new Error(u + ': HTTP ' + r.status);
+          return await r.json();
+        } catch (e) { if (i + 1 === tries) throw e; }
+      }
+    };
+    const [body, bodyKasym, outfits] = await Promise.all([get('body.json'), get('body_kasym.json'), get('outfits.json')]);
+    const ids = [...new Set([
+      ...Object.values(outfits.default),
+      ...Object.values(outfits.kasymDefault || {}),
+      ...Object.values(outfits.slots).flat(),
+      'hair_long',
+    ].filter((v) => v && v !== 'none'))];
+    const itemsById = new Map();
+    // Batch requests in small groups so HTTP/1.1 & mobile connections never drop sockets
+    for (let i = 0; i < ids.length; i += 6) {
+      await Promise.all(ids.slice(i, i + 6).map(async (id) => {
+        try { itemsById.set(id, await get('items/' + id + '.json')); } catch (e) { console.warn(e.message); }
+      }));
+    }
+    return { body, bodyKasym, outfits, itemsById };
+  })();
+  _wardrobeCache.set(base, p);
+  return p;
 }
 
 export function compositeOutfit(body, outfits, itemsById, selection) {

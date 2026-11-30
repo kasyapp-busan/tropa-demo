@@ -41,15 +41,15 @@ export const BIOMES = [
 ];
 export const GATE_LANE = 450; // last South Col lane; above it opens on 31 Dec
 
-// Optional checkpoints (settings toggle): camps + a few midpoints. Each resolves to the first calm lane
-// at/after its target on the current route, so a restart never drops her into traffic.
+// Everest camp checkpoints (only real camps, unlocked in the main menu as you reach them).
 export const CHECKPOINTS = [
-  { at: 46, name: 'Ледопад Кхумбу' }, { at: 121, name: 'Лагерь I' }, { at: 181, name: 'Лагерь II' },
-  { at: 222, name: 'Отметка 6 650 м' }, { at: 313, name: 'Лагерь III' }, { at: 380, name: 'Жёлтый пояс' },
-  { at: 446, name: 'Южное седло' }, { at: 523, name: 'Балкон' }, { at: 583, name: 'Южная вершина' },
+  { at: 121, name: 'Лагерь I' },
+  { at: 181, name: 'Лагерь II' },
+  { at: 313, name: 'Лагерь III' },
+  { at: 446, name: 'Лагерь IV · Южное седло' },
 ];
 
-// K2 (Chogori — Abruzzi Spur): higher-difficulty mountain with randomized mid-biomes, events & varying checkpoints.
+// K2 (Chogori — Abruzzi Spur): higher-difficulty mountain with randomized mid-biomes, events & varying camps.
 export const K2_BASE_BIOMES = [
   { id: 'k2_base', name: 'Базовый лагерь K2', from: -8, to: 36, sky: 'k2_day', ground: 'moraine' },
   { id: 'abruzzi', name: 'Ребро Абруцци', from: 37, to: 115, sky: 'k2_day', ground: 'obsidian' },
@@ -64,37 +64,27 @@ export const K2_BASE_BIOMES = [
   { id: 'k2_summit', name: 'Вершина K2', from: 520, to: 560, sky: 'sunrise', ground: 'snow', camp: true },
 ];
 
-// K2 checkpoint bands: same height can roll a different camp/bivouac variant & lane offset on every run.
+// K2 camp bands (camps only; each run rolls a slight camp offset & style variant).
 export const K2_CHECKPOINT_BANDS = [
-  { band: 1, at: 74, jitter: [-12, 12], variants: [
-    { name: 'Передовой пост', style: 'bivouac' },
-    { name: 'Ледяной кулуар', style: 'ledge' },
-    { name: 'Подножие ребра', style: 'shrine' },
-  ] },
-  { band: 2, at: 116, jitter: [-6, 10], variants: [
+  { band: 1, at: 116, jitter: [-6, 10], variants: [
     { name: 'Лагерь I · Ребро', style: 'tents' },
-    { name: 'Скальный карниз', style: 'bivouac' },
-    { name: 'Гранитная полка', style: 'ledge' },
+    { name: 'Лагерь I · Карниз', style: 'bivouac' },
+    { name: 'Лагерь I · Полка', style: 'ledge' },
   ] },
-  { band: 3, at: 196, jitter: [-10, 10], variants: [
+  { band: 2, at: 196, jitter: [-10, 10], variants: [
     { name: 'Лагерь II', style: 'tents' },
-    { name: 'У Дымохода Хауса', style: 'bivouac' },
-    { name: 'Снежный карман', style: 'shrine' },
+    { name: 'Лагерь II · Дымоход', style: 'bivouac' },
+    { name: 'Лагерь II · Карман', style: 'shrine' },
   ] },
-  { band: 4, at: 306, jitter: [-12, 10], variants: [
+  { band: 3, at: 306, jitter: [-12, 10], variants: [
     { name: 'Лагерь III', style: 'tents' },
-    { name: 'Плечо пирамиды', style: 'ledge' },
-    { name: 'Ледовый бивак', style: 'bivouac' },
+    { name: 'Лагерь III · Пирамида', style: 'ledge' },
+    { name: 'Лагерь III · Бивак', style: 'bivouac' },
   ] },
-  { band: 5, at: 396, jitter: [-8, 6], variants: [
+  { band: 4, at: 396, jitter: [-8, 6], variants: [
     { name: 'Лагерь IV · Плечо', style: 'tents' },
-    { name: 'Штурмовой бивак', style: 'bivouac' },
-    { name: 'Ледяное плато', style: 'ledge' },
-  ] },
-  { band: 6, at: 462, jitter: [-10, 10], variants: [
-    { name: 'Бутылочное горлышко', style: 'ledge' },
-    { name: 'Под висячим сераком', style: 'bivouac' },
-    { name: 'Траверс 8 200 м', style: 'shrine' },
+    { name: 'Лагерь IV · Бивак', style: 'bivouac' },
+    { name: 'Лагерь IV · Плато', style: 'ledge' },
   ] },
 ];
 

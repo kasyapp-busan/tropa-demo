@@ -1,5 +1,10 @@
 // Persistent per-device state (localStorage, always wrapped in try/catch).
-const KEY = 'tropa.v1';
+// Arailym (default) keeps the original 'tropa.v1' key so existing progress is 100% preserved.
+// Kasym gets an isolated 'tropa.v1.kasym' slot so switching profiles never clobbers her save.
+const PROFILE_KEY = 'tropa.me';
+const VALID_PROFILES = ['arailym', 'kasym'];
+const keyFor = (p) => (p === 'kasym' ? 'tropa.v1.kasym' : 'tropa.v1');
+
 const DEFAULTS = {
   best: 0,                 // best lane ever on Everest
   bestK2: 0,               // best lane ever on K2
@@ -25,17 +30,52 @@ const DEFAULTS = {
   eggs: [],                // found Easter egg ids
 };
 
-let data = structuredClone(DEFAULTS);
-try {
-  const raw = localStorage.getItem(KEY);
-  if (raw) data = { ...structuredClone(DEFAULTS), ...JSON.parse(raw) };
-} catch { /* private mode etc. */ }
-// migrate: the owner's flag egg was once keyed 'kass' (his name is Касым)
-if (Array.isArray(data.eggs)) data.eggs = data.eggs.map((e) => (e === 'kass' ? 'kasym' : e));
+function detectProfile() {
+  try {
+    const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('me') : null;
+    if (VALID_PROFILES.includes(q)) {
+      localStorage.setItem(PROFILE_KEY, q);
+      return q;
+    }
+    const stored = localStorage.getItem(PROFILE_KEY);
+    if (VALID_PROFILES.includes(stored)) return stored;
+  } catch { /* private mode / node */ }
+  return 'arailym';
+}
+
+function loadProfile(p) {
+  let d = structuredClone(DEFAULTS);
+  if (p === 'kasym') d.character = 'kasym';
+  try {
+    const raw = localStorage.getItem(keyFor(p));
+    if (raw) d = { ...d, ...JSON.parse(raw) };
+  } catch { /* private mode etc. */ }
+  // migrate: the owner's flag egg was once keyed 'kass' (his name is Касым)
+  if (Array.isArray(d.eggs)) d.eggs = d.eggs.map((e) => (e === 'kass' ? 'kasym' : e));
+  return d;
+}
+
+let activeProfile = detectProfile();
+let data = loadProfile(activeProfile);
+const listeners = new Set();
 
 export const save = {
   get: () => data,
-  set(patch) { Object.assign(data, patch); this.flush(); },
-  flush() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* ignore */ } },
+  profile: () => activeProfile,
+  rival: () => (activeProfile === 'kasym' ? 'arailym' : 'kasym'),
+  setProfile(p) {
+    if (!VALID_PROFILES.includes(p) || p === activeProfile) return activeProfile;
+    activeProfile = p;
+    try { localStorage.setItem(PROFILE_KEY, p); } catch { /* ignore */ }
+    data = loadProfile(activeProfile);
+    return activeProfile;
+  },
+  set(patch, { silent = false } = {}) {
+    Object.assign(data, patch);
+    this.flush();
+    if (!silent) for (const fn of listeners) fn(data, patch);
+  },
+  onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  flush() { try { localStorage.setItem(keyFor(activeProfile), JSON.stringify(data)); } catch { /* ignore */ } },
   reset() { data = structuredClone(DEFAULTS); this.flush(); },
 };

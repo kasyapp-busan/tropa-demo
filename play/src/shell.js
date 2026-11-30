@@ -43,33 +43,40 @@ export const BADGES = [
 
 const CHARACTERS = [
   { id: 'arailym', name: 'Арайлым' },
+  { id: 'kasym', name: 'Касым' },
   { id: 'sherpa', name: 'Шерпа' },
   { id: 'yak', name: 'Як' },
   { id: 'dog', name: 'Пёс из лагеря' },
 ];
+const KASYM_WARDROBE_FREE = new Set([
+  'sweatshirt_brown', 'sweatshirt_grey', 'striped_ls', 'shirt_gingham', 'tee_white',
+  'jeans_charcoal', 'pants_plaid', 'sweatpants_oat', 'jorts_denim',
+  'crocs_cream', 'wrist_brace', 'sling_olive', 'bouquet_flowers',
+]);
 
 export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
+  onProfile, getRival, getSyncStatus,
   sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
   const root = document.createElement('div');
   root.id = 'shell';
   document.body.appendChild(root);
-  const defaults = new Set(Object.values(wardrobe.outfits.default));
+  const defaults = new Set([...Object.values(wardrobe.outfits.default), ...KASYM_WARDROBE_FREE]);
   const itemLabel = (id) => (id === 'none' ? 'Без' : wardrobe.itemsById.get(id)?.label_ru || id);
 
-  // unlock pool: every wardrobe item not in the default outfit + extra characters
+  // unlock pool: every wardrobe item not in the default/free set + extra animal/Sherpa characters
   function pool() {
     const items = [];
     for (const [slot, ids] of Object.entries(wardrobe.outfits.slots)) {
       if (slot === 'jewelry' || slot === 'hair') continue;
       for (const id of ids) if (id !== 'none' && !defaults.has(id)) items.push({ id, kind: 'item', slot, name: itemLabel(id) });
     }
-    for (const c of CHARACTERS) if (c.id !== 'arailym') items.push({ id: c.id, kind: 'char', name: c.name });
+    for (const c of CHARACTERS) if (c.id !== 'arailym' && c.id !== 'kasym') items.push({ id: c.id, kind: 'char', name: c.name });
     return items;
   }
-  const isUnlocked = (id) => id === 'none' || id === 'arailym' || defaults.has(id) || save.get().unlocked.includes(id);
+  const isUnlocked = (id) => id === 'none' || id === 'arailym' || id === 'kasym' || defaults.has(id) || save.get().unlocked.includes(id);
 
   function giftReady() {
     const d = save.get(); const now = Date.now();
@@ -295,7 +302,6 @@ export function createShell({
     const alt = altitudeAt(run.maxLane, m);
     const bestLane = isK2 ? (d.bestK2 || 0) : (d.best || 0);
     const isBest = run.newBest;
-    const cp = checkpoint?.();
     const biome = run.biome || biomeAt(run.maxLane, m);
     const desk = isDesktop();
     const newBadgesHtml = run.newBadges?.length
@@ -305,6 +311,9 @@ export function createShell({
       run.summited ? `<div class="stamp summit">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</div>` : '',
     ].join('');
 
+    const rival = getRival?.();
+    const rivalLane = rival ? (isK2 ? rival.bestK2 : rival.best) : 0;
+    const showRival = !!(rival && rivalLane > 4);
     root.innerHTML = `
       <div class="screen results ${isK2 ? 'is-k2' : ''}">
         <div class="card results-card">
@@ -316,7 +325,7 @@ export function createShell({
                 <div class="route-legend">
                   <span><i style="background:#E8578A"></i>Сейчас</span>
                   <span><i style="background:#F2C872"></i>Рекорд</span>
-                  ${!isK2 ? '<span><i style="background:#5B8FD0"></i>Касым</span>' : ''}
+                  ${showRival ? `<span><i style="background:${rival.color}"></i>${rival.name}</span>` : ''}
                   ${!isK2 && botAltitude() ? '<span><i style="background:#E9C24F"></i>Экспедиция</span>' : ''}
                 </div>
                 <span class="route-drag-hint">${desk ? '↻ Потяни мышкой, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span>
@@ -341,7 +350,6 @@ export function createShell({
             <div class="results-buttons">
               <button type="button" data-a="again" class="primary again-btn">${isK2 ? 'Новый забег на K2' : 'Ещё раз'}${desk ? ' <kbd>↵</kbd>' : ''}</button>
               <div class="results-sec">
-                ${cp ? `<button type="button" data-a="cp" title="С чекпоинта: ${cp.name}">▶ ${cp.name}</button>` : ''}
                 <button type="button" data-a="tent">🧥 Гардероб</button>
                 <button type="button" data-a="home" title="Меню и выбор лагеря">⛺ Меню</button>
               </div>
@@ -355,8 +363,7 @@ export function createShell({
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'tent') { sfx?.('ui'); tent(); return; }
       if (a === 'home') { sfx?.('ui'); title(); return; }
-      if (a === 'cp') { sfx?.('ui'); hide(); onStart({ resumeCp: true }); return; }
-      if (a === 'again') { sfx?.('ui'); hide(); onStart({ band: 0 }); }
+      if (a === 'again') { sfx?.('ui'); hide(); onStart({ band: save.get().startCp?.[m] || 0 }); }
     });
   }
 
@@ -400,7 +407,7 @@ export function createShell({
         setTimeout(() => bag(pick), 650);
         return;
       }
-      if (b.dataset.a === 'wear' && reveal) { const outfit = { ...(save.get().outfit || {}), [reveal.slot]: reveal.id }; save.set({ outfit, character: 'arailym' }); onCharacter('arailym'); onOutfit(outfit); activeSlot = reveal.slot; tent(reveal.slot); }
+      if (b.dataset.a === 'wear' && reveal) { const curC = save.get().character; const nextC = (curC === 'arailym' || curC === 'kasym') ? curC : 'arailym'; const outfit = { ...(save.get().outfit || {}), [reveal.slot]: reveal.id }; save.set({ outfit, character: nextC }); onCharacter(nextC); onOutfit(outfit); activeSlot = reveal.slot; tent(reveal.slot); }
       if (b.dataset.a === 'play-as' && reveal) { save.set({ character: reveal.id }); onCharacter(reveal.id); title(); }
     });
   }
@@ -437,17 +444,36 @@ export function createShell({
   function settings() {
     currentScreen = 'settings';
     const s = save.get().settings;
+    const me = save.profile();
+    const rival = getRival?.();
+    const st = getSyncStatus?.() || 'idle';
+    const rivalBestStr = rival && rival.best > 4 ? `${rival.name}: ${fmt(altitudeAt(rival.best, 'everest'))} м` : `${rival?.name || 'Соперник'}: ждём забег`;
+    const syncLabel = st === 'synced' ? `☁ Синхронизировано · ${rivalBestStr}` : st === 'syncing' ? '☁ Синхронизация…' : '☁ Офлайн (сохраняется на устройстве)';
     root.innerHTML = `<div class="screen bag"><div class="card bag-card settings-card">
       <div class="bag-title">Настройки</div>
+      <div class="prof-row">
+        <span>Кто играет<small>${syncLabel}</small></span>
+        <div class="prof-pick" role="radiogroup" aria-label="Профиль игрока">
+          <button type="button" data-prof="arailym" class="${me === 'arailym' ? 'on' : ''}">Арайлым</button>
+          <button type="button" data-prof="kasym" class="${me === 'kasym' ? 'on' : ''}">Касым</button>
+        </div>
+      </div>
       <label class="toggle"><span>Звук</span><input type="checkbox" data-k="sound" ${s.sound ? 'checked' : ''}></label>
       <label class="toggle"><span>Музыка</span><input type="checkbox" data-k="music" ${s.music !== false ? 'checked' : ''}></label>
       <label class="toggle"><span>Тряска и вспышки</span><input type="checkbox" data-k="motion" ${s.motion ? 'checked' : ''}></label>
-      <label class="toggle"><span>Кнопка «С чекпоинта» после гибели<small>чекпоинты в главном меню открываются всегда по мере подъёма</small></span><input type="checkbox" data-k="checkpoints" ${s.checkpoints ? 'checked' : ''}></label>
       ${badgesBlock()}
       ${eggsBlock()}
       <div class="credits">Музыка: cynicmusic, emmama, écrivain (OpenGameArt) · звуки: Kenney · всё CC0</div>
       <div class="results-buttons"><button data-a="close" class="primary">Готово</button></div></div></div>`;
     root.className = 'on';
+    root.querySelectorAll('button[data-prof]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = b.dataset.prof;
+      if (next === save.profile()) return;
+      sfx?.('ui');
+      onProfile?.(next);
+      settings();
+    }));
     root.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { const st = { ...save.get().settings, [i.dataset.k]: i.checked }; save.set({ settings: st }); onSettings(st); }));
     root.querySelector('[data-a=close]').addEventListener('click', (e) => { e.stopPropagation(); title(); });
   }

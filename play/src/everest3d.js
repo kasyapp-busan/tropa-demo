@@ -782,6 +782,7 @@ export function createRouteMap() {
     let mk = markers.get(id);
     if (alt == null) { if (mk) mk.visible = false; return; }
     if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.28); markers.set(id, mk); root.add(mk); }
+    else if (mk.userData?.cloth?.material) mk.userData.cloth.material.color.set(color);
     const [u, v] = routeUV(alt, mountain);
     mk.position.copy(surfacePoint(u, v, 0.7, mountain));
     mk.visible = true;
@@ -878,7 +879,7 @@ export function createRouteMap() {
     }
   }
 
-  function set({ mountain = 'everest', theme = 'alpine', run, best, kasym, expedition }) {
+  function set({ mountain = 'everest', theme = 'alpine', run, best, rival, kasym, expedition }) {
     if (currentMountain !== mountain) rebuildMountain(mountain);
     applyTheme(theme);
     clearGroup(trailGrp);
@@ -903,7 +904,9 @@ export function createRouteMap() {
     }
 
     setMarker('best', clampedBest > minAlt + 20 ? clampedBest : null, '#C84664', mountain, 6.2);
-    setMarker('kasym', mountain === 'everest' ? kasym : null, '#5B8FD0', mountain, 5.5);
+    const rivAlt = rival ? rival.alt : (mountain === 'everest' ? kasym : null);
+    const rivCol = rival?.color || '#5B8FD0';
+    setMarker('rival', rivAlt != null ? Math.max(minAlt, Math.min(maxAlt, rivAlt)) : null, rivCol, mountain, 5.5);
     setMarker('exp', mountain === 'everest' ? expedition : null, '#F2C872', mountain, 6.6);
 
     const [u, v] = routeUV(clampedRun, mountain);

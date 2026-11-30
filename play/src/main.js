@@ -14,6 +14,7 @@ import { createSky } from './sky.js';
 import { createShell, BADGES } from './shell.js';
 import { createAudio } from './audio.js';
 import { save } from './save.js';
+import { createSync } from './sync.js';
 import { createEggs } from './eggs.js';
 import { createWardrobe } from './wardrobe.js';
 import { createRouteCard } from './routecard.js';
@@ -92,13 +93,18 @@ async function boot() {
     onAnchor: (held) => { if (mode === 'play' && !game.paused) sim?.setAnchor(held); },
   });
 
+  let sync = null;
   const flags = () => {
     const d = save.get(); const list = [];
     const isK2 = world?.mountain === 'k2';
     const best = isK2 ? (d.bestK2 || 0) : (d.best || 0);
     if (best > 4) list.push({ lane: best, label: 'Твой рекорд', color: '#C84664', side: -1 });
+    const rival = sync?.getRival();
+    const rivalLane = rival ? (isK2 ? rival.bestK2 : rival.best) : (!isK2 ? KASYM_BEST_LANE : 0);
+    if (rivalLane > 4) {
+      list.push({ lane: rivalLane, label: rival?.name || 'Касым', color: rival?.color || '#5B8FD0', side: 1 });
+    }
     if (!isK2) {
-      list.push({ lane: KASYM_BEST_LANE, label: 'Касым', color: '#5B8FD0', side: 1 });
       const ba = botAltitude(); if (ba) list.push({ lane: laneForAltitude(ba), label: 'Экспедиция сегодня', color: '#F2C872', side: -1 });
     }
     return list;
@@ -116,7 +122,7 @@ async function boot() {
     audio.play('badge');
   }
 
-  // Sample ghost climber positions (her PB trace + Kasym's climbing ghost on Everest)
+  // Sample ghost climber positions (own PB trace + live synced partner ghost on Everest & K2)
   function sampleTrace(trace, t) {
     if (!trace || trace.length < 2) return null;
     if (t <= trace[0][2]) return { lane: trace[0][0], x: trace[0][1] };
@@ -132,27 +138,20 @@ async function boot() {
     if (mode !== 'play' || !world || !sim?.state.started) return null;
     const m = world.mountain;
     const pb = sampleTrace(save.get().ghost?.[m], t);
-    let kasym = null;
-    if (m === 'everest' && KASYM_BEST_LANE > 10) {
-      const kLane = Math.min(KASYM_BEST_LANE, t * 0.72);
-      const l0 = Math.floor(kLane), l1 = Math.min(KASYM_BEST_LANE, l0 + 1);
+    const riv = sync?.getRival();
+    const rivLane = riv ? (m === 'k2' ? riv.bestK2 : riv.best) : (m === 'everest' ? KASYM_BEST_LANE : 0);
+    let rival = sampleTrace(riv?.ghost?.[m], t);
+    if (!rival && rivLane > 10) {
+      const kLane = Math.min(rivLane, t * 0.72);
+      const l0 = Math.floor(kLane), l1 = Math.min(rivLane, l0 + 1);
       const f = kLane - l0;
-      kasym = { lane: kLane, x: world.pathAt(l0) * (1 - f) + world.pathAt(l1) * f };
+      rival = { lane: kLane, x: world.pathAt(l0) * (1 - f) + world.pathAt(l1) * f };
     }
-    return { pb, kasym };
+    return { pb, rival };
   }
 
-  // checkpoints: saved per mode/mountain; menu picker locks checkpoints until reached on that mountain
-  let runSeed = null, runCps = [];
-  function currentCheckpoint() {
-    const d = save.get();
-    if (!d.settings.checkpoints) return null;
-    const m = d.mountain === 'k2' ? 'k2' : 'everest';
-    if (m === 'k2') return d.checkpointsK2 || null;
-    const cp = d.checkpoints?.[d.mode];
-    if (!cp || (d.mode === 'daily' && cp.seed !== dailySeed())) return null;
-    return cp;
-  }
+  // camps only: menu camp-map unlocks camps as you reach them (no death-point resume checkpoints)
+  let runSeed = null, runCps = [], runCampsNotified = new Set();
 
   function getMenuInfo() {
     const d = save.get();
@@ -177,22 +176,20 @@ async function boot() {
     const d = save.get();
     const m = opts.mountain || (d.mountain === 'k2' ? 'k2' : 'everest');
     const isK2 = m === 'k2';
-    const resume = opts.resumeCp ? currentCheckpoint() : null;
     const freshTag = Date.now() + '-' + Math.floor(Math.random() * 1e6);
-    const seed = resume?.seed || params.get('seed') || (isK2 ? 'k2-' + freshTag : (d.mode === 'daily' ? dailySeed() : 'free-' + freshTag));
+    const seed = params.get('seed') || (isK2 ? 'k2-' + freshTag : (d.mode === 'daily' ? dailySeed() : 'free-' + freshTag));
     runSeed = seed;
     world = createWorld(seed, { mountain: m, nogate: NOGATE, pickupSeed: params.get('seed') ? null : seed + ':' + Date.now() });
     sky.setMountain(m);
     sim = createSim(world);
     runCps = checkpointLanes(world);
+    runCampsNotified = new Set();
     runTrace = [[0, 0, 0]];
     runNewBadges = [];
     radioSent = new Set();
 
     let startLane = 0;
-    if (resume) {
-      startLane = resume.lane;
-    } else if (opts.band > 0) {
+    if (opts.band > 0) {
       const targetCp = runCps.find((c) => c.band === opts.band);
       if (targetCp) startLane = targetCp.lane;
     } else if (START_LANE && !opts.ignoreUrlLane) {
@@ -203,7 +200,7 @@ async function boot() {
       sim.state.x = (startLane === START_LANE && params.has('px')) ? parseInt(params.get('px'), 10) : world.pathAt(startLane);
       runTrace = [[startLane, sim.state.x, 0]];
     }
-    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags, getSpan: worldSpan, getAhead: lookAhead, getGhosts, getTheme: () => activeTheme });
+    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags, getSpan: worldSpan, getAhead: lookAhead, getGhosts, getRivalMeta: () => sync?.getRival(), getTheme: () => activeTheme });
     else { view.reset(); view.setWorld(world, sim); }
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
     hud.setRun(sim.state, world);
@@ -223,27 +220,55 @@ async function boot() {
     onMountain: (m) => { if (m === 'k2' && !isK2Unlocked()) return; newRun({ mountain: m, ignoreUrlLane: true }); },
     k2Unlocked: () => isK2Unlocked(),
     onTheme: (t) => { applyTheme(t); },
-    checkpoint: currentCheckpoint,
     getMenuInfo,
     onWardrobe: (slot) => wardrobe.open(slot),
     onRouteMap: (slot, run) => {
       const m = run.mountain || world.mountain;
       const d = save.get();
       const bestL = m === 'k2' ? (d.bestK2 || 0) : (d.best || 0);
+      const riv = sync?.getRival();
+      const rivLane = riv ? (m === 'k2' ? riv.bestK2 : riv.best) : (m === 'everest' ? KASYM_BEST_LANE : 0);
       routeCard.show(slot, {
         mountain: m,
         theme: activeTheme,
         run: altitudeAt(run.maxLane, m),
         best: altitudeAt(Math.max(bestL, run.maxLane), m),
-        kasym: m === 'everest' ? altitudeAt(KASYM_BEST_LANE, 'everest') : null,
+        rival: rivLane > 4 ? { alt: altitudeAt(rivLane, m), color: riv?.color || '#5B8FD0' } : null,
         expedition: m === 'everest' ? botAltitude() : null,
       });
+    },
+    getRival: () => sync?.getRival(),
+    getSyncStatus: () => sync?.status(),
+    onProfile: (nextP) => {
+      save.setProfile(nextP);
+      const d = save.get();
+      if (d.mountain === 'k2' && !isK2Unlocked(d)) save.set({ mountain: 'everest' }, { silent: true });
+      player.setOutfit(d.outfit);
+      player.setCharacter(d.character);
+      applyTheme(d.theme || 'alpine');
+      newRun({ ignoreUrlLane: true });
+      sync?.reloadProfile();
     },
     onOutfit: (o) => player.setOutfit(o),
     onCharacter: (c) => player.setCharacter(c),
     onSettings: (st) => { audio.setEnabled(st.sound); audio.setMusicEnabled(st.music !== false); reducedMotion = !st.motion; },
     sfx: (n) => { audio.unlock(); audio.play(n); },
   });
+
+  sync = createSync(save, {
+    onMerged: () => {
+      const d = save.get();
+      player.setOutfit(d.outfit);
+      player.setCharacter(d.character);
+      if (d.theme && d.theme !== activeTheme) applyTheme(d.theme);
+      if (shell.screen() === 'title') shell.title();
+      else if (shell.screen() === 'settings') shell.settings();
+    },
+    onRivalUpdate: () => {
+      if (shell.screen() === 'settings') shell.settings();
+    },
+  });
+  sync.syncNow({ force: true });
 
   const wardrobe = createWardrobe({
     renderer, assetBase: './assets/voxel/', wardrobe: player.wardrobe, isUnlocked: shell.isUnlocked,
@@ -256,8 +281,8 @@ async function boot() {
 
   function startPlay(opts = {}) {
     if (mode !== 'play') {
-      const needFresh = mode === 'results' || opts.resumeCp || opts.band > 0 || world?.mountain === 'k2';
-      if (needFresh) newRun({ ...opts, ignoreUrlLane: mode === 'results' || opts.band > 0 || opts.resumeCp });
+      const needFresh = mode === 'results' || opts.band > 0 || world?.mountain === 'k2';
+      if (needFresh) newRun({ ...opts, ignoreUrlLane: mode === 'results' || opts.band > 0 });
       mode = 'play';
       document.body.classList.add('playing');
       if (world.mountain === 'k2') {
@@ -283,6 +308,8 @@ async function boot() {
       patch.bestDaily = { ...d.bestDaily, [k]: Math.max(d.bestDaily[k] || 0, s.maxLane) };
     }
     save.set(patch);
+    sync?.pushMine();
+    sync?.syncNow();
     mode = 'results'; document.body.classList.remove('playing');
     const biome = world.biomeAt(s.maxLane);
     const earned = [...runNewBadges];
@@ -294,10 +321,10 @@ async function boot() {
 
   if (params.get('cp')) {
     const d = save.get();
-    save.set({ best: Math.max(d.best, 230), bestK2: Math.max(d.bestK2 || 0, 220), settings: { ...d.settings, checkpoints: true }, checkpoints: { ...d.checkpoints, [d.mode]: { seed: d.mode === 'daily' ? dailySeed() : 'free-test', lane: 181, name: 'Лагерь II' } } });
+    save.set({ best: Math.max(d.best, 230), bestK2: Math.max(d.bestK2 || 0, 220) });
   }
   newRun();
-  if (params.get('resume')) { shell.hide(); startPlay({ resumeCp: true }); } else if (SKIP_TITLE) startPlay(); else shell.title();
+  if (SKIP_TITLE) startPlay(); else shell.title();
   // screenshot/debug hooks for shell screens
   const scr = params.get('screen');
   if (scr === 'results') {
@@ -330,7 +357,7 @@ async function boot() {
     onConfirm: () => {
       audio.unlock();
       if (shell.screen() === 'title') { shell.hide(); startPlay({ band: save.get().startCp?.[world.mountain] || 0 }); }
-      else if (shell.screen() === 'results') { shell.hide(); startPlay({ band: 0 }); }
+      else if (shell.screen() === 'results') { shell.hide(); startPlay({ band: save.get().startCp?.[world.mountain] || 0 }); }
     },
   });
 
@@ -384,31 +411,24 @@ async function boot() {
         if (e.type === 'bump' && e.prop === 'snowman') hit('snowman');
         if (e.type === 'progress' && e.lane === KASYM_BEST_LANE) hit('kasym');
         if (e.type === 'bump' && e.dir === 'right' && s.x === COLS && world.getLane(s.lane).special === 'flag_6650') hit('flag6650');
-        if (e.type === 'progress' && e.lane === 121) { const o = save.get().outfit || {}; if (['downsuit_red', 'parka_yellow'].includes(o.outer) && o.shoes === 'boots_8000' && save.get().character === 'arailym') hit('expedition'); }
+        if (e.type === 'progress' && e.lane === 121) { const o = save.get().outfit || {}; const ch = save.get().character; if (['downsuit_red', 'parka_yellow'].includes(o.outer) && o.shoes === 'boots_8000' && (ch === 'arailym' || ch === 'kasym')) hit('expedition'); }
         if (e.type === 'land') { const yl = view.yetiLane(); if (yl && Math.abs(e.lane - yl) <= 1 && e.x <= -2) hit('yeti'); }
       }
     }
   }
 
-  // sim events → checkpoint saves
+  // sim events → newly reached camps toast (camps unlock permanently via best altitude)
   function checkCheckpoints(events) {
     if (mode !== 'play' || bot) return;
     const isK2 = world.mountain === 'k2';
+    const d = save.get();
+    const prevBest = isK2 ? (d.bestK2 || 0) : (d.best || 0);
     for (const e of events) {
       if (e.type !== 'progress') continue;
       const cp = runCps.find((c) => c.lane === e.lane);
-      if (!cp) continue;
-      const d = save.get();
-      if (isK2) {
-        const old = d.checkpointsK2;
-        if (old && old.seed === runSeed && old.lane >= cp.lane) continue;
-        save.set({ checkpointsK2: { seed: runSeed, lane: cp.lane, name: cp.name, band: cp.band } });
-      } else {
-        const old = d.checkpoints?.[d.mode];
-        if (old && old.seed === runSeed && old.lane >= cp.lane) continue;
-        save.set({ checkpoints: { ...d.checkpoints, [d.mode]: { seed: runSeed, lane: cp.lane, name: cp.name, band: cp.band } } });
-      }
-      setTimeout(() => hud.toast(`Чекпоинт · ${cp.name}`, 'открыт для старта в главном меню', 2200), 1600);
+      if (!cp || runCampsNotified.has(cp.band) || prevBest >= cp.at) continue;
+      runCampsNotified.add(cp.band);
+      setTimeout(() => hud.toast(`Лагерь открыт · ${cp.name}`, 'теперь можно стартовать отсюда в меню', 2200), 1600);
       audio.play('unlock');
     }
   }

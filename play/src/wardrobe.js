@@ -2,7 +2,7 @@
 // and a bottom sheet: first pick a category, then a variant. Locked pieces can be tried on (preview) and bought.
 import * as THREE from '../vendor/three.module.min.js';
 import { createEverestBackdrop } from './everest3d.js';
-import { createPlayer, PLAYER_VOXEL } from './player.js';
+import { createPlayer, PLAYER_VOXEL, isHumanChar } from './player.js';
 import { buildVoxelGeometry, gridFromList, compositeOutfit } from './voxel.js';
 import { getPropGeometry } from './props.js';
 import { save } from './save.js';
@@ -22,20 +22,21 @@ const CATS = [
   { id: 'jewelry', label: 'Украшения', icon: '💍', none: 'Без украшений' },
 ];
 export const CHARACTERS = [
-  { id: 'arailym', name: 'Арайлым' }, { id: 'sherpa', name: 'Шерпа' }, { id: 'yak', name: 'Як' }, { id: 'dog', name: 'Пёс из лагеря' },
+  { id: 'arailym', name: 'Арайлым' }, { id: 'kasym', name: 'Касым' }, { id: 'sherpa', name: 'Шерпа' }, { id: 'yak', name: 'Як' }, { id: 'dog', name: 'Пёс из лагеря' },
 ];
 
 export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx, onOutfit, onCharacter, onClose, onBag, onEgg }) {
   const back = createEverestBackdrop();
   let preview = null, open = false, cat = 'outer';
-  const saved = () => ({ ...wardrobe.outfits.default, ...(save.get().outfit || {}) });
+  const defaultFor = (c) => (c === 'kasym' && wardrobe.outfits.kasymDefault ? wardrobe.outfits.kasymDefault : wardrobe.outfits.default);
+  const saved = (c = save.get().character || 'arailym') => ({ ...defaultFor(c), ...(save.get().outfit || {}) });
   let sel = saved(), char = save.get().character || 'arailym';
   let previewing = null; // { kind: 'item'|'char', id, slot }
   const holder = new THREE.Group(); back.scene.add(holder);
 
   async function ensurePreview() {
     if (preview) return;
-    preview = await createPlayer(assetBase, sel);
+    preview = await createPlayer(assetBase, save.get().outfit);
     holder.add(preview.root);
     preview.root.rotation.y = 0;
     applyLook();
@@ -44,9 +45,11 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     if (!preview) return;
     const c = previewing?.kind === 'char' ? previewing.id : char;
     preview.setCharacter(c);
-    const look = { ...sel };
-    if (previewing?.kind === 'item') look[previewing.slot] = previewing.id;
-    if (c === 'arailym') preview.setOutfit(look);
+    if (isHumanChar(c)) {
+      const look = { ...saved(c) };
+      if (previewing?.kind === 'item') look[previewing.slot] = previewing.id;
+      preview.setOutfit(look);
+    }
     preview.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   }
 
@@ -89,6 +92,10 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     if (id === 'arailym') {
       const grid = compositeOutfit(wardrobe.body, wardrobe.outfits, wardrobe.itemsById, { ...wardrobe.outfits.default });
       const geo = buildVoxelGeometry(grid, PLAYER_VOXEL); url = renderThumb(geo, 0.35); geo.dispose();
+    } else if (id === 'kasym') {
+      const kDef = wardrobe.outfits.kasymDefault || wardrobe.outfits.default;
+      const grid = compositeOutfit(wardrobe.bodyKasym || wardrobe.body, wardrobe.outfits, wardrobe.itemsById, { ...kDef, hair: 'none' });
+      const geo = buildVoxelGeometry(grid, PLAYER_VOXEL); url = renderThumb(geo, 0.35); geo.dispose();
     } else { const e = getPropGeometry(id); if (e) url = renderThumb(e.geometry, -0.9); }
     thumbs.set(key, url); return url;
   }
@@ -106,9 +113,10 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     const cats = slotsAvail();
     const c = cats.find((x) => x.id === cat) || cats[1];
     const isChar = c.id === 'char';
-    const clothesOff = char !== 'arailym' && !isChar;
+    const clothesOff = !isHumanChar(char) && !isChar;
+    const curSel = saved(char);
     const options = isChar ? CHARACTERS.map((x) => ({ id: x.id, name: x.name, thumb: charThumb(x.id), locked: !isUnlocked(x.id), on: (previewing?.kind === 'char' ? previewing.id : char) === x.id }))
-      : (wardrobe.outfits.slots[c.id] || []).map((id) => ({ id, name: id === 'none' ? (c.none || 'Без') : (wardrobe.itemsById.get(id)?.label_ru || id), thumb: id === 'none' ? '' : itemThumb(id), locked: !isUnlocked(id), on: (previewing?.kind === 'item' && previewing.slot === c.id ? previewing.id : sel[c.id]) === id }));
+      : (wardrobe.outfits.slots[c.id] || []).map((id) => ({ id, name: id === 'none' ? (c.none || 'Без') : (wardrobe.itemsById.get(id)?.label_ru || id), thumb: id === 'none' ? '' : itemThumb(id), locked: !isUnlocked(id), on: (previewing?.kind === 'item' && previewing.slot === c.id ? previewing.id : curSel[c.id]) === id }));
     const d = save.get();
     const pv = previewing;
     const pvName = pv ? (pv.kind === 'char' ? CHARACTERS.find((x) => x.id === pv.id)?.name : wardrobe.itemsById.get(pv.id)?.label_ru) : '';
@@ -126,9 +134,9 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
             <button data-a="bag">🎒 Рюкзак</button>
             <button data-a="cancel" class="wd-x" aria-label="Снять">✕</button>
           </div>` : ''}
-        <div class="wd-cats">${cats.map((x) => { const [o, n] = owned(x); return `<button data-cat="${x.id}" class="${x.id === c.id ? 'on' : ''} ${char !== 'arailym' && x.id !== 'char' ? 'off' : ''}"><span class="ic">${x.icon}</span><span class="lb">${x.label}</span><span class="ct">${o}/${n}</span></button>`; }).join('')}</div>
+        <div class="wd-cats">${cats.map((x) => { const [o, n] = owned(x); return `<button data-cat="${x.id}" class="${x.id === c.id ? 'on' : ''} ${!isHumanChar(char) && x.id !== 'char' ? 'off' : ''}"><span class="ic">${x.icon}</span><span class="lb">${x.label}</span><span class="ct">${o}/${n}</span></button>`; }).join('')}</div>
         <div class="wd-head"><b>${c.icon} ${c.label}</b><span>${options.length} ${options.length === 1 ? 'вариант' : options.length < 5 ? 'варианта' : 'вариантов'}</span></div>
-        ${clothesOff ? '<div class="wd-note">Одежда — для Арайлым. Выбери её во вкладке «Персонаж».</div>' : `
+        ${clothesOff ? '<div class="wd-note">Одежда — для Арайлым и Касыма. Выбери персонажа во вкладке «Персонаж».</div>' : `
         <div class="wd-grid">${options.map((o) => `<button data-opt="${o.id}" class="${o.on ? 'on' : ''} ${o.locked ? 'locked' : ''}">
             <span class="th">${o.thumb ? `<img src="${o.thumb}" alt="">` : '<span class="none">⌀</span>'}${o.locked ? '<i class="lk">🔒</i>' : ''}</span>
             <span class="nm">${o.name}</span></button>`).join('')}</div>`}
@@ -166,7 +174,7 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     const outfit = { ...(save.get().outfit || {}), [slot]: id };
     save.set({ outfit }); onOutfit?.(outfit); applyLook(); render();
   }
-  function wearChar(id) { char = id; save.set({ character: id }); onCharacter?.(id); applyLook(); render(); }
+  function wearChar(id) { char = id; sel = saved(id); save.set({ character: id }); onCharacter?.(id); applyLook(); render(); }
 
   // ---------- spin: drag with inertia, idle auto-spin, tap = little hop ----------
   let yaw = 0.35, vel = 0, dragging = false, lastX = 0, downX = 0, downY = 0, downT = 0, idle = 0, hopT = 0, dizzyT = 0;
