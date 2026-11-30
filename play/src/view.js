@@ -15,7 +15,7 @@ const GROUNDS = {
   moraine: ['#B3AAA1', '#A49A90', '#9C948C', '#C2BAB0', '#FFFBF5', '#F1EEE9'],
   snow: ['#FFFBF5', '#F6F4F2', '#EEF2F7', '#FFFFFF', '#F1EEF4'],
   ice: ['#DDEBF6', '#CFE3F3', '#E6F1F9', '#C9DEEF', '#F2F8FC'],
-  blueice: ['#CFE3F3', '#BCD6EC', '#DCEAF6', '#B6D2EA', '#E8F2FA'],
+  blueice: ['#DCE9F5', '#D0E2F2', '#E5EFF8', '#C9DDF0', '#EDF4FA'],
   deepice: ['#8CC5EA', '#79B7E2', '#9ED1F0', '#6DAAD9', '#B3DDF5'],
   obsidian: ['#525A6E', '#485064', '#5E667A', '#424A5C', '#697288'],
   granite: ['#7B8294', '#6E7587', '#8A91A3', '#62697B', '#DCE4F0'],
@@ -23,7 +23,7 @@ const GROUNDS = {
   yellowrock: ['#CDB98A', '#C2AC7B', '#D8C79C', '#FFFBF5', '#B9A274', '#F4EEE3'],
   scree: ['#9C948C', '#8C8279', '#A8A097', '#E3ECF8', '#857D76'],
   camp: ['#B9B2A8', '#AFA597', '#C9C1B4', '#FFFBF5'],
-  glass: ['#93CDF2', '#86C4EE', '#A2D6F5', '#7FBFEA', '#B0DDF7'], // glassy slide ice
+  glass: ['#66C2F0', '#58B6EA', '#78CCF4', '#4FAEE6', '#88D4F6'], // unmistakable mirror-cyan glassy slide ice
 };
 const SKIES = {
   day: ['#89BCE8', '#CBE0F5', '#F7DEE6'],

@@ -10,11 +10,23 @@ const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const isDesktop = () => window.innerWidth >= 820 && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
 export const THEMES = [
-  { id: 'alpine', label: '☀ День', title: 'Альпийский день' },
-  { id: 'after_dark', label: '🌙 Ночь', title: 'После заката (налобник и звёзды)' },
-  { id: 'alpenglow', label: '🌅 Закат', title: 'Закатный алый альпенглоу' },
-  { id: 'aurora', label: '🌌 Сияние', title: 'Ночное северное сияние' },
+  { id: 'alpine', name: 'День', label: '☀ День', title: 'Альпийский день' },
+  { id: 'after_dark', name: 'Ночь', label: '🌙 Ночь', title: 'После заката (налобник и звёзды)' },
+  { id: 'alpenglow', name: 'Закат', label: '🌅 Закат', title: 'Закатный алый альпенглоу' },
+  { id: 'aurora', name: 'Сияние', label: '🌌 Сияние', title: 'Ночное северное сияние' },
 ];
+
+// Small crisp SVG icons (currentColor) for the corner theme toggle and the voxel-stepped mountain picker.
+const THEME_ICONS = {
+  alpine: '<svg class="th-ic" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="currentColor"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>',
+  after_dark: '<svg class="th-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 2.4a7.6 7.6 0 1 0 5 12.4 6.2 6.2 0 0 1-5-12.4z" fill="currentColor"/><circle cx="15.6" cy="4.4" r="1" fill="currentColor"/></svg>',
+  alpenglow: '<svg class="th-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.4 13.4a5.6 5.6 0 0 1 11.2 0z" fill="currentColor"/><path d="M1.8 16.4h16.4M10 2.6v2.2M3.9 6.3l1.5 1.5M16.1 6.3l-1.5 1.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>',
+  aurora: '<svg class="th-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M1.8 11.6c2.6-5.2 5.4 1.6 8-2.8s5.6-3.6 8.4-1.8M1.8 16c2.6-4 5.4 1.2 8-2.2s5.6-2.8 8.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="5" cy="4" r="1.1" fill="currentColor"/><circle cx="14.6" cy="2.8" r=".9" fill="currentColor"/></svg>',
+};
+const MTN_ICONS = {
+  everest: '<svg class="mtn-ic" viewBox="0 0 40 24" aria-hidden="true"><path class="rk" d="M0 24v-4h4v-4h4v-2h4v-4h4V6h4V3h4v4h3v4h4v3h4v4h5v6z"/><path class="sn" d="M16 10V6h4V3h4v4h3v4h-3V9h-4v3h-2v-2z"/></svg>',
+  k2: '<svg class="mtn-ic" viewBox="0 0 40 24" aria-hidden="true"><path class="rk" d="M4 24v-3h4v-4h4v-4h3V9h3V4h2V1h2v3h2v5h3v4h3v4h3v4h3v3z"/><path class="sn" d="M15 13V9h3V4h2V1h2v3h2v5h3v4h-3v-2h-3v3h-3v-2z"/></svg>',
+};
 
 export const BADGES = [
   { id: 'everest_7k', name: 'Выше 7 000 м', sub: 'Эверест' },
@@ -37,7 +49,7 @@ const CHARACTERS = [
 ];
 
 export function createShell({
-  wardrobe, onStart, onMountain, onTheme, onOutfit, onCharacter, onSettings,
+  wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
   sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
@@ -65,11 +77,42 @@ export function createShell({
     return { free: now - d.lastGift >= GIFT_EVERY_MS, morning };
   }
 
+
   // ---------- title ----------
+  // No card: the controls float over the live voxel trail. Top: wordmark + mountain picker, theme icons in the corner.
+  // Bottom: K2 note, checkpoint pill (opens a camp-map popover), the Play button and a dock of secondary actions.
+  let titleBand = 0;
+  const startFromTitle = () => { sfx?.('ui'); hide(); onStart({ band: titleBand }); };
+  const cpWrap = () => root.querySelector('.cp-wrap');
+  function setCpOpen(open) {
+    const w = cpWrap(); if (!w) return;
+    w.classList.toggle('open', open);
+    w.querySelector('.cp-pill')?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const trail = w.querySelector('.cp-trail');
+      const sel = w.querySelector('.cp-row.on');
+      if (trail && sel) trail.scrollTop = Math.max(0, sel.offsetTop - trail.clientHeight + sel.offsetHeight + 24);
+    }
+  }
+  // Space starts the climb from the title (Enter is handled in main.js); Esc closes the camp map.
+  // Capture phase + stopPropagation so the same Space press does not also make her hop.
+  window.addEventListener('keydown', (e) => {
+    if (currentScreen !== 'title' || !visible()) return;
+    const open = !!root.querySelector('.cp-wrap.open');
+    if (e.code === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setCpOpen(false); return; }
+    if (e.code !== 'Space' || e.repeat) return;
+    const focused = document.activeElement;
+    if (focused && focused.tagName === 'BUTTON' && root.contains(focused) && focused.dataset.a !== 'play') return; // let Space press a focused button
+    e.preventDefault(); e.stopPropagation();
+    if (open) { setCpOpen(false); return; }
+    startFromTitle();
+  }, true);
+
   function title() {
     currentScreen = 'title';
     const d = save.get();
-    const m = d.mountain === 'k2' ? 'k2' : 'everest';
+    const k2Open = k2Unlocked ? !!k2Unlocked() : false;
+    const m = d.mountain === 'k2' && k2Open ? 'k2' : 'everest';
     const isK2 = m === 'k2';
     const bestLane = isK2 ? (d.bestK2 || 0) : (d.best || 0);
     const bot = !isK2 ? botAltitude() : null;
@@ -78,73 +121,97 @@ export function createShell({
     const info = getMenuInfo?.() || { cps: [], forecast: '' };
     const selBand = d.startCp?.[m] || 0;
     const validSel = info.cps.some((c) => c.band === selBand && c.unlocked) ? selBand : 0;
-    const chosenCp = info.cps.find((c) => c.band === validSel) || info.cps[0];
-    const startLabel = validSel > 0 && chosenCp ? `В путь · ${chosenCp.name}` : (isK2 ? 'В путь на K2' : 'В путь');
+    titleBand = validSel;
+    const chosenCp = info.cps.find((c) => c.band === validSel) || info.cps[0] || { shortName: 'База', name: 'Базовый лагерь', alt: 0 };
+    const openCount = info.cps.filter((c) => c.unlocked).length;
 
-    const cpOptions = info.cps.map((c) => {
-      const cls = c.band === validSel ? 'seg on' : c.unlocked ? 'seg' : 'seg locked';
-      const titleAttr = c.unlocked ? `${c.name} (${fmt(c.alt)} м)` : `Откроется на высоте ${fmt(c.alt)} м`;
-      return `<button type="button" class="${cls}" data-cp="${c.band}" ${c.unlocked ? '' : 'disabled'} title="${titleAttr}">
-        <b>${c.unlocked ? '' : '🔒 '}${c.shortName || c.name}</b>
-        <small>${fmt(c.alt)} м</small>
+    // camp map: highest camp on top, base at the bottom next to the pill, like the trail itself
+    const cpRows = info.cps.slice().reverse().map((c) => {
+      const on = c.band === validSel;
+      const cls = on ? 'cp-row on' : c.unlocked ? 'cp-row' : 'cp-row locked';
+      const tip = c.unlocked ? `${c.name} · ${fmt(c.alt)} м` : `Откроется, когда поднимешься до ${fmt(c.alt)} м`;
+      return `<button type="button" class="${cls}" data-cp="${c.band}" role="option" aria-selected="${on}" ${c.unlocked ? '' : 'disabled'} title="${tip}">
+        <i class="cp-node" aria-hidden="true"></i>
+        <span class="cp-name">${c.band === 0 ? (isK2 ? 'Базовый лагерь K2' : 'Базовый лагерь') : c.name}</span>
+        ${c.unlocked ? '' : '<span class="cp-lock" aria-label="закрыт">🔒</span>'}
+        <span class="cp-alt">${fmt(c.alt)} м</span>
       </button>`;
     }).join('');
 
-    const curTheme = d.theme || 'alpine';
-    const themeBtns = THEMES.map((t) =>
-      `<button type="button" data-theme="${t.id}" class="${curTheme === t.id ? 'on' : ''}" title="${t.title}">${t.label}</button>`
-    ).join('');
+    const curTheme = THEMES.some((t) => t.id === d.theme) ? d.theme : 'alpine';
+    const themeBtns = THEMES.map((t) => {
+      const on = curTheme === t.id;
+      return `<button type="button" data-theme="${t.id}" class="th-btn${on ? ' on' : ''}" role="radio" aria-checked="${on}" aria-label="${t.name}" title="${t.name} — ${t.title}">${THEME_ICONS[t.id]}<span class="th-lb">${t.name}</span></button>`;
+    }).join('');
+
+    const forecast = (info.forecast || '')
+      .replace(/^На этот забег выпали:\s*/, '')
+      .replace(/\s*\(([^)]+)\)\s*$/, ' · $1')
+      .replace(/(\d) /g, '$1\u00A0'); // keep "2 лавины" on one line
+    const k2Note = isK2 ? `<div class="k2-note t-ui" title="Скалы — укрытие от порывов · на развилках выбирай путь сам">
+        <span class="k2-roll"><b>🎲 Этот забег:</b> ${forecast || 'новые биомы и лагеря каждый раз'}</span>
+        <span class="k2-axe">⛏ ${desk ? '<kbd>Shift</kbd>/<kbd>E</kbd>' : 'кнопка'} — ледоруб</span>
+      </div>` : '';
+
+    const stats = [
+      `<span class="st-route">${isK2 ? 'Ребро Абруцци' : 'Южное седло'}</span>`,
+      `<span>Рекорд <b>${fmt(altitudeAt(bestLane, m))} м</b></span>`,
+      bot ? `<span>Экспедиция <b>${fmt(bot)} м</b></span>` : '',
+      (d.badges?.length || 0) > 0 ? `<span>Значки <b>${d.badges.length}/${BADGES.length}</b></span>` : '',
+    ].filter(Boolean).join('<i class="dot" aria-hidden="true"></i>');
 
     root.innerHTML = `
       <div class="screen title ${isK2 ? 'is-k2' : ''}">
-        <div class="title-dock">
-          <div class="title-head">
-            <div class="logo"><span>Т</span><span>р</span><span>о</span><span>п</span><span>а</span></div>
-            <div class="title-meta">
-              <div class="subtitle">${isK2 ? 'K2 (Чогори) · Ребро Абруцци · сложный маршрут' : 'Эверест · Южное седло'}</div>
-              <div class="stats-inline">
-                <span>Рекорд: <b>${fmt(altitudeAt(bestLane, m))} м</b></span>
-                ${bot ? `<span>Экспедиция: <b>${fmt(bot)} м</b></span>` : ''}
-                ${(d.badges?.length || 0) > 0 ? `<span>Значки: <b>${d.badges.length}/${BADGES.length}</b></span>` : ''}
+        <div class="t-fade top" aria-hidden="true"></div>
+        <div class="t-fade bottom" aria-hidden="true"></div>
+
+        <header class="t-top">
+          <div class="logo t-ui" title="Тропа"><span>Т</span><span>р</span><span>о</span><span>п</span><span>а</span></div>
+          <div class="mtn-pick t-ui" role="tablist" aria-label="Выбор горы">
+            <button type="button" data-m="everest" class="mtn${!isK2 ? ' on' : ''}" role="tab" aria-selected="${!isK2}">
+              ${MTN_ICONS.everest}<span class="mtn-txt"><b>Эверест</b><small>8 848 м</small></span>
+            </button>
+            <button type="button" data-m="k2" class="mtn${isK2 ? ' on' : ''}${k2Open ? '' : ' locked'}" role="tab" aria-selected="${isK2}" aria-disabled="${!k2Open}" title="${k2Open ? 'K2 · 8 611 м · сложный маршрут' : 'Откроется после покорения вершины Эвереста (8 848 м)'}">
+              ${MTN_ICONS.k2}<span class="mtn-txt"><b>K2 ${k2Open ? '<em>сложный</em>' : '<em>🔒 8 848 м</em>'}</b><small>${k2Open ? '8 611 м' : 'покори Эверест'}</small></span>
+            </button>
+          </div>
+          <div class="mtn-lock-note t-ui" id="mtn-lock-note" aria-live="polite"></div>
+          <div class="stats-inline t-ui">${stats}</div>
+          <div class="t-themes t-ui" role="radiogroup" aria-label="Тема оформления">${themeBtns}</div>
+        </header>
+
+        <footer class="t-bottom">
+          ${k2Note}
+          <div class="t-start t-ui">
+            <div class="cp-wrap">
+              <button type="button" class="cp-pill" aria-haspopup="listbox" aria-expanded="false" title="Откуда стартовать">
+                <span class="cp-pin" aria-hidden="true">⛺</span>
+                <span class="cp-pill-txt">Старт: <b>${chosenCp.shortName || chosenCp.name}</b> · ${fmt(chosenCp.alt)} м</span>
+                <span class="cp-count">${openCount}/${info.cps.length}</span>
+                <span class="chev" aria-hidden="true"></span>
+              </button>
+              <div class="cp-pop" role="listbox" aria-label="Старт с лагеря">
+                <div class="cp-pop-head"><b>Откуда стартуем?</b><small>Лагеря открываются, когда до них дойдёшь</small></div>
+                <div class="cp-trail">${cpRows}</div>
               </div>
             </div>
-            <div class="segmented theme-switch" role="radiogroup" aria-label="Тема оформления">${themeBtns}</div>
+            <button type="button" data-a="play" class="play-btn">
+              <span class="play-ic" aria-hidden="true"></span>
+              <span>${isK2 ? 'В путь на K2' : 'В путь'}</span>
+              ${desk ? '<kbd>Пробел</kbd>' : ''}
+            </button>
           </div>
-
-          <div class="segmented mtn-switch" role="tablist" aria-label="Выбор горы">
-            <button type="button" data-m="everest" class="${!isK2 ? 'on' : ''}">Эверест · 8 848 м</button>
-            <button type="button" data-m="k2" class="${isK2 ? 'on' : ''}">K2 · 8 611 м · сложный</button>
-          </div>
-
-          ${isK2 ? `<div class="k2-guide">
-            <div class="k2-forecast">${info.forecast || 'Новый маршрут, случайные биомы и лагеря каждый забег'}</div>
-            <div class="k2-tips">
-              <span><b>⛏ Ледоруб (${desk ? 'Shift / E' : 'кнопка'})</b> — тормозит лёд и держит ветер</span>
-              <span><b>🪨 Скалы</b> — укрытие от порывов</span>
-              <span><b>↗ Развилки</b> — выбирай путь сам</span>
-            </div>
-          </div>` : ''}
-
-          <div class="cp-picker-wrap">
-            <div class="cp-label">Старт с чекпоинта <small>(открываются по мере подъёма)</small></div>
-            <div class="cp-picker">${cpOptions}</div>
-          </div>
-
-          <div class="title-actions">
-            <button type="button" data-a="play" class="primary start-btn">${startLabel}${desk ? ' <kbd>Пробел</kbd>' : ''}</button>
-            <div class="title-buttons">
-              <button type="button" data-a="tent">🧥 Гардероб</button>
-              <button type="button" data-a="bag">🎒 Рюкзак <i>${d.tokens}</i></button>
-              ${g.free || g.morning ? `<button type="button" data-a="gift" class="gift">🎁 Подарок</button>` : ''}
-              ${!isK2 ? `<button type="button" data-a="mode" class="mode-btn">${d.mode === 'daily' ? 'Маршрут дня' : 'Свободный'}</button>` : ''}
-              <button type="button" data-a="settings" aria-label="Настройки" title="Настройки">⚙</button>
-            </div>
-          </div>
-
+          <nav class="t-dock t-ui" aria-label="Меню">
+            <button type="button" data-a="tent" class="dock-btn"><span class="ic">🧥</span><span class="lb">Гардероб</span></button>
+            <button type="button" data-a="bag" class="dock-btn"><span class="ic">🎒<i class="cnt">${d.tokens}</i></span><span class="lb">Рюкзак</span></button>
+            ${g.free || g.morning ? '<button type="button" data-a="gift" class="dock-btn gift"><span class="ic">🎁</span><span class="lb">Подарок</span></button>' : ''}
+            ${!isK2 ? `<button type="button" data-a="mode" class="dock-btn mode-btn" title="Переключить: маршрут дня или свободный"><span class="ic">${d.mode === 'daily' ? '📅' : '🧭'}</span><span class="lb">${d.mode === 'daily' ? 'Маршрут дня' : 'Свободный'}</span></button>` : ''}
+            <button type="button" data-a="settings" class="dock-btn"><span class="ic ic-gear">⚙</span><span class="lb">Настройки</span></button>
+          </nav>
           <div class="hint">${desk
-            ? (isK2 ? 'WASD или стрелки — ход · Shift / E — ледоруб · Esc — пауза' : 'WASD или стрелки — ход · Пробел — старт · Esc — пауза')
+            ? 'WASD или стрелки — ход · Пробел — старт · Esc — пауза'
             : 'Тап — шаг вперёд · свайп — в сторону или назад'}</div>
-        </div>
+        </footer>
       </div>`;
     root.className = 'on';
     root.querySelector('.title').addEventListener('click', (e) => {
@@ -158,21 +225,43 @@ export function createShell({
       }
       const mBtn = e.target.closest('button[data-m]');
       if (mBtn) {
-        e.stopPropagation(); sfx?.('ui');
+        e.stopPropagation();
         const nextM = mBtn.dataset.m;
+        if (nextM === 'k2' && !k2Open) {
+          sfx?.('bump');
+          const note = root.querySelector('#mtn-lock-note');
+          if (note) {
+            note.textContent = '🔒 K2 откроется после вершины Эвереста (8 848 м)';
+            note.classList.add('on');
+            clearTimeout(note._t);
+            note._t = setTimeout(() => note.classList.remove('on'), 3200);
+          }
+          return;
+        }
+        sfx?.('ui');
         if (nextM !== save.get().mountain) { save.set({ mountain: nextM }); onMountain?.(nextM); }
         title();
         return;
       }
-      const cpBtn = e.target.closest('button[data-cp]');
-      if (cpBtn && !cpBtn.disabled) {
+      if (e.target.closest('.cp-pill')) {
         e.stopPropagation(); sfx?.('ui');
+        setCpOpen(!cpWrap().classList.contains('open'));
+        return;
+      }
+      const cpBtn = e.target.closest('button[data-cp]');
+      if (cpBtn) {
+        e.stopPropagation();
+        if (cpBtn.disabled) return;
+        sfx?.('ui');
         const band = parseInt(cpBtn.dataset.cp, 10) || 0;
         const cur = save.get();
         save.set({ startCp: { ...(cur.startCp || {}), [m]: band } });
         title();
         return;
       }
+      if (e.target.closest('.cp-pop')) { e.stopPropagation(); return; }
+      // an open camp map closes on any outside click instead of starting the climb
+      if (cpWrap()?.classList.contains('open')) { e.stopPropagation(); setCpOpen(false); return; }
       const a = e.target.closest('button')?.dataset.a;
       if (e.target.closest('.logo')) {
         // Easter egg: tap the logo five times quickly
@@ -182,7 +271,7 @@ export function createShell({
         if (logoTaps >= 5) { logoTaps = 0; logo.classList.add('love'); onEgg?.('logo'); } else sfx?.('ui');
         return;
       }
-      if (a === 'play') { e.stopPropagation(); sfx?.('ui'); hide(); onStart({ band: validSel }); return; }
+      if (a === 'play') { e.stopPropagation(); startFromTitle(); return; }
       if (a) {
         e.stopPropagation(); sfx?.('ui');
         if (a === 'tent') tent();
@@ -192,8 +281,8 @@ export function createShell({
         if (a === 'mode') { save.set({ mode: save.get().mode === 'daily' ? 'free' : 'daily' }); onMountain?.(m); title(); }
         return;
       }
-      // Clicking open canvas backdrop above the dock starts the climb
-      if (!e.target.closest('.title-dock')) { hide(); onStart({ band: validSel }); }
+      // Clicking the open trail (anywhere outside the controls) starts the climb
+      if (!e.target.closest('.t-ui')) { e.stopPropagation(); hide(); onStart({ band: titleBand }); }
     });
   }
 
@@ -210,13 +299,18 @@ export function createShell({
     const biome = run.biome || biomeAt(run.maxLane, m);
     const desk = isDesktop();
     const newBadgesHtml = run.newBadges?.length
-      ? `<div class="new-badges">${run.newBadges.map((b) => `<span>🏅 ${b.name}</span>`).join('')}</div>` : '';
+      ? `<div class="new-badges">${run.newBadges.map((b) => `<span title="${b.sub || ''}"><i aria-hidden="true">🏅</i>${b.name}</span>`).join('')}</div>` : '';
+    const stamps = [
+      isBest ? '<div class="stamp">Новый рекорд!</div>' : '',
+      run.summited ? `<div class="stamp summit">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</div>` : '',
+    ].join('');
 
     root.innerHTML = `
       <div class="screen results ${isK2 ? 'is-k2' : ''}">
         <div class="card results-card">
           <div class="results-map-col">
             <div class="route">
+              <div class="route-tag">${MTN_ICONS[isK2 ? 'k2' : 'everest']}<span>${isK2 ? 'K2 · Ребро Абруцци' : 'Эверест · Южное седло'}</span></div>
               <div class="route-slot"></div>
               <div class="route-bar">
                 <div class="route-legend">
@@ -225,30 +319,32 @@ export function createShell({
                   ${!isK2 ? '<span><i style="background:#5B8FD0"></i>Касым</span>' : ''}
                   ${!isK2 && botAltitude() ? '<span><i style="background:#E9C24F"></i>Экспедиция</span>' : ''}
                 </div>
-                <span class="route-drag-hint">${desk ? 'Потяни мышкой, чтобы покрутить гору' : 'Проведи пальцем по горе'}</span>
+                <span class="route-drag-hint">${desk ? '↻ Потяни мышкой, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span>
               </div>
             </div>
           </div>
           <div class="results-info-col">
             <div class="card-top">
-              <div class="cause">${deathLine(run.cause)}</div>
-              ${isBest ? '<div class="badge">Новый рекорд!</div>' : ''}
-              ${run.summited ? `<div class="badge summit">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</div>` : ''}
+              <div class="journal-label">Журнал экспедиции</div>
+              ${stamps ? `<div class="stamps">${stamps}</div>` : ''}
             </div>
-            <div class="card-alt">${fmt(alt)} <small>м</small></div>
-            <div class="card-place">${isK2 ? 'K2 · ' : ''}${biome.name}</div>
+            <div class="cause">${deathLine(run.cause)}</div>
+            <div class="card-alt">${fmt(alt)}<small>м</small></div>
+            <div class="card-place"><i aria-hidden="true">📍</i>${isK2 ? 'K2 · ' : ''}${biome.name}</div>
             ${newBadgesHtml}
             <div class="card-rows">
-              <div class="card-row"><span>Рекорд (${isK2 ? 'K2' : 'Эверест'})</span><b>${fmt(altitudeAt(bestLane, m))} м</b></div>
+              <div class="card-row"><span>Рекорд · ${isK2 ? 'K2' : 'Эверест'}</span><b>${fmt(altitudeAt(bestLane, m))} м</b></div>
               <div class="card-row"><span>Флажки</span><b>+${run.tokens}</b></div>
               ${run.litter ? `<div class="card-row"><span>Чистая гора</span><b>+${run.litter}</b></div>` : ''}
             </div>
-            <div class="fact">${factFor(biome.id, run.maxLane)}</div>
+            <div class="fact"><span class="fact-lb">Заметка с тропы</span>${factFor(biome.id, run.maxLane)}</div>
             <div class="results-buttons">
-              <button type="button" data-a="again" class="primary">${isK2 ? 'Новый забег на K2' : 'Ещё раз'}${desk ? ' <kbd>↵</kbd>' : ''}</button>
-              ${cp ? `<button type="button" data-a="cp">▶ С чекпоинта: ${cp.name}</button>` : ''}
-              <button type="button" data-a="tent">🧥 Гардероб</button>
-              <button type="button" data-a="home">Меню и выбор лагеря</button>
+              <button type="button" data-a="again" class="primary again-btn">${isK2 ? 'Новый забег на K2' : 'Ещё раз'}${desk ? ' <kbd>↵</kbd>' : ''}</button>
+              <div class="results-sec">
+                ${cp ? `<button type="button" data-a="cp" title="С чекпоинта: ${cp.name}">▶ ${cp.name}</button>` : ''}
+                <button type="button" data-a="tent">🧥 Гардероб</button>
+                <button type="button" data-a="home" title="Меню и выбор лагеря">⛺ Меню</button>
+              </div>
             </div>
           </div>
         </div>

@@ -353,9 +353,13 @@ export function createWorld(seed, opts = {}) {
     let [type] = weightedPick(rng, recipe);
     // Runs of the same moving type read like real traffic ("roads").
     if (DEADLY.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
-    // ice fields: 2–3 glassy rows in a row
+    // ice fields: always 2–3 glassy rows in a row (never leave a 1-row orphan right before a forced lane like 6 650 m or a camp)
+    const nextForced = worldBiomeAt(lane + 1).camp || (!isK2 && lane + 1 === FLAG_6650_LANE) || (!summitOpen && lane + 1 > GATE_LANE)
+      || avalancheLanes.includes(lane + 1) || queueLanes.has(lane + 1) || queueGaps.has(lane + 1)
+      || (isK2 && (k2.cpForced.has(lane + 1) || k2.cacheLanes.has(lane + 1) || k2.forks.some((f) => f.lane === lane + 1)));
     let iceRun = 0; for (const p of [prev1, prev2, prev3]) { if (p === 'slide') iceRun++; else break; }
-    if (iceRun === 1) type = 'slide';
+    if (iceRun === 0 && type === 'slide' && nextForced) type = (biome.id === 'lhotse' || isK2) ? 'rope' : 'safe';
+    else if (iceRun === 1) type = 'slide';
     else if (iceRun >= 2) { if (iceRun === 2 && rng.chance(0.4)) type = 'slide'; else if (type === 'slide') type = (biome.id === 'lhotse' || isK2) ? 'rope' : 'safe'; }
     // the avalanche run-out: no crevasses, seracs or chutes to wait for while it chases you
     for (const av of avalancheLanes) {

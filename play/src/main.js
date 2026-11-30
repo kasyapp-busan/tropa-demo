@@ -2,7 +2,7 @@
 import { createScene } from './scene.js';
 import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
-import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, COLS } from './world.js';
+import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SUMMIT_LANE, COLS } from './world.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { createSim } from './sim.js';
 import { createView, SIGNS } from './view.js';
@@ -32,8 +32,15 @@ const pf = { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 };
 function showError(msg) { const el = document.getElementById('error'); el.textContent = msg; el.style.display = 'block'; }
 
 async function boot() {
-  if (params.get('mountain') === 'k2' || params.get('mountain') === 'everest') {
-    save.set({ mountain: params.get('mountain') });
+  const isK2Unlocked = (d = save.get()) =>
+    (d.best || 0) >= SUMMIT_LANE || (d.badges || []).includes('everest_summit') || params.get('unlockk2') === '1';
+
+  if (params.get('mountain') === 'everest') {
+    save.set({ mountain: 'everest' });
+  } else if (params.get('mountain') === 'k2' && isK2Unlocked()) {
+    save.set({ mountain: 'k2' });
+  } else if (save.get().mountain === 'k2' && !isK2Unlocked()) {
+    save.set({ mountain: 'everest' });
   }
   if (['alpine', 'after_dark', 'alpenglow', 'aurora'].includes(params.get('theme'))) {
     save.set({ theme: params.get('theme') });
@@ -213,7 +220,8 @@ async function boot() {
     onEgg: (id) => { audio.unlock(); eggs.found(id); view.egg(id); },
     wardrobe: player.wardrobe,
     onStart: (opts) => { audio.unlock(); startPlay(opts || {}); },
-    onMountain: (m) => { newRun({ mountain: m, ignoreUrlLane: true }); },
+    onMountain: (m) => { if (m === 'k2' && !isK2Unlocked()) return; newRun({ mountain: m, ignoreUrlLane: true }); },
+    k2Unlocked: () => isK2Unlocked(),
     onTheme: (t) => { applyTheme(t); },
     checkpoint: currentCheckpoint,
     getMenuInfo,
@@ -360,7 +368,10 @@ async function boot() {
           }
         }
       }
-      if (e.type === 'summit') awardBadge(isK2 ? 'k2_summit' : 'everest_summit');
+      if (e.type === 'summit') {
+        awardBadge(isK2 ? 'k2_summit' : 'everest_summit');
+        if (!isK2) setTimeout(() => hud.toast('Открыта гора K2!', '8 611 м · сложный маршрут ждёт в меню', 3400), 2200);
+      }
       if (e.type === 'avalanche_end') {
         awardBadge('avalanche_hero');
         if (isK2) { audio.play('radio'); hud.radio('Чисто ушла от лавины! +5 флажков.', 3000); }

@@ -1,10 +1,10 @@
 // Voxel Mount Everest & K2 massifs: procedural ridged-multifractal heightmaps → voxel shell → greedy mesh (one draw call).
-// Used twice: the fast wardrobe backdrop and the museum-grade 192×148×96 progress map (with valley clouds, plume, camps & route ribbon).
+// Used twice: the fast wardrobe backdrop and the museum-grade 260×200×124 progress diorama (with voxel clouds, fog, snow, plume, camps & route ribbon).
 import * as THREE from '../vendor/three.module.min.js';
 import { buildVoxelGeometry } from './voxel.js';
 
 export const MAP_W = 104, MAP_D = 80, MAP_H = 48;         // fast wardrobe backdrop dims
-export const HI_W = 192, HI_D = 148, HI_H = 96;           // high-detail progress report sculpture dims
+export const HI_W = 260, HI_D = 200, HI_H = 124;          // ultra-high-res crisp voxel progress sculpture dims
 
 const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
 const smooth = (x, y) => { // value noise
@@ -63,6 +63,9 @@ export function heightAt(u, v) {
     const teeth = 0.82 + 0.18 * Math.pow(Math.abs(Math.sin(u * 38 + 0.6)), 0.7);
     h = Math.max(h, 0.68 * Math.pow(1 - nup / 0.135, 1.12) * teeth);
   }
+  // Gentle rolling glacial foothills & talus apron so the lower base sweeps organically out of the massif (no flat shelf)
+  const apron = 0.035 + smooth(u * 5.2 + 1.3, v * 5.2 + 2.1) * 0.068 + smooth(u * 11.5, v * 11.5) * 0.028;
+  h = Math.max(h, apron * (0.45 + 0.55 * Math.max(0, 1 - Math.hypot(u - 0.52, v - 0.52) * 1.15)));
   // Ridged alpine relief (stronger on mid/upper rock walls, softer in valleys)
   const relief = ridged(u * 7.5, v * 7.5, 4);
   const flutes = (ridged(u * 22, v * 22, 3) - 0.35) * 0.032;
@@ -108,6 +111,9 @@ export function k2HeightAt(u, v) {
   const sh = Math.hypot((u - 0.59) * 1.18, (v - 0.47) * 1.32);
   if (sh < 0.13) h = Math.max(h, 0.73 * Math.pow(1 - sh / 0.13, 0.65));
 
+  // Sweeping Karakoram talus foothills & moraine ridges so the base integrates seamlessly into the pyramid
+  const apron = 0.035 + smooth(u * 5.5 + 3.1, v * 5.5 + 0.8) * 0.072 + smooth(u * 12, v * 12) * 0.028;
+  h = Math.max(h, apron * (0.45 + 0.55 * Math.max(0, 1 - Math.hypot(u - 0.50, v - 0.52) * 1.15)));
   // Deep Karakoram rock couloirs & fluted snow ribs
   const relief = ridged(u * 8.0, v * 8.0, 4);
   const flutes = (ridged(u * 25, v * 25, 3) - 0.35) * 0.036;
@@ -272,7 +278,16 @@ function makePlume(origin) {
   const mat = new THREE.PointsMaterial({ size: 4.5, vertexColors: true, transparent: true, depthWrite: false, sizeAttenuation: true });
   const pts = new THREE.Points(geo, mat);
   const spawn = (i) => { pos[i * 3] = origin.x + Math.random(); pos[i * 3 + 1] = origin.y + Math.random() * 1.5; pos[i * 3 + 2] = origin.z + (Math.random() - 0.5) * 2; vel[i * 3] = 5 + Math.random() * 6; vel[i * 3 + 1] = 0.4 + Math.random() * 1.2; vel[i * 3 + 2] = (Math.random() - 0.5) * 1.5; life[i] = 0; };
-  for (let i = 0; i < N; i++) { spawn(i); life[i] = Math.random() * 4; }
+  for (let i = 0; i < N; i++) {
+    spawn(i);
+    const t0 = Math.random() * 4;
+    life[i] = t0;
+    pos[i * 3] += vel[i * 3] * t0;
+    pos[i * 3 + 1] += vel[i * 3 + 1] * t0;
+    pos[i * 3 + 2] += vel[i * 3 + 2] * t0;
+    const a = Math.max(0, Math.min(1, t0 * 2)) * Math.max(0, 1 - t0 / 4) * 0.72;
+    col[i * 4] = 1; col[i * 4 + 1] = 1; col[i * 4 + 2] = 1; col[i * 4 + 3] = a;
+  }
   function update(dt) {
     for (let i = 0; i < N; i++) {
       life[i] += dt; if (life[i] > 4) spawn(i);
@@ -401,46 +416,343 @@ export function createEverestBackdrop() {
   return { scene, camera, resize, update, starState, key };
 }
 
+// Ultra-high-resolution crisp voxel massif (260×200×124 micro-voxels, zero string-key Map, greedy-merged, 1 draw call).
+// Gives MagicaVoxel-grade razor stepped arêtes, voxel crevice AO, fluted ice, Yellow Band & Black Pyramid at 60/120fps.
+const _ultraCache = new Map();
+const PALETTE = [
+  '#FFFFFF', '#F7FAFE', '#EEF4FA', '#D8E3F2', '#FFF6EE', // 0..4 snow (bright, pure, soft, shade, warm)
+  '#6C7994', '#5F6C8A', '#53607E', '#7A869F', '#434E6B', // 5..9 Everest granite/slate rock
+  '#3C455C', '#31394F', '#4A546E', '#2A3145', '#22283A', '#56617B', // 10..15 K2 obsidian & Karakoram granite
+  '#D4B16A', '#C39F59', '#E0C27E',                       // 16..18 Everest ochre Yellow Band
+  '#CFE4F5', '#B0D2EC', '#E0EFFB',                       // 19..21 glacier surface ice
+  '#74B5E3', '#569CD2', '#99CBEF',                       // 22..24 deep turquoise crevasse/serac/Lhotse ice
+  '#8B93A1', '#7E8696', '#9CA4B2', '#707888',            // 25..28 cool frost-dusted alpine scree & talus stone
+];
+const PAL_RGB = PALETTE.map((hex) => {
+  const c = new THREE.Color(hex);
+  return [c.r, c.g, c.b];
+});
+
+function ultraVoxelMassifGeometry(mountain = 'everest') {
+  if (_ultraCache.has(mountain)) return _ultraCache.get(mountain);
+  const isK2 = mountain === 'k2';
+  const hFn = isK2 ? k2HeightAt : heightAt;
+  const W = HI_W, D = HI_D, HMAX = HI_H;
+  const sX = MAP_W / W, sY = MAP_H / HMAX, sZ = MAP_D / D;
+  const offX = -MAP_W * 0.5, offZ = -MAP_D * 0.5;
+
+  // 1. Sample integer voxel heights with micro-couloir crispness & oval edge skirt
+  const H = new Int16Array(W * D);
+  for (let z = 0; z < D; z++) {
+    const v = z / (D - 1);
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1);
+      const eu = (u - 0.508) / 0.535, ev = (v - 0.515) / 0.535;
+      if (eu * eu + ev * ev > 1 + (smooth(u * 18, v * 18) - 0.5) * 0.22) continue;
+      const base = hFn(u, v);
+      const micro = (ridged(u * 40, v * 40, 3) - 0.34) * (0.01 + base * 0.02);
+      H[x + z * W] = Math.max(1, Math.min(HMAX, Math.round((base + micro) * HMAX)));
+    }
+  }
+  const hAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= D) ? 0 : H[x + z * W];
+
+  // Helper: pick palette index for voxel (x, y, z) on top or exposed vertical cliff
+  const steepThr = Math.max(2, Math.round(HMAX / 30)); // ~4 voxels per step
+  function pickColor(x, y, z, h, slope, top, u, v, onIce, lhotseIce, genevaSpur) {
+    const yn = y / HMAX;
+    const r = hash(x * 3 + y, z * 7 - y);
+    const patch = smooth(u * 22 + yn * 5, v * 22);
+    const drift = smooth(u * 11 + 4.2, v * 11 - 2.7);
+    const strata = smooth(u * 24 + v * 12, yn * 40);
+    // Soft feathered lower foothill apron: wind-swept snow drifts & cool alpine scree blend naturally into the flanks
+    const screeLine = 0.085 + (drift - 0.5) * 0.07 + (patch - 0.5) * 0.035;
+    if (yn < screeLine && !onIce) {
+      if (top && (drift > 0.44 || patch > 0.56)) return drift > 0.68 ? 1 : (patch > 0.5 ? 2 : 3);
+      if (!top && y >= h - 2 && drift > 0.52) return 3;
+      return 25 + Math.floor(r * 4);
+    }
+    if (onIce && yn < 0.44) {
+      if (top) return patch > 0.56 ? 1 : 19 + Math.floor(r * 3);
+      return 22 + Math.floor(r * 3);
+    }
+    if (isK2 && yn > 0.785 && yn < 0.875 && u > 0.47 && u < 0.60) {
+      return top ? 24 : (r < 0.5 ? 22 : 23); // K2 Bottleneck glowing turquoise serac cliff
+    }
+    if (!isK2 && !top && yn > 0.678 && yn < 0.752 && u > 0.34 && u < 0.76) {
+      return 16 + Math.floor(r * 3); // Everest golden-ochre Yellow Band
+    }
+    if (genevaSpur && !top && yn > 0.59 && yn < 0.70) return 9; // Geneva Spur dark rock buttress
+    if (isK2 && yn > 0.36 && yn < 0.72 && slope >= steepThr - 1 && (patch < 0.56 || !top)) {
+      return strata < 0.38 ? 14 : strata > 0.78 ? 15 : 10 + Math.floor(r * 4); // K2 Black Pyramid dramatic obsidian-granite cliffs
+    }
+    if (lhotseIce && !top && slope >= steepThr - 1 && patch > 0.28) {
+      return 22 + Math.floor(r * 3); // Lhotse Face fluted blue ice
+    }
+    const snowCut = (isK2 ? steepThr - 1 : steepThr + 1) + (yn > 0.74 ? 1 : 0) + (patch > 0.52 ? 1 : 0);
+    const snowyColumn = slope <= snowCut || yn > 0.90;
+    if (top && snowyColumn) {
+      return (yn > 0.80 && patch > 0.48) ? 4 : patch < 0.26 ? 3 : Math.floor(r * 3);
+    }
+    if (!top && snowyColumn && y >= h - Math.min(4, Math.max(2, slope))) {
+      return (y === h - 1 && patch > 0.42) ? 2 : 3; // thick continuous snow drape over stepped slopes (no zebra striping)
+    }
+    return isK2
+      ? (strata < 0.34 ? 14 : strata > 0.76 ? 15 : 10 + Math.floor(r * 4))
+      : (patch < 0.28 ? 9 : 5 + Math.floor(r * 4));
+  }
+
+  const pos = [], norm = [], col = [], idx = [];
+  let vc = 0;
+  function pushQuad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, nx, ny, nz, cIdx, shade) {
+    const rgb = PAL_RGB[cIdx];
+    const r = Math.min(1, rgb[0] * shade), g = Math.min(1, rgb[1] * shade), b = Math.min(1, rgb[2] * shade);
+    pos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3);
+    norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    col.push(r, g, b, r, g, b, r, g, b, r, g, b);
+    idx.push(vc, vc + 1, vc + 2, vc, vc + 2, vc + 3);
+    vc += 4;
+  }
+
+  // Per-row scratch buffers for greedy merging of top faces along X
+  const rowCol = new Int16Array(W);
+  const rowAO = new Uint8Array(W);
+
+  for (let z = 0; z < D; z++) {
+    const v = z / (D - 1);
+    const wz0 = offZ + z * sZ, wz1 = wz0 + sZ;
+
+    // Pass A: compute top color & voxel crevice AO for this Z row, plus emit greedy-merged vertical cliff faces
+    for (let x = 0; x < W; x++) {
+      const h = H[x + z * W];
+      if (!h) { rowCol[x] = -1; continue; }
+      const hL = hAt(x - 1, z), hR = hAt(x + 1, z), hU = hAt(x, z - 1), hD = hAt(x, z + 1);
+      const minN = Math.min(hL, hR, hU, hD);
+      const slope = h - minN;
+      const u = x / (W - 1);
+      const onIce = isK2
+        ? (segDist(u, v, 0.38, 0.98, 0.79, 0.84) < 0.088 || (u > 0.47 && u < 0.59 && v > 0.37 && v < 0.45 && h / HMAX > 0.76))
+        : (segDist(u, v, 0.27, 0.98, 0.33, 0.60) < 0.072 || segDist(u, v, 0.30, 0.56, 0.74, 0.52) < 0.058);
+      const lhotseIce = !isK2 && u > 0.62 && u < 0.85 && v > 0.43 && v < 0.60;
+      const genevaSpur = !isK2 && u > 0.63 && u < 0.73 && v > 0.40 && v < 0.47;
+
+      rowCol[x] = pickColor(x, h - 1, z, h, slope, true, u, v, onIce, lhotseIce, genevaSpur);
+      // Quantized voxel crevice AO (0..4 higher neighbors subtly deepen valleys & gullies!)
+      const higher = (hL > h ? 1 : 0) + (hR > h ? 1 : 0) + (hU > h ? 1 : 0) + (hD > h ? 1 : 0);
+      rowAO[x] = higher;
+
+      const wx0 = offX + x * sX, wx1 = wx0 + sX;
+      // Helper to emit vertical runs of matching color on an exposed cliff face
+      const emitSide = (yStart, sideType) => {
+        let y = yStart;
+        while (y < h) {
+          const c0 = pickColor(x, y, z, h, slope, false, u, v, onIce, lhotseIce, genevaSpur);
+          let yEnd = y + 1;
+          while (yEnd < h && pickColor(x, yEnd, z, h, slope, false, u, v, onIce, lhotseIce, genevaSpur) === c0) yEnd++;
+          const wy0 = y * sY, wy1 = yEnd * sY;
+          const baseShade = sideType === 0 ? 0.96 : sideType === 1 ? 0.91 : sideType === 2 ? 1.00 : 0.94;
+          const depthAO = 0.88 + 0.12 * Math.min(1, ((y + yEnd) * 0.5) / Math.max(1, h));
+          const sh = baseShade * depthAO;
+          if (sideType === 0) pushQuad(wx1, wy0, wz1, wx1, wy0, wz0, wx1, wy1, wz0, wx1, wy1, wz1, 1, 0, 0, c0, sh);       // +X
+          else if (sideType === 1) pushQuad(wx0, wy0, wz0, wx0, wy0, wz1, wx0, wy1, wz1, wx0, wy1, wz0, -1, 0, 0, c0, sh); // -X
+          else if (sideType === 2) pushQuad(wx0, wy0, wz1, wx1, wy0, wz1, wx1, wy1, wz1, wx0, wy1, wz1, 0, 0, 1, c0, sh);  // +Z
+          else pushQuad(wx1, wy0, wz0, wx0, wy0, wz0, wx0, wy1, wz0, wx1, wy1, wz0, 0, 0, -1, c0, sh);                     // -Z
+          y = yEnd;
+        }
+      };
+      if (h > hR) emitSide(hR, 0);
+      if (h > hL) emitSide(hL, 1);
+      if (h > hD) emitSide(hD, 2);
+      if (h > hU) emitSide(hU, 3);
+    }
+
+    // Pass B: greedy-merge adjacent top faces along X with matching (height, color, AO)
+    let x = 0;
+    while (x < W) {
+      const c0 = rowCol[x];
+      if (c0 < 0) { x++; continue; }
+      const h0 = H[x + z * W], ao0 = rowAO[x];
+      let xEnd = x + 1;
+      while (xEnd < W && rowCol[xEnd] === c0 && H[xEnd + z * W] === h0 && rowAO[xEnd] === ao0) xEnd++;
+      const wx0 = offX + x * sX, wx1 = offX + xEnd * sX, wy = h0 * sY;
+      const topShade = 1.05 * (1 - ao0 * 0.045);
+      pushQuad(wx0, wy, wz1, wx1, wy, wz1, wx1, wy, wz0, wx0, wy, wz0, 0, 1, 0, c0, topShade);
+      x = xEnd;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.userData.shared = true;
+  _ultraCache.set(mountain, geo);
+  return geo;
+}
+
+// Soft circular sprite texture for twinkling camp lanterns, headlamps & glowing marker halo
+let _softTex = null;
+function softParticleTex() {
+  if (_softTex) return _softTex;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const cx = cv.getContext('2d');
+  const g = cx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.42, 'rgba(255,255,255,0.62)');
+  g.addColorStop(0.75, 'rgba(255,255,255,0.16)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  cx.fillStyle = g; cx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  return (_softTex = tex);
+}
+
+// Crisp voxel-cluster drifting clouds (matches the voxel aesthetic with multi-puff depth & per-theme tinting!)
+function makeVoxelClouds(count, area, yRange, scaleRange = [1.5, 3.6], rng = Math.random) {
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const per = 10;
+  const mat = new THREE.MeshLambertMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.72, depthWrite: false });
+  const mesh = new THREE.InstancedMesh(geo, mat, count * per);
+  const clouds = [];
+  const m = new THREE.Matrix4();
+  for (let i = 0; i < count; i++) {
+    const c = {
+      x: (rng() - 0.5) * area.w,
+      y: yRange[0] + rng() * (yRange[1] - yRange[0]),
+      z: area.z0 + rng() * area.d,
+      speed: 0.75 + rng() * 1.15,
+      ph: rng() * Math.PI * 2,
+      parts: [],
+    };
+    for (let k = 0; k < per; k++) {
+      const s = scaleRange[0] + rng() * (scaleRange[1] - scaleRange[0]);
+      c.parts.push([(rng() - 0.5) * 11, (rng() - 0.35) * 2.0, (rng() - 0.5) * 5.5, s * (1.2 + rng() * 0.6), s * (0.42 + rng() * 0.22), s * (0.85 + rng() * 0.45)]);
+    }
+    clouds.push(c);
+  }
+  let tt = 0;
+  function update(dt) {
+    tt += dt;
+    let idx = 0;
+    for (const c of clouds) {
+      c.x += c.speed * dt;
+      if (c.x > area.w / 2 + 12) c.x = -area.w / 2 - 12;
+      const bob = Math.sin(tt * 0.45 + c.ph) * 0.35;
+      for (const [px, py, pz, sx, sy, sz] of c.parts) {
+        m.makeScale(sx, sy, sz);
+        m.setPosition(c.x + px, c.y + py + bob, c.z + pz);
+        mesh.setMatrixAt(idx++, m);
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  function setTint(hex, opacity = 0.72) {
+    mat.color.set(hex);
+    mat.opacity = opacity;
+  }
+  update(0);
+  return { mesh, update, setTint };
+}
+
+// Dynamic swirling crisp voxel snowfall (wind waves + gusts across the massif, 1 draw call!)
+function makeDynamicSnow(count = 560) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(count * 3);
+  const phase = new Float32Array(count);
+  const speed = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * 125;
+    pos[i * 3 + 1] = Math.random() * 68;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * 105;
+    phase[i] = Math.random() * Math.PI * 2;
+    speed[i] = 0.65 + Math.random() * 0.85;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({
+    color: '#FFFFFF', size: 1.05,
+    transparent: true, opacity: 0.82, depthWrite: false, sizeAttenuation: true,
+  });
+  const pts = new THREE.Points(geo, mat);
+  let t = 0;
+  function update(dt) {
+    t += dt;
+    const gust = 4.2 + Math.sin(t * 0.55) * 2.4 + Math.sin(t * 1.3) * 1.1; // surging wind eddies
+    for (let i = 0; i < count; i++) {
+      const s = speed[i], ph = phase[i];
+      pos[i * 3] += (gust * s + Math.sin(t * 1.6 + ph) * 1.8) * dt;
+      pos[i * 3 + 1] -= (2.8 + s * 2.2) * dt;
+      pos[i * 3 + 2] += Math.cos(t * 1.1 + ph) * 1.4 * dt;
+      if (pos[i * 3 + 1] < 1) { pos[i * 3 + 1] = 62 + Math.random() * 10; pos[i * 3] = (Math.random() - 0.5) * 125; pos[i * 3 + 2] = (Math.random() - 0.5) * 105; }
+      if (pos[i * 3] > 64) pos[i * 3] = -64;
+    }
+    geo.attributes.position.needsUpdate = true;
+  }
+  return { pts, mat, update };
+}
+
 // ===================================================================================================
-// Progress map: museum-grade 192×148×96 voxel Everest OR K2 with valley clouds, 3-point alpine light,
-// bold high-contrast route ribbon, camps, summit plume & interactive drag-to-orbit.
+// Progress map: ultra-high-res 256×196 living alpine diorama of Everest OR K2 with drifting clouds,
+// atmospheric fog, dynamic swirling snow, summit jet-stream plume, glowing camps, climbing teams & wheeling choughs!
 export function createRouteMap() {
   const scene = new THREE.Scene();
-  const hemi = new THREE.HemisphereLight('#F6F1F0', '#8DA5CA', 1.75); scene.add(hemi);
+  scene.fog = new THREE.FogExp2('#DCE9F7', 0.0036);
+
+  const hemi = new THREE.HemisphereLight('#F6F1F0', '#8DA5CA', 1.55); scene.add(hemi);
   const sun = new THREE.DirectionalLight('#FFEEDB', 2.45);
-  sun.position.set(-54, 82, 52);
+  sun.position.set(-58, 76, 48);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -66, right: 66, top: 66, bottom: -66, near: 10, far: 240 });
-  sun.shadow.bias = -0.0007;
-  sun.shadow.normalBias = 0.04;
+  Object.assign(sun.shadow.camera, { left: -66, right: 66, top: 66, bottom: -66, near: 10, far: 250 });
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.06;
   scene.add(sun);
   // Cool rim light from behind-right to carve dramatic silhouettes on ridges & faces
-  const rim = new THREE.DirectionalLight('#9CC6F0', 0.95);
-  rim.position.set(60, 42, -55);
+  const rim = new THREE.DirectionalLight('#8EC0F2', 1.05);
+  rim.position.set(62, 40, -56);
   scene.add(rim);
 
   const root = new THREE.Group(); scene.add(root);
-  const massif = new THREE.Mesh(massifGeometry('everest', true), massifMat);
+  const terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const massif = new THREE.Mesh(ultraVoxelMassifGeometry('everest'), terrainMat);
   massif.castShadow = true; massif.receiveShadow = true;
   root.add(massif);
 
-  // Soft low-lying drifting cloud wisps hugging the lower glacier slopes
-  const valleyClouds = makeClouds(8, { w: 120, z0: -38, d: 84 }, [2, 9]);
-  valleyClouds.mesh.material.opacity = 0.55;
-  root.add(valleyClouds.mesh);
+  // Two crisp voxel cloud strata: drifting valley sea of clouds + sparse wispy shoulder clouds
+  const valleyClouds = makeVoxelClouds(14, { w: 128, z0: -34, d: 88 }, [4, 12], [2.2, 4.4]);
+  const shoulderClouds = makeVoxelClouds(6, { w: 136, z0: -38, d: 74 }, [24, 38], [1.4, 2.8]);
+  root.add(valleyClouds.mesh, shoulderClouds.mesh);
+
+  // Dynamic swirling crisp voxel snow across the diorama
+  const snow = makeDynamicSnow(560);
+  root.add(snow.pts);
+
+  // Tiny circling Himalayan choughs soaring gently over the valley
+  const birds = new THREE.Group();
+  const birdMat = new THREE.MeshBasicMaterial({ color: '#1B2233' });
+  const birdList = [];
+  for (let i = 0; i < 5; i++) {
+    const b = new THREE.Group();
+    const wL = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.28), birdMat); wL.position.x = -0.45;
+    const wR = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.28), birdMat); wR.position.x = 0.45;
+    b.add(wL, wR);
+    birds.add(b);
+    birdList.push({ b, wL, wR, ang: i * 1.25, rad: 16 + (i % 3) * 5, y: 24 + (i % 2) * 6, spd: 0.22 + (i % 3) * 0.04 });
+  }
+  root.add(birds);
 
   const trailGrp = new THREE.Group(); root.add(trailGrp);
   const campsGrp = new THREE.Group(); root.add(campsGrp);
+  const climbersGrp = new THREE.Group(); root.add(climbersGrp);
   const markers = new Map();
-  let plume = null, currentMountain = null;
+  let plume = null, currentMountain = null, lanternSprites = [], climberAgents = [];
 
   // "you are here": glowing vertical beacon + bobbing rose diamond
   const you = new THREE.Group();
-  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(2.2), new THREE.MeshLambertMaterial({ color: '#E8578A', emissive: '#9B1D4A' }));
-  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.2, 0.4), new THREE.MeshBasicMaterial({ color: '#FFFBF5' }));
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(2.15), new THREE.MeshLambertMaterial({ color: '#E8578A', emissive: '#9B1D4A' }));
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.38, 5.2, 0.38), new THREE.MeshBasicMaterial({ color: '#FFFBF5' }));
   stem.position.y = -2.9;
-  you.add(gem, stem);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softParticleTex(), color: '#FF8AB8', transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false }));
+  halo.scale.set(9, 9, 1);
+  you.add(gem, stem, halo);
   root.add(you);
   let youBase = new THREE.Vector3();
 
@@ -453,10 +765,10 @@ export function createRouteMap() {
   function makeRibbon(points, radius, color) {
     if (points.length < 2) return null;
     const curve = new THREE.CatmullRomCurve3(points);
-    const geo = new THREE.TubeGeometry(curve, Math.max(24, points.length * 3), radius, 8, false);
+    const geo = new THREE.TubeGeometry(curve, Math.max(28, points.length * 3), radius, 8, false);
     return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
   }
-  function samplePoints(mountain, alt0, alt1, lift, steps = 56) {
+  function samplePoints(mountain, alt0, alt1, lift, steps = 64) {
     const pts = [];
     for (let i = 0; i <= steps; i++) {
       const a = alt0 + (alt1 - alt0) * (i / steps);
@@ -469,7 +781,7 @@ export function createRouteMap() {
   function setMarker(id, alt, color, mountain, h = 6.2) {
     let mk = markers.get(id);
     if (alt == null) { if (mk) mk.visible = false; return; }
-    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.3); markers.set(id, mk); root.add(mk); }
+    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.28); markers.set(id, mk); root.add(mk); }
     const [u, v] = routeUV(alt, mountain);
     mk.position.copy(surfacePoint(u, v, 0.7, mountain));
     mk.visible = true;
@@ -477,41 +789,92 @@ export function createRouteMap() {
 
   function rebuildMountain(mountain) {
     currentMountain = mountain;
-    massif.geometry = massifGeometry(mountain, true);
+    massif.geometry = ultraVoxelMassifGeometry(mountain);
     clearGroup(campsGrp);
+    clearGroup(climbersGrp);
+    lanternSprites = [];
+    climberAgents = [];
+
     const route = mountain === 'k2' ? K2_ROUTE : ROUTE;
-    for (const r of route) {
-      if (!r.camp) continue;
-      const p = surfacePoint(r.u, r.v, 0.35, mountain);
-      const t1 = tentMesh(); t1.scale.setScalar(1.15); t1.position.copy(p); t1.position.x += 1.5;
-      const t2 = tentMesh(); t2.scale.setScalar(0.88); t2.position.copy(p); t2.position.x -= 1.4; t2.position.z += 1.1;
-      campsGrp.add(t1, t2);
-      const node = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.85, 1.5), new THREE.MeshBasicMaterial({ color: '#FAF6F0' }));
-      node.position.copy(surfacePoint(r.u, r.v, 1.4, mountain));
-      campsGrp.add(node);
+    const minAlt = route[0].alt, maxAlt = route[route.length - 1].alt;
+    // Camp tent clusters + warm glowing camp lanterns
+    for (let i = 0; i < route.length; i++) {
+      const r = route[i];
+      if (!r.camp && i !== 0) continue;
+      const p = surfacePoint(r.u, r.v, 0.25, mountain);
+      const count = i === 0 ? 4 : 2;
+      for (let k = 0; k < count; k++) {
+        const tnt = tentMesh();
+        tnt.scale.setScalar(i === 0 ? 0.95 : 1.05 - k * 0.16);
+        const ang = k * 1.9 + i;
+        tnt.position.set(p.x + Math.cos(ang) * (1.6 + k * 0.5), p.y, p.z + Math.sin(ang) * (1.4 + k * 0.4));
+        campsGrp.add(tnt);
+      }
+      // Warm camp lantern glow (shimmers softly, especially magical in After Dark / Aurora!)
+      const lSp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: softParticleTex(), color: '#FFD38A', transparent: true, opacity: 0.65,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      lSp.position.set(p.x, p.y + 1.8, p.z);
+      lSp.scale.set(i === 0 ? 7.5 : 5.5, i === 0 ? 7.5 : 5.5, 1);
+      lSp.userData.phase = i * 1.7;
+      campsGrp.add(lSp);
+      lanternSprites.push(lSp);
     }
+
+    // Tiny lively expedition climbers slowly ascending along the route
+    for (let c = 0; c < 6; c++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: softParticleTex(), color: '#FFF2C2', transparent: true, opacity: 0.9,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      sp.scale.set(2.4, 2.4, 1);
+      climbersGrp.add(sp);
+      climberAgents.push({ sp, frac: (c / 6) * 0.82, spd: 0.011 + (c % 3) * 0.003, minAlt, maxAlt });
+    }
+
+    // Dramatic high-altitude jet-stream summit plume (crisp voxel spindrift banner)
     if (plume) { root.remove(plume.pts); plume.pts.geometry.dispose(); }
     const peak = route[route.length - 1];
-    plume = makePlume(surfacePoint(peak.u, peak.v, 1.5, mountain));
+    plume = makePlume(surfacePoint(peak.u, peak.v, 1.4, mountain));
+    plume.pts.material.size = 3.4;
+    plume.pts.material.needsUpdate = true;
     root.add(plume.pts);
   }
 
   function applyTheme(theme) {
-    if (theme === 'after_dark' || theme === 'aurora') {
-      hemi.intensity = 1.25; hemi.color.set(theme === 'aurora' ? '#8BE8CF' : '#9EB6E6'); hemi.groundColor.set('#203052');
-      sun.intensity = 1.65; sun.color.set(theme === 'aurora' ? '#C7F5EB' : '#BFD4FF');
-      rim.intensity = 1.35; rim.color.set(theme === 'aurora' ? '#7B6CF6' : '#5F8CE0');
-      valleyClouds.mesh.material.color.set(theme === 'aurora' ? '#4C7A8C' : '#3E527D');
+    if (theme === 'after_dark') {
+      scene.fog.color.set('#142347'); scene.fog.density = 0.0040;
+      hemi.intensity = 1.15; hemi.color.set('#8FAEE6'); hemi.groundColor.set('#1C2A4D');
+      sun.intensity = 1.65; sun.color.set('#BDD3FF');
+      rim.intensity = 1.45; rim.color.set('#6394ED');
+      valleyClouds.setTint('#334B7A', 0.62); shoulderClouds.setTint('#435F96', 0.44);
+      snow.mat.opacity = 0.76;
+      for (const l of lanternSprites) l.material.opacity = 0.95;
+    } else if (theme === 'aurora') {
+      scene.fog.color.set('#123B4D'); scene.fog.density = 0.0038;
+      hemi.intensity = 1.25; hemi.color.set('#7CE8CC'); hemi.groundColor.set('#1B3554');
+      sun.intensity = 1.65; sun.color.set('#C4F7EA');
+      rim.intensity = 1.55; rim.color.set('#8574FA');
+      valleyClouds.setTint('#2E767E', 0.58); shoulderClouds.setTint('#56589C', 0.42);
+      snow.mat.opacity = 0.80;
+      for (const l of lanternSprites) l.material.opacity = 0.95;
     } else if (theme === 'alpenglow') {
-      hemi.intensity = 1.7; hemi.color.set('#FFD8CC'); hemi.groundColor.set('#7A688A');
-      sun.intensity = 2.6; sun.color.set('#FFB88C');
-      rim.intensity = 1.15; rim.color.set('#C88CB8');
-      valleyClouds.mesh.material.color.set('#FBE0D8');
+      scene.fog.color.set('#D99AA8'); scene.fog.density = 0.0035;
+      hemi.intensity = 1.65; hemi.color.set('#FFD6C4'); hemi.groundColor.set('#6E5B85');
+      sun.intensity = 2.65; sun.color.set('#FFB082');
+      rim.intensity = 1.25; rim.color.set('#D987B5');
+      valleyClouds.setTint('#FCE0D8', 0.68); shoulderClouds.setTint('#FFF0E8', 0.46);
+      snow.mat.opacity = 0.78;
+      for (const l of lanternSprites) l.material.opacity = 0.78;
     } else {
-      hemi.intensity = 1.75; hemi.color.set('#F6F1F0'); hemi.groundColor.set('#8DA5CA');
+      scene.fog.color.set('#D6E5F5'); scene.fog.density = 0.0030;
+      hemi.intensity = 1.6; hemi.color.set('#F6F1F0'); hemi.groundColor.set('#849EC6');
       sun.intensity = 2.45; sun.color.set('#FFEEDB');
-      rim.intensity = 0.95; rim.color.set('#9CC6F0');
-      valleyClouds.mesh.material.color.set('#FFFFFF');
+      rim.intensity = 1.05; rim.color.set('#8EC0F2');
+      valleyClouds.setTint('#FFFFFF', 0.68); shoulderClouds.setTint('#F6FAFF', 0.46);
+      snow.mat.opacity = 0.82;
+      for (const l of lanternSprites) l.material.opacity = 0.45;
     }
   }
 
@@ -525,17 +888,17 @@ export function createRouteMap() {
     const clampedBest = Math.max(clampedRun, Math.min(maxAlt, best || clampedRun));
 
     const dark = theme === 'after_dark' || theme === 'aurora';
-    const fullCasing = makeRibbon(samplePoints(mountain, minAlt, maxAlt, 1.9, 88), 0.78, dark ? '#0B1326' : '#24385A');
-    const fullBase = makeRibbon(samplePoints(mountain, minAlt, maxAlt, 2.35, 88), 0.52, dark ? '#84B8F0' : '#DCEBFB');
+    const fullCasing = makeRibbon(samplePoints(mountain, minAlt, maxAlt, 1.65, 96), 0.72, dark ? '#0B1326' : '#24385A');
+    const fullBase = makeRibbon(samplePoints(mountain, minAlt, maxAlt, 2.05, 96), 0.46, dark ? '#84B8F0' : '#DCEBFB');
     if (fullCasing) trailGrp.add(fullCasing);
     if (fullBase) trailGrp.add(fullBase);
 
     if (clampedBest > minAlt + 25) {
-      const bestRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedBest, 2.55, 64), 0.72, '#F2C872');
+      const bestRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedBest, 2.25, 72), 0.66, '#F2C872');
       if (bestRibbon) trailGrp.add(bestRibbon);
     }
     if (clampedRun > minAlt + 20) {
-      const runRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedRun, 2.75, 56), 0.84, '#E8578A');
+      const runRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedRun, 2.45, 64), 0.78, '#E8578A');
       if (runRibbon) trailGrp.add(runRibbon);
     }
 
@@ -544,29 +907,53 @@ export function createRouteMap() {
     setMarker('exp', mountain === 'everest' ? expedition : null, '#F2C872', mountain, 6.6);
 
     const [u, v] = routeUV(clampedRun, mountain);
-    youBase = surfacePoint(u, v, 5.2, mountain);
+    youBase = surfacePoint(u, v, 5.0, mountain);
     you.position.copy(youBase);
   }
 
-  const camera = new THREE.PerspectiveCamera(28, 1.45, 1, 700);
+  const camera = new THREE.PerspectiveCamera(27, 1.45, 1, 700);
   let t = 0, userYaw = 0, userPitch = 0, dragging = false;
   function orbit(dx, dy) {
-    userYaw = Math.max(-1.25, Math.min(1.25, userYaw - dx * 0.008));
+    userYaw = Math.max(-1.3, Math.min(1.3, userYaw - dx * 0.008));
     userPitch = Math.max(-0.22, Math.min(0.28, userPitch + dy * 0.005));
   }
   function setDragging(on) { dragging = on; }
   function update(dt) {
     t += dt;
-    const sway = dragging ? 0 : Math.sin(t * 0.24) * 0.11;
+    const sway = dragging ? 0 : Math.sin(t * 0.22) * 0.11;
     const a = -0.34 + userYaw + sway;
-    const elev = 66 + userPitch * 55;
+    const elev = 64 + userPitch * 55;
     const dist = 132;
     camera.position.set(Math.sin(a) * dist, elev, Math.cos(a) * dist);
     camera.lookAt(2, 20, 0);
-    you.position.y = youBase.y + Math.sin(t * 3.2) * 0.85;
+    you.position.y = youBase.y + Math.sin(t * 3.2) * 0.8;
     gem.rotation.y = t * 1.8;
     for (const mk of markers.values()) mk.userData.cloth.rotation.y = Math.sin(t * 3 + mk.position.x) * 0.3;
-    valleyClouds.update(dt * 0.45);
+    // Twinkling warm camp lanterns
+    for (const l of lanternSprites) {
+      const pulse = 0.85 + 0.2 * Math.sin(t * 3.4 + l.userData.phase);
+      l.scale.setScalar((l.userData.phase === 0 ? 7.5 : 5.5) * pulse);
+    }
+    // Tiny climbers inching up the route
+    if (currentMountain) {
+      for (const c of climberAgents) {
+        c.frac = (c.frac + c.spd * dt) % 0.88;
+        const alt = c.minAlt + (c.maxAlt - c.minAlt) * c.frac;
+        const [u, v] = routeUV(alt, currentMountain);
+        c.sp.position.copy(surfacePoint(u, v, 2.8, currentMountain));
+      }
+    }
+    // Wheeling Himalayan choughs
+    for (const b of birdList) {
+      b.ang += b.spd * dt;
+      b.b.position.set(Math.cos(b.ang) * b.rad - 6, b.y + Math.sin(b.ang * 2) * 1.4, Math.sin(b.ang) * b.rad + 12);
+      b.b.rotation.y = -b.ang;
+      const flap = Math.sin(t * 9 + b.ang * 3) * 0.45;
+      b.wL.rotation.z = flap; b.wR.rotation.z = -flap;
+    }
+    valleyClouds.update(dt);
+    shoulderClouds.update(dt * 1.35);
+    snow.update(dt);
     plume?.update(dt);
   }
   return { scene, camera, update, set, orbit, setDragging };

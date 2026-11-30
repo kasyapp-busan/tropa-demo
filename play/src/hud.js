@@ -22,7 +22,7 @@ export function createHud({ onPause, onAnchor }) {
     </div>
     <div class="hud-right">
       <div class="tokens"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i><span id="hud-tokens">0</span></div>
-      <button id="hud-pause" aria-label="Пауза" title="Пауза (Esc)">❚❚</button>
+      <button id="hud-pause" type="button" aria-label="Пауза" title="Пауза (Esc)"><i></i><i></i></button>
     </div>
     <div class="toast" id="hud-toast"></div>
     <div class="hud-items">
