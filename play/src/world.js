@@ -300,7 +300,7 @@ export function createWorld(seed, opts = {}) {
   const o2From = isK2 ? K2_O2_FROM : O2_FROM;
   const queueLanes = isK2 ? K2_QUEUE_LANES : QUEUE_LANES;
   const queueGaps = isK2 ? K2_QUEUE_GAPS : QUEUE_GAPS;
-  const summitOpen = isK2 ? true : (opts.nogate || now >= SUMMIT_OPEN);
+  const summitOpen = true; // Everest summit is open year-round (no 31 Dec restriction above South Col)
   const k2 = isK2 ? buildK2Layout(baseSeed) : null;
   const camps = isK2
     ? k2.checkpointSpecs.map((c) => ({ band: c.band, lane: c.at, name: c.name, key: `k2_${c.band}` }))
