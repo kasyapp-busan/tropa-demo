@@ -62,7 +62,7 @@ const KASYM_WARDROBE_FREE = new Set([
 
 export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
-  onProfile, getRival, getSyncStatus, getThumb, onCampGiftFromResults,
+  onProfile, getRival, getSyncStatus, getThumb, onCampGiftFromResults, onCheckpoint, onHome,
   sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
@@ -286,6 +286,7 @@ export function createShell({
         const band = parseInt(cpBtn.dataset.cp, 10) || 0;
         const cur = save.get();
         save.set({ startCp: { ...(cur.startCp || {}), [m]: band } });
+        onCheckpoint?.(band);
         title();
         return;
       }
@@ -395,7 +396,7 @@ export function createShell({
     root.querySelector('.results').addEventListener('click', (e) => {
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'tent') { sfx?.('ui'); tent(); return; }
-      if (a === 'home') { sfx?.('ui'); title(); return; }
+      if (a === 'home') { sfx?.('ui'); onHome?.(); title(); return; }
       if (a === 'camp-gift' && run.giftCamp) { sfx?.('ui'); onCampGiftFromResults?.(run.giftCamp, run); return; }
       if (a === 'go-k2') { sfx?.('ui'); save.set({ mountain: 'k2' }); onMountain?.('k2'); hide(); onStart({ mountain: 'k2', band: 0 }); return; }
       if (a === 'again') { restartFromResults(); }

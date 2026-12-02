@@ -58,6 +58,17 @@ function loadProfile(p) {
 }
 
 let activeProfile = detectProfile();
+try {
+  if (typeof location !== 'undefined') {
+    const sp = new URLSearchParams(location.search);
+    if (sp.get('resync') === '1') {
+      localStorage.removeItem(keyFor(activeProfile));
+      sp.delete('resync');
+      const qs = sp.toString();
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+    }
+  }
+} catch { /* private mode / node */ }
 let data = loadProfile(activeProfile);
 const listeners = new Set();
 

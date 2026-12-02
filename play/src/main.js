@@ -231,11 +231,14 @@ async function boot() {
     radioSent = new Set();
 
     let startLane = 0;
-    if (opts.band > 0) {
-      const targetCp = runCps.find((c) => c.band === opts.band);
-      if (targetCp) startLane = targetCp.lane;
-    } else if (START_LANE && !opts.ignoreUrlLane) {
+    if (START_LANE && !opts.ignoreUrlLane && opts.band === undefined) {
       startLane = START_LANE;
+    } else {
+      const reqBand = opts.band !== undefined ? (Number(opts.band) || 0) : chosenStartBand(m);
+      if (reqBand > 0) {
+        const targetCp = runCps.find((c) => c.band === reqBand);
+        if (targetCp) startLane = targetCp.lane;
+      }
     }
     runStartLane = startLane;
     const rival = sync?.getRival?.();
@@ -304,6 +307,24 @@ async function boot() {
     });
   }
 
+  function moveTitleToBand(band) {
+    if (!world || !sim || mode !== 'title') return;
+    const m = world.mountain;
+    const validBand = band > 0 ? chosenStartBand(m) : 0;
+    const targetCp = validBand > 0 ? runCps.find((c) => c.band === validBand) : null;
+    const targetLane = targetCp ? targetCp.lane : 0;
+    const tx = targetLane > 0 ? world.pathAt(targetLane) : 0;
+    runStartLane = targetLane;
+    runRivalPassed = runRivalLane <= 4 || targetLane >= runRivalLane;
+    sim.state.lane = sim.state.maxLane = targetLane;
+    sim.state.x = sim.state.fromX = sim.state.toX = tx;
+    sim.state.fromLane = sim.state.toLane = targetLane;
+    sim.state.hop = -1; sim.state.riding = null; sim.state.sliding = false; sim.state.queue = null;
+    runTrace = [[targetLane, tx, 0]];
+    hud.setRun(sim.state, world);
+    snapCam = true;
+  }
+
   const routeCard = createRouteCard();
   const eggs = createEggs({ sfx: (n) => audio.play(n) });
   const shell = createShell({
@@ -312,6 +333,8 @@ async function boot() {
     wardrobe: player.wardrobe,
     onStart: (opts) => { audio.unlock(); startPlay(opts || {}); },
     onMountain: (m) => { if (m === 'k2' && !isK2Unlocked()) return; newRun({ mountain: m, ignoreUrlLane: true }); },
+    onCheckpoint: (band) => { lastChosenBand[world.mountain] = band; moveTitleToBand(band); },
+    onHome: () => { mode = 'title'; newRun({ ignoreUrlLane: true }); },
     k2Unlocked: () => isK2Unlocked(),
     onTheme: (t) => { applyTheme(t); },
     getMenuInfo,
@@ -363,6 +386,7 @@ async function boot() {
       player.setOutfit(d.outfit);
       player.setCharacter(d.character);
       if (d.theme && d.theme !== activeTheme) applyTheme(d.theme);
+      if (mode === 'title' && sim && !sim.state.started) moveTitleToBand(chosenStartBand());
       if (shell.screen() === 'title') shell.title();
       else if (shell.screen() === 'settings') shell.settings();
     },
@@ -422,8 +446,12 @@ async function boot() {
       const m = opts.mountain || world?.mountain || (save.get().mountain === 'k2' ? 'k2' : 'everest');
       const band = opts.band !== undefined ? (Number(opts.band) || 0) : chosenStartBand(m);
       lastChosenBand[m] = band;
-      const needFresh = mode === 'results' || band > 0 || world?.mountain === 'k2' || (sim?.state?.lane || 0) !== 0;
-      if (needFresh) newRun({ ...opts, mountain: m, band, ignoreUrlLane: mode === 'results' || band > 0 });
+      const targetLane = (START_LANE && mode === 'title' && opts.band === undefined)
+        ? START_LANE
+        : (band > 0 ? (runCps.find((c) => c.band === band)?.lane ?? 0) : 0);
+      const alreadyReady = mode === 'title' && world?.mountain === m && sim?.state?.alive && !sim.state.started && sim.state.lane === targetLane && runStartLane === targetLane;
+      if (!alreadyReady) newRun({ ...opts, mountain: m, band, ignoreUrlLane: mode === 'results' || band > 0 });
+      sim.state.facing = 'up';
       mode = 'play';
       document.body.classList.add('playing');
       if (world.mountain === 'k2') {
