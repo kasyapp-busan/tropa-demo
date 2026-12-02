@@ -1,8 +1,9 @@
 // Player simulation: grid hops, riding ladders/floes, hazards, pickups, vulture, gate,
 // plus the set pieces: icefall avalanche chase, glassy ice slides, Geneva Spur weather, Death Zone oxygen.
 // Pure logic (no three.js). Emits events for the renderer and audio.
-import { COLS, GATE_LANE, SUMMIT_LANE, hazardAt, platformAt, platformSpan, moverX, windState, isPlatformLane, isSlideLane, altitudeAt,
-  CHASE_LEN, O2_FROM, O2_BOTTLE, o2TankSeconds, weatherAt } from './world.js';
+import { COLS, GATE_LANE, SUMMIT_LANE, hazardAt, nearMissAt, platformAt, platformSpan, moverX, windState, isPlatformLane, isSlideLane, isDeadlyType, findSafeShortcutTarget, altitudeAt,
+  CHASE_LEN, O2_FROM, O2_BOTTLE, o2TankSeconds, weatherAt, WRAP } from './world.js';
+import { MAX_TWISTS, CARD_BY_ID, rollCampCards } from './campcards.js';
 
 export const LAND_TOL = 0.42; // landing on a moving ladder/floe is forgiving: you get pulled onto it
 
@@ -30,24 +31,46 @@ export function createSim(world, opts = {}) {
     riding: null, rideOffset: 0, alive: true, cause: null, maxLane: 0, tokens: 0, litter: 0,
     shield: 0, invuln: 0, idle: 0, queue: null, events: [], windGust: new Map(), vultureWarned: false,
     started: false, collected: new Set(), deathT: 0, summited: false,
-    sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false, coldBuf: 0,
+    sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false, o2Pause: 0, coldBuf: 0,
     anchor: 0, anchorCd: 0, anchorHeld: false, // active K2 ice-axe anchor (Shift/E)
+    nearMissCd: 0, nearMisses: 0, nearMissLanes: new Set(), // close-call bonus cooldown, count & once-per-lane guard
+    starlightCount: 0, starlightUsed: new Set(), // Everest Death Zone Starlight Stepping Stones
+    balconyDone: false, guideUntil: 0, // Everest Balcony campfire + Sherpa lantern guide
+    goldenYakCaught: false, // Geneva Spur clear-window Golden Sherpa Yak bonus
+    summitWait: false, summitPlanted: false, summitPlantT: 0, // interactive Everest summit flag planting
     chase: null,          // { phase: 'warn' | 'run' | 'done', front (lane float), t0, start }
     chasesDone: new Set(),
     crumble: new Map(),   // "lane,x" -> elapsed seconds since stepped on
     collapsed: new Set(), // "lane,x" already fallen into void
     weather: null,        // Geneva Spur + K2 weather pockets: { phase, k, left, dur }
+    twists: [],           // K2 active campfire twists (capped at MAX_TWISTS = 3)
+    campCardsDone: new Set(),
+    pendingCamp: null,    // { band, lane, name, key, cards } while K2 campfire modal is open
+    riskyFlags: 0,        // counter for lucky_thermos twist
+    squallT: 0,           // brief snow squall timer after bold_shortcut
+    giftsClaimed: new Set(),
   };
 
   const emit = (type, data = {}) => s.events.push({ type, t: s.t, ...data });
   const laneObj = (n) => world.getLane(n);
+  const hasTwist = (id) => s.twists.includes(id);
 
   function input(dir) {
-    if (!s.alive) return;
+    if (!s.alive || s.pendingCamp) return;
+    if (s.summitWait) { plantSummitFlag(); return; }
     s.started = true;
     if (s.anchor > 0) { s.anchor = 0; s.anchorHeld = false; s.anchorCd = Math.max(s.anchorCd, ANCHOR_CD * 0.5); }
     if (s.hop >= 0) { s.queue = dir; return; } // buffer one input during a hop
     startHop(dir);
+  }
+
+  function plantSummitFlag() {
+    if (!s.alive || !s.summitWait || s.summitPlanted) return false;
+    s.summitPlanted = true;
+    s.summitWait = false;
+    s.summitPlantT = s.t;
+    emit('summit_plant', { lane: s.lane, x: s.x });
+    return true;
   }
 
   // K2 active ice-axe anchor (hold Shift/E or touch button): stops slides & locks against wind gusts
@@ -100,7 +123,7 @@ export function createSim(world, opts = {}) {
 
   // on glassy ice (no crampons) keep going the way she hopped: until a block, the edge, or the end of the ice
   function nextSlide() {
-    if (s.crampons > 0 || !isSlideLane(laneObj(s.lane).type)) return null;
+    if (s.crampons > 0 || hasTwist('grip_crampons') || !isSlideLane(laneObj(s.lane).type)) return null;
     const d = s.facing;
     if (d === 'left' || d === 'right') {
       const nx = s.x + (d === 'left' ? -1 : 1);
@@ -142,7 +165,18 @@ export function createSim(world, opts = {}) {
           }
         }
       }
-      if (s.lane >= summitLane && !s.summited) { s.summited = true; s.summitT = s.t; emit('summit'); }
+      if (s.lane >= summitLane && !s.summited) {
+        s.summited = true; s.summitT = s.t;
+        if (world.mountain !== 'k2') s.summitWait = true; // Everest interactive flag-planting moment
+        emit('summit', { interactive: world.mountain !== 'k2' });
+      }
+      // Everest Balcony campfire (8 400 m): full O2 refill, red summit flare, and lantern Sherpa guide for 20 lanes!
+      if (lane.special === 'balcony' && !s.balconyDone) {
+        s.balconyDone = true;
+        s.o2 = 1; s.o2Low = false; s.o2Pause = Math.max(s.o2Pause, 2.0);
+        s.guideUntil = s.lane + 20;
+        emit('balcony', { lane: s.lane, x: lane.balconyStoveX ?? s.x });
+      }
       const avLanes = world.avalancheLanes || [world.avalancheLane];
       if (avLanes.includes(s.lane) && !s.chasesDone.has(s.lane) && (!s.chase || s.chase.phase === 'done')) {
         s.chase = { phase: 'warn', t0: s.t, front: s.lane - CHASE_START, start: s.lane };
@@ -152,6 +186,24 @@ export function createSim(world, opts = {}) {
         s.chase.phase = 'done'; s.chase.t0 = s.t; s.chasesDone.add(s.chase.start); s.tokens += 5;
         emit('avalanche_end', { bonus: 5 });
       }
+      // K2 Campfire 1-of-3 Choice Cards: triggers once per K2 camp (Camp I..IV) when climbing in
+      if (world.mountain === 'k2' && lane.campEntry && !opts.noCampCards && !s.campCardsDone.has(lane.campBand)) {
+        s.campCardsDone.add(lane.campBand);
+        if (hasTwist('sherpa_scout')) s.guideUntil = Math.max(s.guideUntil, s.lane + 34);
+        const cards = rollCampCards(s, world);
+        s.pendingCamp = { band: lane.campBand, lane: s.lane, name: lane.campName, key: lane.campKey, cards };
+        s.queue = null;
+        s.idle = 0;
+        emit('camp_choice', s.pendingCamp);
+      }
+    }
+    // Partner Camp Gift parcel sitting beside the path on Everest & K2 camps
+    if (lane.partnerGift && !s.giftsClaimed.has(lane.partnerGift.key) && Math.round(s.x) === lane.partnerGift.col) {
+      const g = lane.partnerGift;
+      s.giftsClaimed.add(g.key);
+      if (g.kind === 'tea') s.shield = 1;
+      else if (g.kind === 'rope') s.rope = 1;
+      emit('partner_gift', { ...g, lane: s.lane, x: Math.round(s.x) });
     }
     const key = `${s.lane},${s.x}`;
     const pk = lane.pickups.get(s.x);
@@ -159,8 +211,19 @@ export function createSim(world, opts = {}) {
       s.collected.add(key);
       const wxBonus = s.weather?.phase === 'clear' ? 2 : 1;
       const forkBonus = world.flagBonusAt ? world.flagBonusAt(s.lane) : 1;
-      const bonus = pk === 'token_flag' ? Math.max(wxBonus, forkBonus) : 1;
-      if (pk === 'token_flag') s.tokens += bonus;
+      const risky = isDeadlyType(lane.type);
+      const huntBonus = (risky && hasTwist('flag_hunt')) ? 2 : 1;
+      const bonus = pk === 'token_flag' ? Math.max(wxBonus, forkBonus, huntBonus) : 1;
+      if (pk === 'token_flag') {
+        s.tokens += bonus;
+        if (risky && hasTwist('lucky_thermos')) {
+          s.riskyFlags++;
+          if (s.riskyFlags % 5 === 0) {
+            s.shield = 1;
+            emit('thermos_brew', { lane: s.lane, x: s.x, count: s.riskyFlags });
+          }
+        }
+      }
       if (pk === 'tea_thermos') s.shield = 1;
       if (pk === 'litter') {
         s.litter++;
@@ -180,8 +243,26 @@ export function createSim(world, opts = {}) {
       if (pk === 'o2_bottle') s.o2 = Math.min(1, s.o2 + O2_BOTTLE);
       if (pk === 'crampons') s.crampons = CRAMPON_ROWS;
       if (pk === 'sherpa_rope') s.rope = 1;
-      if (pk === 'ice_axe_pickup') s.axe = 1;
+      if (pk === 'ice_axe_pickup') { s.axe = 1; s.anchorCd = 0; }
       emit('pickup', { kind: pk, lane: s.lane, x: s.x, bonus });
+    }
+    // Everest Starlight Stepping Stones: chime + 2.8 s O2 pause on glowing Death Zone tiles
+    const starKey = `${s.lane},${Math.round(s.x)}`;
+    if (lane.starlight?.has(Math.round(s.x)) && !s.starlightUsed.has(starKey)) {
+      s.starlightUsed.add(starKey);
+      s.o2Pause = Math.max(s.o2Pause, 2.8);
+      emit('starlight', { lane: s.lane, x: Math.round(s.x), idx: s.starlightCount++ });
+    }
+    // Close call ("Близко!"): reward bold forward timing once per lane (prevents sideways farming)
+    if (s.started && s.alive && s.facing === 'up' && s.nearMissCd <= 0 && !wasSliding && !s.nearMissLanes.has(s.lane)) {
+      const nm = nearMissAt(lane, s.x, s.t);
+      if (nm) {
+        s.nearMissLanes.add(s.lane);
+        s.nearMissCd = 1.05;
+        s.nearMisses++;
+        s.tokens += 1;
+        emit('near_miss', { lane: s.lane, x: s.x, kind: nm, bonus: 1 });
+      }
     }
     // Let the player actively break out of a multi-cell ice slide with a new direction input so ice feels crisp, not sticky
     const steerOut = wasSliding && s.queue && s.queue !== s.facing;
@@ -248,13 +329,57 @@ export function createSim(world, opts = {}) {
     emit('death', { cause, lane: s.lane, x: s.x, alt: altOf(s.maxLane) });
   }
 
+  function chooseCampCard(cardId) {
+    if (!s.pendingCamp && !cardId) return null;
+    const card = cardId ? CARD_BY_ID.get(cardId) : null;
+    s.pendingCamp = null;
+    s.idle = 0;
+    s.queue = null;
+    if (!card) {
+      emit('camp_close', { skipped: true });
+      return null;
+    }
+    if (card.twist && !hasTwist(card.id) && s.twists.length < MAX_TWISTS) {
+      s.twists.push(card.id);
+    }
+    let jumped = false;
+    if (card.id === 'campfire_rest') {
+      s.shield = 1; s.o2 = 1; s.o2Low = false; s.axe = 1; s.anchorCd = 0;
+    } else if (card.id === 'spare_rope') {
+      s.rope = 1; s.axe = 1; s.anchorCd = 0;
+    } else if (card.id === 'sherpa_scout') {
+      s.guideUntil = Math.max(s.guideUntil, s.lane + 34);
+    } else if (card.id === 'bold_shortcut') {
+      const target = findSafeShortcutTarget(world, s.lane);
+      if (target) {
+        s.lane = target.lane;
+        s.maxLane = Math.max(s.maxLane, target.lane);
+        s.x = target.x; s.fromX = target.x; s.toX = target.x; s.fromLane = target.lane; s.toLane = target.lane;
+        s.hop = -1; s.riding = null; s.sliding = false; s.queue = null;
+        s.invuln = Math.max(s.invuln, 1.8);
+        s.squallT = 7.5;
+        jumped = true;
+      }
+    }
+    emit('camp_pick', { card, lane: s.lane, x: s.x, jumped });
+    return card;
+  }
+
   function step(dt) {
+    if (s.pendingCamp) return;
     s.t += dt;
     if (!s.alive) return;
-    if (s.summited && s.t - s.summitT > 3.5) { s.alive = false; s.cause = 'summit'; s.deathT = s.t; emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) }); return; }
+    // Summit ending: K2 auto-finishes after 3.5 s; Everest waits for player to plant both flags (auto-finishes 2.6 s after planting)
+    if (s.summited && !s.summitWait) {
+      const doneAt = s.summitPlanted ? s.summitPlantT + 2.6 : s.summitT + 3.5;
+      if (s.t >= doneAt) { s.alive = false; s.cause = 'summit'; s.deathT = s.t; emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) }); return; }
+    }
     if (s.invuln > 0) s.invuln -= dt;
     if (s.coldBuf > 0) s.coldBuf = Math.max(0, s.coldBuf - dt);
-    if (s.started) s.idle += dt;
+    if (s.o2Pause > 0) s.o2Pause = Math.max(0, s.o2Pause - dt);
+    if (s.squallT > 0) s.squallT = Math.max(0, s.squallT - dt);
+    if (s.nearMissCd > 0) s.nearMissCd = Math.max(0, s.nearMissCd - dt);
+    if (s.started && !s.summited) s.idle += dt;
 
     // Active ice-axe anchor timer & cooldown (K2)
     if (s.anchor > 0) {
@@ -318,16 +443,27 @@ export function createSim(world, opts = {}) {
     if ((wNow?.phase || null) !== (s.weather?.phase || null)) emit('weather', { phase: wNow?.phase || null, from: s.weather?.phase || null });
     s.weather = wNow;
 
-    // Death Zone / K2 Bottleneck oxygen: the tank runs down while she climbs; empty = the end of the run
-    if (s.started && s.lane >= o2From && s.lane < summitLane && !s.summited) {
+    // Geneva Spur Golden Sherpa Yak (active during clear sunbreak): touching/brushing grants hot tea + 3 bonus flags!
+    if (lane.goldenYak && !s.goldenYakCaught && s.weather?.phase === 'clear') {
+      const gy = lane.goldenYak;
+      const gx = ((((gy.x0 + gy.dir * gy.speed * s.t + WRAP / 2) % WRAP) + WRAP) % WRAP) - WRAP / 2;
+      if (Math.abs(s.x - gx) < 1.15) {
+        s.goldenYakCaught = true;
+        s.shield = 1;
+        s.tokens += 3;
+        emit('golden_yak', { lane: curLane, x: s.x, bonus: 3 });
+      }
+    }
+    // Death Zone / K2 Bottleneck oxygen: the tank runs down while she climbs (paused on Starlight Stepping Stones!)
+    if (s.started && s.lane >= o2From && s.lane < summitLane && !s.summited && s.o2Pause <= 0) {
       s.o2 -= dt / o2Sec(s.lane);
       if (s.o2 < 0.28 && !s.o2Low) { s.o2Low = true; emit('o2_low'); }
       if (s.o2 > 0.4) s.o2Low = false;
       if (s.o2 <= 0) { s.o2 = 0; die('oxygen'); return; }
     }
 
-    // Wind gusts push you one column (Death Zone & K2 ridges). Crampons, cold buffer, active anchor, or standing leeward of a boulder shields you!
-    if (lane.type === 'wind' && s.hop < 0 && !(s.crampons > 0) && !(s.coldBuf > 0)) {
+    // Wind gusts push you one column (Death Zone & K2 ridges). Crampons, grip twist, cold buffer, active anchor, or standing leeward of a boulder shields you!
+    if (lane.type === 'wind' && s.hop < 0 && !(s.crampons > 0) && !hasTwist('grip_crampons') && !(s.coldBuf > 0)) {
       const w = windState(lane, s.t);
       const gustId = Math.floor((s.t + lane.phase) / lane.period);
       if (w.blowing && s.windGust.get(curLane) !== gustId) {
@@ -352,5 +488,5 @@ export function createSim(world, opts = {}) {
   }
 
   function drain() { const e = s.events; s.events = []; return e; }
-  return { state: s, input, setAnchor, step, drain };
+  return { state: s, input, setAnchor, plantSummitFlag, chooseCampCard, step, drain };
 }

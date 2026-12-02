@@ -16,7 +16,7 @@ const DEFAULTS = {
   unlocked: [],            // wardrobe item ids / character ids unlocked beyond defaults
   outfit: null,            // selection overrides
   character: 'arailym',
-  settings: { sound: true, motion: true, checkpoints: false },
+  settings: { sound: true, motion: true, checkpoints: false, ghosts: false, calmView: true },
   checkpoints: {},         // Everest: mode → { seed, lane, name }
   checkpointsK2: null,     // K2: { seed, lane, name, band }
   lastGift: 0,             // timestamp of the last free gift
@@ -26,6 +26,7 @@ const DEFAULTS = {
   theme: 'alpine',         // 'alpine' | 'after_dark' | 'alpenglow' | 'aurora'
   startCp: { everest: 0, k2: 0 }, // chosen checkpoint band index in main menu (0 = Base Camp)
   badges: [],              // unlocked expedition badges
+  summitPostcardAt: 0,     // timestamp when twin flags were planted on Everest summit
   ghost: { everest: null, k2: null }, // best run trace: [[lane, x, t], ...]
   seenIntro: false,
   eggs: [],                // found Easter egg ids

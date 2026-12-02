@@ -5,8 +5,11 @@ import { altitudeAt, biomeAt } from './world.js';
 import { factFor, deathLine } from './facts.js';
 import { save } from './save.js';
 import { botAltitude, GIFT_EVERY_MS, GIFT_TOKENS, MORNING_TOKENS, BAG_COST, todayStr } from './personal.js';
+import { giftNotePresets } from './campcards.js';
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rivalGenitive = (id) => (id === 'kasym' ? 'Касыма' : 'Арайлым');
 const isDesktop = () => window.innerWidth >= 820 && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
 export const THEMES = [
@@ -31,6 +34,7 @@ const MTN_ICONS = {
 export const BADGES = [
   { id: 'everest_7k', name: 'Выше 7 000 м', sub: 'Эверест' },
   { id: 'everest_summit', name: 'Вершина 8 848 м', sub: 'Эверест' },
+  { id: 'summit_postcard', name: 'Открытка с вершины', sub: 'Два флага на 8 848 м' },
   { id: 'k2_abruzzi', name: 'Ребро Абруцци', sub: 'K2 · 6 000 м' },
   { id: 'k2_pyramid', name: 'Чёрная пирамида', sub: 'K2 · 7 000 м' },
   { id: 'k2_bottleneck', name: 'Горлышко K2', sub: 'K2 · 8 000 м' },
@@ -58,7 +62,7 @@ const KASYM_WARDROBE_FREE = new Set([
 
 export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
-  onProfile, getRival, getSyncStatus, getThumb,
+  onProfile, getRival, getSyncStatus, getThumb, onCampGiftFromResults,
   sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
@@ -112,6 +116,8 @@ export function createShell({
   // Capture phase + stopPropagation so the same Space press does not also make her hop.
   window.addEventListener('keydown', (e) => {
     if (!visible()) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
     if (currentScreen === 'results') {
       if (e.code === 'Space' && !e.repeat) {
         const focused = document.activeElement;
@@ -195,8 +201,8 @@ export function createShell({
             <button type="button" data-m="everest" class="mtn${!isK2 ? ' on' : ''}" role="tab" aria-selected="${!isK2}">
               ${MTN_ICONS.everest}<span class="mtn-txt"><b>Эверест</b><small>8 848 м</small></span>
             </button>
-            <button type="button" data-m="k2" class="mtn${isK2 ? ' on' : ''}${k2Open ? '' : ' locked'}" role="tab" aria-selected="${isK2}" aria-disabled="${!k2Open}" title="${k2Open ? 'K2 · 8 611 м · сложный маршрут' : 'Откроется после покорения вершины Эвереста (8 848 м)'}">
-              ${MTN_ICONS.k2}<span class="mtn-txt"><b>K2 ${k2Open ? '<em>сложный</em>' : '<em>🔒 8 848 м</em>'}</b><small>${k2Open ? '8 611 м' : 'покори Эверест'}</small></span>
+            <button type="button" data-m="k2" class="mtn${isK2 ? ' on' : ''}${k2Open ? '' : ' locked'}" role="tab" aria-selected="${isK2}" aria-disabled="${!k2Open}" title="${k2Open ? 'K2 · 8 611 м · сложный маршрут' : 'Откроется на Южном седле Эвереста (7 950 м)'}">
+              ${MTN_ICONS.k2}<span class="mtn-txt"><b>K2 ${k2Open ? '<em>сложный</em>' : '<em>🔒 7 950 м</em>'}</b><small>${k2Open ? '8 611 м' : 'Южное седло'}</small></span>
             </button>
           </div>
           <div class="mtn-lock-note t-ui" id="mtn-lock-note" aria-live="polite"></div>
@@ -233,7 +239,7 @@ export function createShell({
             <button type="button" data-a="settings" class="dock-btn"><span class="ic ic-gear">⚙</span><span class="lb">Настройки</span></button>
           </nav>
           <div class="hint">${desk
-            ? 'WASD или стрелки — ход · Пробел — старт · Esc — пауза'
+            ? 'WASD или стрелки — ход · R — мгновенный повтор · Esc — пауза'
             : 'Тап — шаг вперёд · свайп — в сторону или назад'}</div>
         </footer>
       </div>`;
@@ -255,7 +261,7 @@ export function createShell({
           sfx?.('bump');
           const note = root.querySelector('#mtn-lock-note');
           if (note) {
-            note.textContent = '🔒 K2 откроется после вершины Эвереста (8 848 м)';
+            note.textContent = '🔒 K2 откроется на Южном седле Эвереста (7 950 м)';
             note.classList.add('on');
             clearTimeout(note._t);
             note._t = setTimeout(() => note.classList.remove('on'), 3200);
@@ -325,7 +331,8 @@ export function createShell({
       ? `<div class="new-badges">${run.newBadges.map((b) => `<span title="${b.sub || ''}"><i aria-hidden="true">🏅</i>${b.name}</span>`).join('')}</div>` : '';
     const stamps = [
       isBest ? '<div class="stamp">Новый рекорд!</div>' : '',
-      run.summited ? `<div class="stamp summit">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</div>` : '',
+      run.unlockedK2 ? '<div class="stamp summit">K2 открыта!</div>' : '',
+      run.summitPlanted ? '<div class="stamp summit">Открытка с вершины</div>' : (run.summited ? `<div class="stamp summit">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</div>` : ''),
     ].join('');
 
     const info = getMenuInfo?.() || { cps: [] };
@@ -372,7 +379,9 @@ export function createShell({
             </div>
             <div class="fact"><span class="fact-lb">Заметка с тропы</span>${factFor(biome.id, run.maxLane)}</div>
             <div class="results-buttons">
-              <button type="button" data-a="again" class="primary again-btn">${againLabel}${desk ? ' <kbd>↵</kbd>' : ''}</button>
+              <button type="button" data-a="again" class="primary again-btn">${againLabel}${desk ? ' <kbd>R</kbd>' : ''}</button>
+              ${run.unlockedK2 ? '<button type="button" data-a="go-k2" class="primary">🏔 Попробовать K2</button>' : ''}
+              ${run.giftCamp ? `<button type="button" data-a="camp-gift" class="results-gift-btn">🎁 Оставить подарок для ${rivalGenitive(save.rival())} · ${esc(run.giftCamp.name)}</button>` : ''}
               <div class="results-sec">
                 <button type="button" data-a="tent">🧥 Гардероб</button>
                 <button type="button" data-a="home" title="Меню и выбор лагеря">⛺ Меню</button>
@@ -387,6 +396,8 @@ export function createShell({
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'tent') { sfx?.('ui'); tent(); return; }
       if (a === 'home') { sfx?.('ui'); title(); return; }
+      if (a === 'camp-gift' && run.giftCamp) { sfx?.('ui'); onCampGiftFromResults?.(run.giftCamp, run); return; }
+      if (a === 'go-k2') { sfx?.('ui'); save.set({ mountain: 'k2' }); onMountain?.('k2'); hide(); onStart({ mountain: 'k2', band: 0 }); return; }
       if (a === 'again') { restartFromResults(); }
     });
   }
@@ -413,7 +424,19 @@ export function createShell({
     const selEgg = isShelf ? (EGGS.find((e) => e.id === inspectId) || EGGS.find((e) => gotEggs.includes(e.id)) || null) : null;
     const selGot = selEgg ? gotEggs.includes(selEgg.id) : false;
 
+    const hasPostcard = (d.badges || []).includes('summit_postcard');
+    const postcardDate = d.summitPostcardAt ? new Date(d.summitPostcardAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const postcardHtml = hasPostcard ? `
+      <div class="postcard-keepsake">
+        <div class="pk-flags" aria-hidden="true"><span></span><span></span></div>
+        <div class="pk-txt">
+          <b>Открытка с вершины · 8 848 м</b>
+          <span>Два флага на крыше мира${postcardDate ? ` · ${esc(postcardDate)}` : ''}</span>
+        </div>
+      </div>` : '';
+
     const shelfHtml = `
+      ${postcardHtml}
       <div class="shelf-grid">
         ${EGGS.map((e) => {
           const has = gotEggs.includes(e.id);
@@ -558,6 +581,8 @@ export function createShell({
       <label class="toggle"><span>Звук</span><input type="checkbox" data-k="sound" ${s.sound ? 'checked' : ''}></label>
       <label class="toggle"><span>Музыка</span><input type="checkbox" data-k="music" ${s.music !== false ? 'checked' : ''}></label>
       <label class="toggle"><span>Тряска и вспышки</span><input type="checkbox" data-k="motion" ${s.motion ? 'checked' : ''}></label>
+      <label class="toggle"><span>Спокойный вид (меньше отвлечений)</span><input type="checkbox" data-k="calmView" ${s.calmView !== false ? 'checked' : ''}></label>
+      <label class="toggle"><span>Движущиеся призраки на тропе</span><input type="checkbox" data-k="ghosts" ${s.ghosts ? 'checked' : ''}></label>
       ${badgesBlock()}
       ${eggsBlock()}
       <div class="credits">Музыка: Сати, Сметана, Григ (Musopen, CC0/PD) · звуки: Kenney · всё CC0</div>
@@ -575,8 +600,137 @@ export function createShell({
     root.querySelector('[data-a=close]').addEventListener('click', (e) => { e.stopPropagation(); title(); });
   }
 
+  // ---------- K2 Campfire 1-of-3 Choice Cards ----------
+  function campChoice(camp, { onPick, onSkip, onOpenGift }) {
+    currentScreen = 'camp_choice';
+    const desk = isDesktop();
+    const cards = camp.cards || [];
+    const rivGen = rivalGenitive(save.rival());
+    root.innerHTML = `
+      <div class="screen camp-modal is-k2">
+        <div class="campfire-sheet" role="dialog" aria-modal="true" aria-labelledby="cf-title">
+          <div class="cf-head">
+            <h2 id="cf-title">Привал · ${esc(camp.name)}</h2>
+            <p>Выбери помощь у костра на следующий переход</p>
+          </div>
+          <div class="camp-cards">
+            ${cards.map((c, idx) => `
+              <button type="button" class="camp-card role-${esc(c.role)}" data-card="${esc(c.id)}">
+                <span class="cc-top">
+                  <span class="cc-ic" aria-hidden="true">${c.icon}</span>
+                  ${desk ? `<kbd class="cc-key">${idx + 1}</kbd>` : ''}
+                </span>
+                <h3>${esc(c.name)}</h3>
+                <p>${esc(c.desc)}</p>
+              </button>`).join('')}
+          </div>
+          <div class="cf-foot">
+            <button type="button" class="cf-gift-btn" data-a="gift">🎁 Оставить подарок для ${rivGen}</button>
+            <button type="button" class="cf-skip-btn" data-a="skip">Продолжить без выбора${desk ? ' <kbd>Esc</kbd>' : ''}</button>
+          </div>
+        </div>
+      </div>`;
+    root.className = 'on';
+    root.querySelector('.camp-modal').addEventListener('click', (e) => {
+      const cardBtn = e.target.closest('button[data-card]');
+      if (cardBtn) {
+        e.stopPropagation();
+        sfx?.('ui');
+        hide();
+        onPick?.(cardBtn.dataset.card);
+        return;
+      }
+      const a = e.target.closest('button')?.dataset.a;
+      if (a === 'gift') { e.stopPropagation(); sfx?.('ui'); onOpenGift?.(); return; }
+      if (a === 'skip') { e.stopPropagation(); sfx?.('ui'); hide(); onSkip?.(); return; }
+    });
+  }
+
+  // ---------- Partner Camp Gift Composer ----------
+  function campGift(camp, { fromProfile = save.profile(), existingGift = null, onSend, onCancel }) {
+    currentScreen = 'camp_gift';
+    const rivGen = rivalGenitive(save.rival());
+    let chosenKind = existingGift?.kind === 'rope' ? 'rope' : 'tea';
+    const presets = giftNotePresets(fromProfile);
+    const initialNote = existingGift?.note || '';
+
+    root.innerHTML = `
+      <div class="screen camp-modal">
+        <div class="gift-composer" role="dialog" aria-modal="true" aria-labelledby="gc-title">
+          <div class="gc-head">
+            <h2 id="gc-title">Подарок для ${rivGen} · ${esc(camp.name)}</h2>
+            <p>Свёрток будет ждать прямо у палатки на следующем подъёме</p>
+          </div>
+          <div class="gift-seg" role="radiogroup" aria-label="Что положить в подарок">
+            <button type="button" class="gseg-opt${chosenKind === 'tea' ? ' on' : ''}" data-kind="tea" role="radio" aria-checked="${chosenKind === 'tea'}">
+              <span class="gseg-ic" aria-hidden="true">☕</span>
+              <span class="gseg-txt"><b>Горячий чай</b><small>Защитит от одного удара</small></span>
+            </button>
+            <button type="button" class="gseg-opt${chosenKind === 'rope' ? ' on' : ''}" data-kind="rope" role="radio" aria-checked="${chosenKind === 'rope'}">
+              <span class="gseg-ic" aria-hidden="true">🪢</span>
+              <span class="gseg-txt"><b>Верёвка шерпы</b><small>Вытянет из трещины или ручья</small></span>
+            </button>
+          </div>
+          <div class="gc-note-wrap">
+            <label for="gc-note-in">Короткая записка</label>
+            <input id="gc-note-in" type="text" maxlength="60" placeholder="Напиши пару тёплых слов…" autocomplete="off" />
+            <div class="gift-presets">
+              ${presets.map((p) => `<button type="button" class="gp-btn" data-preset="${esc(p)}">${esc(p)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="gc-actions">
+            <button type="button" class="primary" data-a="send">🎁 Оставить у палатки</button>
+            <button type="button" data-a="cancel">Назад</button>
+          </div>
+        </div>
+      </div>`;
+    root.className = 'on';
+    const noteInput = root.querySelector('#gc-note-in');
+    noteInput.value = initialNote;
+
+    root.querySelector('.camp-modal').addEventListener('click', (e) => {
+      const kBtn = e.target.closest('button[data-kind]');
+      if (kBtn) {
+        e.stopPropagation(); sfx?.('ui');
+        chosenKind = kBtn.dataset.kind;
+        root.querySelectorAll('button[data-kind]').forEach((b) => {
+          const on = b.dataset.kind === chosenKind;
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+        return;
+      }
+      const pBtn = e.target.closest('button[data-preset]');
+      if (pBtn) {
+        e.stopPropagation(); sfx?.('ui');
+        noteInput.value = pBtn.dataset.preset;
+        noteInput.focus();
+        return;
+      }
+      const a = e.target.closest('button')?.dataset.a;
+      if (a === 'send') {
+        e.stopPropagation();
+        hide();
+        onSend?.({ kind: chosenKind, note: noteInput.value.trim().slice(0, 60) });
+        return;
+      }
+      if (a === 'cancel') {
+        e.stopPropagation(); sfx?.('ui');
+        hide();
+        onCancel?.();
+      }
+    });
+    noteInput.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        hide();
+        onSend?.({ kind: chosenKind, note: noteInput.value.trim().slice(0, 60) });
+      }
+    });
+  }
+
   function hide() { root.className = ''; root.innerHTML = ''; currentScreen = null; }
   const visible = () => root.classList.contains('on');
   const screen = () => currentScreen;
-  return { title, results, tent, bag, settings, hide, visible, screen, isUnlocked };
+  return { title, results, tent, bag, settings, campChoice, campGift, hide, visible, screen, isUnlocked };
 }

@@ -28,8 +28,23 @@ export function createInput(el, onDir, opts = {}) {
     }
   }, { passive: true });
   window.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) {
+      if (e.code === 'Escape' && !e.repeat && opts.onPause) { e.preventDefault(); opts.onPause(true); }
+      return;
+    }
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+      if (!e.repeat && opts.onDigit) {
+        const idx = parseInt(e.code.slice(-1), 10) - 1;
+        if (opts.onDigit(idx)) { e.preventDefault(); return; }
+      }
+    }
     if (e.code === 'Escape' || e.code === 'KeyP') {
-      if (!e.repeat && opts.onPause) { e.preventDefault(); opts.onPause(); }
+      if (!e.repeat && opts.onPause) { e.preventDefault(); opts.onPause(e.code === 'Escape'); }
+      return;
+    }
+    if (e.code === 'KeyR') {
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && opts.onRestart) { e.preventDefault(); opts.onRestart(); }
       return;
     }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') {

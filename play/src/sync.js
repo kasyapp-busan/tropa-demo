@@ -4,6 +4,77 @@ import { KASYM_BEST_LANE } from './personal.js';
 
 export const SYNC_DB_URL = 'https://tropa-climb-2026-default-rtdb.firebaseio.com';
 const RIVAL_CACHE_PREFIX = 'tropa.rival.v1.';
+const GIFT_CACHE_PREFIX = 'tropa.gifts.v1.';
+const GIFT_SEEN_THANKED_PREFIX = 'tropa.gifts.thanked.v1.';
+
+export const VALID_GIFT_KEYS = new Set([
+  'everest_1', 'everest_2', 'everest_3', 'everest_4',
+  'k2_1', 'k2_2', 'k2_3', 'k2_4',
+]);
+
+export const GIFT_CAMP_GENITIVE = {
+  everest_1: 'Лагеря I',
+  everest_2: 'Лагеря II',
+  everest_3: 'Лагеря III',
+  everest_4: 'Южного седла',
+  k2_1: 'Лагеря I (K2)',
+  k2_2: 'Лагеря II (K2)',
+  k2_3: 'Лагеря III (K2)',
+  k2_4: 'Лагеря IV (K2)',
+};
+
+export function sanitizeGift(raw, toPlayer) {
+  if (!raw || typeof raw !== 'object') return null;
+  const from = raw.from;
+  if ((from !== 'arailym' && from !== 'kasym') || from === toPlayer) return null;
+  const kind = raw.kind === 'rope' ? 'rope' : raw.kind === 'tea' ? 'tea' : null;
+  if (!kind) return null;
+  const note = String(raw.note ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60);
+  const at = Number(raw.at);
+  if (!Number.isFinite(at) || at <= 0) return null;
+  return { from, kind, note, at: Math.round(at), thanked: !!raw.thanked };
+}
+
+export function mergeGiftMaps(localMap, cloudMap, toPlayer) {
+  const merged = {};
+  const localAheadKeys = [];
+  for (const key of VALID_GIFT_KEYS) {
+    const loc = sanitizeGift(localMap?.[key], toPlayer);
+    const cld = sanitizeGift(cloudMap?.[key], toPlayer);
+    if (!loc && !cld) continue;
+    if (loc && !cld) {
+      merged[key] = loc;
+      localAheadKeys.push(key);
+    } else if (!loc && cld) {
+      merged[key] = cld;
+    } else if (loc.at > cld.at) {
+      merged[key] = loc;
+      localAheadKeys.push(key);
+    } else if (cld.at > loc.at) {
+      merged[key] = cld;
+    } else {
+      const thanked = loc.thanked || cld.thanked;
+      merged[key] = { ...cld, thanked };
+      if (loc.thanked && !cld.thanked) localAheadKeys.push(key);
+    }
+  }
+  return { merged, localAheadKeys };
+}
+
+export function findNewThankedGifts(sentMap, seenTokens = new Set()) {
+  const fresh = [];
+  for (const [key, gift] of Object.entries(sentMap || {})) {
+    if (!VALID_GIFT_KEYS.has(key) || !gift?.thanked) continue;
+    const token = `${key}:${gift.at}`;
+    if (seenTokens.has(token)) continue;
+    fresh.push({ key, gift, token });
+  }
+  return fresh;
+}
+
+export function checkRivalOvertake({ lane, rivalLane, startLane = 0, alreadyPassed = false, qaMode = false }) {
+  return !qaMode && !alreadyPassed && rivalLane > 4 && startLane < rivalLane && lane > rivalLane;
+}
 
 export const PROFILES = {
   arailym: { id: 'arailym', name: 'Арайлым', color: '#E87A9E', ghostColor: '#F59BB8' },
@@ -84,6 +155,7 @@ export function mergeSaveWithCloud(local, cloud) {
     if (uEgg.length > (local.eggs?.length || 0)) { patch.eggs = uEgg; changed = true; }
     const uLm = union(local.litterMilestones, bk.litterMilestones);
     if (uLm.length > (local.litterMilestones?.length || 0)) { patch.litterMilestones = uLm; changed = true; }
+    if ((bk.summitPostcardAt || 0) > 0 && !(local.summitPostcardAt || 0)) { patch.summitPostcardAt = bk.summitPostcardAt; changed = true; }
   }
   // Keep ghost trace for the best run (or adopt cloud ghost if local doesn't have one)
   const gE = (cloudBest > (local.best || 0) && cloudGhostE) ? cloudGhostE : (local.ghost?.everest || cloudGhostE || null);
@@ -125,10 +197,153 @@ function buildPayload(d) {
   return payload;
 }
 
-export function createSync(save, { dbUrl = SYNC_DB_URL, onRivalUpdate, onMerged } = {}) {
+export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalUpdate, onMerged, onGiftsUpdate, onGiftThanked } = {}) {
   let state = 'idle'; // 'idle' | 'syncing' | 'synced' | 'offline'
   let lastFetch = 0;
   let pushTimer = null;
+  let profileEpoch = 0;
+
+  async function fetchJson(url, opts = {}, timeoutMs = 8000) {
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, ctl ? { ...opts, signal: ctl.signal } : opts);
+      return res;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function loadGiftCache(toPlayer) {
+    try {
+      const raw = localStorage.getItem(GIFT_CACHE_PREFIX + toPlayer);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      const clean = {};
+      for (const key of VALID_GIFT_KEYS) {
+        const g = sanitizeGift(parsed?.[key], toPlayer);
+        if (g) clean[key] = g;
+      }
+      return clean;
+    } catch { return {}; }
+  }
+  function saveGiftCache(toPlayer, map) {
+    if (qaMode) return;
+    try { localStorage.setItem(GIFT_CACHE_PREFIX + toPlayer, JSON.stringify(map)); } catch { /* ignore */ }
+  }
+  function loadSeenThanked(me) {
+    try {
+      const raw = localStorage.getItem(GIFT_SEEN_THANKED_PREFIX + me);
+      return new Set(raw ? JSON.parse(raw) : []);
+    } catch { return new Set(); }
+  }
+  function saveSeenThanked(me, set) {
+    if (qaMode) return;
+    try { localStorage.setItem(GIFT_SEEN_THANKED_PREFIX + me, JSON.stringify([...set].slice(-40))); } catch { /* ignore */ }
+  }
+
+  let incomingGifts = loadGiftCache(save.profile());
+  let sentGifts = loadGiftCache(save.rival());
+
+  async function fetchGiftNode(toPlayer) {
+    const res = await fetchJson(`${dbUrl}/tropa/gifts/${toPlayer}.json`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+  async function fetchSingleGift(toPlayer, giftKey) {
+    const res = await fetchJson(`${dbUrl}/tropa/gifts/${toPlayer}/${giftKey}.json`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+  async function putGiftNode(toPlayer, giftKey, gift) {
+    if (qaMode) return false;
+    try {
+      const res = await fetchJson(`${dbUrl}/tropa/gifts/${toPlayer}/${giftKey}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(gift),
+      });
+      return res.ok;
+    } catch { return false; }
+  }
+
+  async function syncGifts(me, rivalId, epoch = profileEpoch) {
+    try {
+      const [inCloud, outCloud] = await Promise.all([fetchGiftNode(me), fetchGiftNode(rivalId)]);
+      if (epoch !== profileEpoch || save.profile() !== me) return;
+      const inRes = mergeGiftMaps(incomingGifts, inCloud, me);
+      incomingGifts = inRes.merged;
+      saveGiftCache(me, incomingGifts);
+      for (const k of inRes.localAheadKeys) putGiftNode(me, k, incomingGifts[k]);
+
+      const outRes = mergeGiftMaps(sentGifts, outCloud, rivalId);
+      sentGifts = outRes.merged;
+      saveGiftCache(rivalId, sentGifts);
+      for (const k of outRes.localAheadKeys) putGiftNode(rivalId, k, sentGifts[k]);
+
+      onGiftsUpdate?.(getActiveIncomingGifts());
+
+      const seen = loadSeenThanked(me);
+      const newlyThanked = findNewThankedGifts(sentGifts, seen);
+      if (newlyThanked.length) {
+        for (const item of newlyThanked) seen.add(item.token);
+        saveSeenThanked(me, seen);
+        onGiftThanked?.(newlyThanked);
+      }
+    } catch {
+      if (epoch !== profileEpoch || save.profile() !== me) return;
+      // Gifts node may be offline or DB rules not deployed yet; keep local fallback silently.
+      onGiftsUpdate?.(getActiveIncomingGifts());
+    }
+  }
+
+  function getActiveIncomingGifts() {
+    const active = {};
+    for (const [k, g] of Object.entries(incomingGifts)) {
+      if (g && !g.thanked) active[k] = g;
+    }
+    return active;
+  }
+
+  async function leaveCampGift(giftKey, { kind, note = '' }) {
+    if (!VALID_GIFT_KEYS.has(giftKey)) return { ok: false, synced: false, gift: null };
+    const me = save.profile();
+    const rivalId = save.rival();
+    const gift = sanitizeGift({ from: me, kind, note, at: Date.now(), thanked: false }, rivalId);
+    if (!gift) return { ok: false, synced: false, gift: null };
+    sentGifts = { ...sentGifts, [giftKey]: gift };
+    saveGiftCache(rivalId, sentGifts);
+    const synced = await putGiftNode(rivalId, giftKey, gift);
+    return { ok: true, synced, gift };
+  }
+
+  async function claimCampGift(giftKey) {
+    const me = save.profile();
+    const epoch = profileEpoch;
+    const cur = incomingGifts?.[giftKey];
+    if (!cur || cur.thanked) return false;
+    const updated = { ...cur, thanked: true };
+    incomingGifts = { ...incomingGifts, [giftKey]: updated };
+    saveGiftCache(me, incomingGifts);
+    onGiftsUpdate?.(getActiveIncomingGifts());
+    if (qaMode) return false;
+    try {
+      const remoteRaw = await fetchSingleGift(me, giftKey);
+      const remote = sanitizeGift(remoteRaw, me);
+      if (remote && remote.at > cur.at) {
+        // Partner already left a newer gift at this camp; adopt it instead of overwriting!
+        if (epoch === profileEpoch && save.profile() === me) {
+          incomingGifts = { ...incomingGifts, [giftKey]: remote };
+          saveGiftCache(me, incomingGifts);
+          onGiftsUpdate?.(getActiveIncomingGifts());
+        }
+        return false;
+      }
+    } catch {
+      // Offline or unreachable — fall through to best-effort PUT (which will fail cleanly if offline).
+    }
+    return putGiftNode(me, giftKey, updated);
+  }
 
   function loadCachedRival(rivalId) {
     const meta = PROFILES[rivalId] || PROFILES.kasym;
@@ -169,7 +384,7 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, onRivalUpdate, onMerged 
   }
 
   async function pushMine(d = save.get()) {
-    if (!hasMeaningfulProgress(d)) return false;
+    if (qaMode || !hasMeaningfulProgress(d)) return false;
     const me = save.profile();
     try {
       const res = await fetch(`${dbUrl}/tropa/players/${me}.json`, {
@@ -198,16 +413,19 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, onRivalUpdate, onMerged 
     state = 'syncing';
     const me = save.profile();
     const rivalId = save.rival();
+    const epoch = profileEpoch;
     rivalData = loadCachedRival(rivalId);
     try {
       const [myCloud, rivCloud] = await Promise.all([fetchNode(me), fetchNode(rivalId)]);
+      if (epoch !== profileEpoch || save.profile() !== me) return rivalData;
       // 1. Safe merge for current player (never drops local progress; restores on fresh device)
       const { merged, shouldPush } = mergeSaveWithCloud(save.get(), myCloud);
       if (merged) {
         save.set(merged, { silent: true });
         onMerged?.(merged);
       }
-      if (shouldPush) await pushMine(save.get());
+      if (shouldPush && !qaMode) await pushMine(save.get());
+      if (epoch !== profileEpoch || save.profile() !== me) return rivalData;
 
       // 2. Update rival data & cache offline copy
       const meta = PROFILES[rivalId] || PROFILES.kasym;
@@ -230,21 +448,32 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, onRivalUpdate, onMerged 
       }
       state = 'synced';
       onRivalUpdate?.(rivalData);
+      await syncGifts(me, rivalId, epoch);
     } catch {
+      if (epoch !== profileEpoch || save.profile() !== me) return rivalData;
       state = 'offline';
+      onGiftsUpdate?.(getActiveIncomingGifts());
     }
     return rivalData;
   }
 
-  save.onChange(() => schedulePush());
+  save.onChange(() => { if (!qaMode) schedulePush(); });
 
   return {
     syncNow,
     pushMine,
     getRival: () => rivalData,
     status: () => state,
+    getIncomingGifts: getActiveIncomingGifts,
+    getSentGifts: () => ({ ...sentGifts }),
+    leaveCampGift,
+    claimCampGift,
     reloadProfile() {
+      profileEpoch++;
+      clearTimeout(pushTimer);
       rivalData = loadCachedRival(save.rival());
+      incomingGifts = loadGiftCache(save.profile());
+      sentGifts = loadGiftCache(save.rival());
       lastFetch = 0;
       return syncNow({ force: true });
     },

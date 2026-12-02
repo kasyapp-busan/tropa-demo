@@ -1,6 +1,6 @@
 // Visual layer: lanes, movers, props, player animation, effects, sky. Reads world + sim; never mutates them.
 import * as THREE from '../vendor/three.module.min.js';
-import { COLS, DECO, moverX, seracState, windState, chuteState, isPlatformLane, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving } from './world.js';
+import { COLS, DECO, WRAP, moverX, seracState, windState, chuteState, isPlatformLane, isDeadlyType, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving } from './world.js';
 import { HOP_TIME, CRUMBLE_TIME } from './sim.js';
 import { makePropMesh, getPropGeometry, FACES_PLUS_X } from './props.js';
 import { createBatch, placeMatrix } from './batch.js';
@@ -23,7 +23,22 @@ const GROUNDS = {
   yellowrock: ['#CDB98A', '#C2AC7B', '#D8C79C', '#FFFBF5', '#B9A274', '#F4EEE3'],
   scree: ['#9C948C', '#8C8279', '#A8A097', '#E3ECF8', '#857D76'],
   camp: ['#B9B2A8', '#AFA597', '#C9C1B4', '#FFFBF5'],
-  glass: ['#66C2F0', '#58B6EA', '#78CCF4', '#4FAEE6', '#88D4F6'], // unmistakable mirror-cyan glassy slide ice
+  glass: ['#66C2F0', '#58B6EA', '#78CCF4', '#4FAEE6', '#88D4F6'],
+};
+// Calm Focus ground palettes: cohesive low-contrast surface tones so hazards, pickups & character pop effortlessly
+const CALM_GROUNDS = {
+  moraine: ['#B5ACA2', '#ADA49A', '#BEB5AB', '#A79E94'],
+  snow: ['#F7F8FB', '#F2F4F8', '#FAFBFD', '#EDF1F6'],
+  ice: ['#DCEAF6', '#D5E5F3', '#E2EEF8', '#CFE1F1'],
+  blueice: ['#D8E7F4', '#D1E2F1', '#DFEBF6', '#CADDF0'],
+  deepice: ['#88C0E6', '#7EB8E0', '#92C7EA', '#75B1DC'],
+  obsidian: ['#4E566A', '#485063', '#555E72', '#444C5E'],
+  granite: ['#788092', '#70788A', '#81899B', '#6A7284'],
+  pass: ['#CBBBA4', '#C4B39C', '#D2C3AD', '#BEAD96'],
+  yellowrock: ['#D2C095', '#CBB78B', '#D8C79E', '#C4B083'],
+  scree: ['#9B938B', '#938B83', '#A39B93', '#8D857D'],
+  camp: ['#BEB6AC', '#B6AEA3', '#C6BEB4', '#B0A79C'],
+  glass: ['#66C2F0', '#5CB9EB', '#72C9F3', '#54B3E7'],
 };
 const SKIES = {
   day: ['#89BCE8', '#CBE0F5', '#F7DEE6'],
@@ -48,6 +63,26 @@ const makeGlowTex = () => _glowTex || (_glowTex = (() => {
 })());
 let _glowMat = null;
 const glowMatFn = () => _glowMat || (_glowMat = new THREE.SpriteMaterial({ map: makeGlowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8, fog: false }));
+let _warmGlowTex = null;
+const makeWarmGlowTex = () => _warmGlowTex || (_warmGlowTex = (() => {
+  if (typeof document.createElement !== 'function') return null;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const cx = cv.getContext('2d'); const gr = cx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,212,130,0.95)'); gr.addColorStop(0.45, 'rgba(255,168,90,0.42)'); gr.addColorStop(1, 'rgba(255,150,70,0)');
+  cx.fillStyle = gr; cx.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+})());
+let _warmGlowMat = null;
+const warmGlowMatFn = () => _warmGlowMat || (_warmGlowMat = new THREE.SpriteMaterial({ map: makeWarmGlowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.72, fog: false }));
+
+const DROP_BIOMES = new Set(['lhotse', 'yellow_band', 'south_col', 'death_zone', 'abruzzi', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck']);
+const ICE_CLIFF_BIOMES = new Set(['icefall', 'blue_glacier', 'serac_field', 'lhotse']);
+function isDropCell(lane, x) {
+  if (lane.movers || lane.type === 'serac') return false; // keep solid snow under cross-moving climbers & seracs
+  if ((lane.ridge || lane.biome === 'summit' || lane.biome === 'k2_summit') && Math.abs(x) > COLS + 1) return true; // open sky/cloud drop-offs on BOTH sides at the ridge & summit!
+  if (DROP_BIOMES.has(lane.biome) && x > COLS + 1) return true; // sheer right abyss
+  return false;
+}
 
 // Named places along the route (real South Col landmarks), shown as signposts
 const laneAt = (alt) => Math.round((alt - BASE_ALT) / M_PER_LANE);
@@ -94,7 +129,8 @@ function signPost(text, x, color = '#F4F1EA', big = false) {
 // Small non-blocking ground details so no cell looks empty (stones, snow tufts, cracks, route wands, cairns)
 const TRACK = { moraine: '#968C82', snow: '#E4E8EF', ice: '#C3D8EA', blueice: '#AFCBE3', deepice: '#6DAAD9', obsidian: '#6A7389', granite: '#99A1B3', pass: '#B6A58D', yellowrock: '#BBA67A', scree: '#8A827B' };
 const STONES = { moraine: ['#8C8279', '#9C948C', '#7A7068'], scree: ['#857D76', '#6E6862'], obsidian: ['#3A4154', '#4B5368', '#788299'], granite: ['#596073', '#6E7588', '#A5ADC0'], pass: ['#A3937D', '#8C7B66', '#E8DFD1'], yellowrock: ['#B9A274', '#A58F63'], snow: ['#87A1C1', '#9CB0CC'], ice: ['#8FBDDF', '#A9CDE8'], blueice: ['#7FAAD3', '#94BBDD'], deepice: ['#5A96C7', '#79B4DF', '#D6ECFA'], camp: ['#8C8279', '#9C948C'] };
-function addDetails(batch, lane, n, platform, span = DECO) {
+function addDetails(batch, lane, n, platform, span = DECO, calmView = true) {
+  const opts = { calmView };
   if (platform) {
     // icicles / snow on crevasse lips
     for (let x = -span; x <= span; x++) if (hash2(x, n * 5) < 0.35) batch.addBox(x - 0.04 + (hash2(n, x) - 0.5) * 0.6, -0.32, 0.4, 0.07, 0.3, 0.05, '#DCEBF7');
@@ -103,18 +139,32 @@ function addDetails(batch, lane, n, platform, span = DECO) {
   const ground = lane.type === 'camp' ? 'camp' : lane.ground;
   const stones = STONES[ground] || STONES.snow;
   const snowy = ['snow', 'ice', 'blueice', 'deepice'].includes(ground);
+  const calm = opts.calmView !== false;
   for (let x = -span; x <= span; x++) {
     if (lane.obstacles.has(x) || lane.fragile?.has(x)) continue;
+    const inside = Math.abs(x) <= COLS;
     const r = hash2(x * 13, n * 7), r2 = hash2(n * 11, x * 3);
     const ox = x + (r2 - 0.5) * 0.6, oz = (r - 0.5) * 0.6;
-    if (r < 0.28) { // little stones
-      const k = 1 + Math.floor(r2 * 3);
+    if (calm && inside) {
+      // Quiet playable tiles so hazards and pickups stand out cleanly
+      if (r < 0.08) {
+        const sz = 0.06 + hash2(x, n) * 0.06;
+        batch.addBox(ox - 0.04, 0, oz, sz, sz * 0.65, sz, stones[0]);
+      } else if (r < 0.14 && snowy) {
+        batch.addBox(ox - 0.14, 0, oz - 0.04, 0.28, 0.035, 0.09, '#FFFFFF');
+      } else if (r < 0.18 && (ground === 'ice' || ground === 'blueice')) {
+        batch.addBox(ox - 0.24, 0.003, oz, 0.48, 0.006, 0.025, '#6E9CC8', false);
+      }
+      continue;
+    }
+    if (r < (calm ? 0.14 : 0.28)) { // little stones
+      const k = 1 + Math.floor(r2 * (calm ? 2 : 3));
       for (let i = 0; i < k; i++) { const sz = 0.06 + hash2(x + i, n) * 0.09; batch.addBox(ox + i * 0.11 - 0.1, 0, oz + (i % 2) * 0.08, sz, sz * 0.7, sz, stones[i % stones.length]); }
-    } else if (r < 0.42 && snowy) { // snow tufts / sastrugi
+    } else if (r < (calm ? 0.24 : 0.42) && snowy) { // snow tufts / sastrugi
       batch.addBox(ox - 0.18, 0, oz - 0.05, 0.36, 0.05, 0.12, '#FFFFFF'); batch.addBox(ox - 0.08, 0.05, oz - 0.03, 0.18, 0.04, 0.08, '#FFFFFF');
-    } else if (r < 0.52 && (ground === 'ice' || ground === 'blueice')) { // cracks in the ice
+    } else if (r < (calm ? 0.30 : 0.52) && (ground === 'ice' || ground === 'blueice')) { // cracks in the ice
       batch.addBox(ox - 0.3, 0.003, oz, 0.6, 0.006, 0.03, '#6E9CC8', false); batch.addBox(ox + 0.1, 0.003, oz - 0.15, 0.03, 0.006, 0.3, '#6E9CC8', false);
-    } else if (r < 0.56 && !snowy) { // snow patch on rock
+    } else if (r < (calm ? 0.34 : 0.56) && !snowy) { // snow patch on rock
       batch.addBox(ox - 0.22, 0.002, oz - 0.18, 0.44, 0.02, 0.36, '#FFFBF5', false);
     }
   }
@@ -229,7 +279,9 @@ export function createView(scene, world, sim, opts = {}) {
     g.position.z = -n;
     const view = { n, lane, group: g, movers: [], pickups: new Map(), extras: {} };
     const platform = isPlatformLane(lane.type);
-    const pal = GROUNDS[lane.type === 'camp' ? 'camp' : lane.ground] || GROUNDS.snow;
+    const calm = opts.getCalmView ? !!opts.getCalmView() : true;
+    const gMap = calm ? CALM_GROUNDS : GROUNDS;
+    const pal = gMap[lane.type === 'camp' ? 'camp' : lane.ground] || gMap.snow;
     const cols = SPAN * 2 + 1;
     const blocks = new THREE.InstancedMesh(blockGeo, blockMat, cols);
     blocks.receiveShadow = true;
@@ -237,21 +289,26 @@ export function createView(scene, world, sim, opts = {}) {
     for (let x = -SPAN; x <= SPAN; x++) {
       let y = -0.17, hex;
       const r = hash2(n, x);
-      if (lane.fragile?.has(x)) {
+      const outer = Math.abs(x) > COLS;
+      const drop = isDropCell(lane, x);
+      if (drop) {
+        hex = lane.ridge ? '#6D6898' : lane.sky === 'night' ? '#121E3D' : '#6A8BB8';
+        y = -3.4; // sheer high-altitude drop-off into floating clouds
+      } else if (lane.fragile?.has(x)) {
         // Dark crevasse chasm sits underneath a crumbling cornice slab
         hex = '#263B5E'; y = -0.95;
-      } else if (lane.type === 'slide') { hex = pal[Math.floor(r * pal.length)]; if (Math.abs(x) > COLS) { hex = '#E3F1FA'; y += 0.04 + r * 0.06; } }
+      } else if (lane.type === 'slide') { hex = pal[Math.floor(r * pal.length)]; if (outer) { hex = '#C9DEEE'; y += 0.06 + r * 0.05; } }
       else if (platform) {
         if (lane.type === 'stream') { hex = r < 0.5 ? '#9CC6E4' : '#8FBDDF'; y = -0.32; }
         else { hex = r < 0.5 ? '#3E5F8F' : '#355585'; y = -0.95; }
       } else {
         hex = pal[Math.floor(r * pal.length)];
-        if (Math.abs(x) > COLS) y += 0.04 + r * 0.08; // edges slightly raised, rugged
-        // the trodden route: a compacted track following the guaranteed path (real trail = gentle guidance)
+        if (outer) y += (calm ? 0.10 : 0.04) + r * 0.05; // clean raised outer corridor frame
+        // the trodden route: a subtle compacted track following the guaranteed path
         if (n > 0 && x === world.pathAt(n) && !['camp', 'gate_closed'].includes(lane.type)) hex = TRACK[lane.ground] || '#E9ECF2';
         if (lane.type === 'gate_closed') hex = '#E3ECF8';
       }
-      c.set(hex).offsetHSL(0, 0, (hash2(x, n * 3) - 0.5) * 0.03);
+      c.set(hex).offsetHSL(0, outer && calm && !drop ? -0.14 : 0, (hash2(x, n * 3) - 0.5) * (calm && !outer ? 0.012 : 0.03) + (outer && calm && !drop ? -0.14 : 0));
       m4.makeTranslation(x, y, 0);
       blocks.setMatrixAt(i, m4); blocks.setColorAt(i, c); i++;
     }
@@ -346,23 +403,87 @@ export function createView(scene, world, sim, opts = {}) {
       place(kind, kind === 'tent_mess' ? x + 0.5 : x, 1, kind === 'tent_mess' ? 0 : rot);
     }
     for (const d of lane.deco) {
+      if (isDropCell(lane, d.x)) continue;
       if (lane.special === 'yeti' && d.x === -(COLS + 1)) continue; // keep his spot clear
       const sc = 0.85 + hash2(d.x, n) * 0.35;
       place(d.kind, d.x + (hash2(n, d.x) - 0.5) * 0.3, sc, hash2(d.x * 7, n) * Math.PI * 2);
     }
-    // wide screens: keep the valley going past DECO with the same lane's scenery kinds (deterministic per cell)
+    // wide screens: keep the valley going past DECO with sparser scenery (never over drop-off abysses)
     if (SPAN > DECO && lane.deco.length) for (let c = DECO + 1; c <= SPAN; c++) for (const side of [-1, 1]) {
       const x = side * c;
-      if (hash2(n * 7 + 3, x) < 0.55) { const kind = lane.deco[Math.floor(hash2(x, n * 13) * lane.deco.length)].kind; place(kind, x + (hash2(n, x) - 0.5) * 0.3, 0.85 + hash2(x, n) * 0.35, hash2(x * 7, n) * Math.PI * 2); }
+      if (isDropCell(lane, x)) continue;
+      if (hash2(n * 7 + 3, x) < (calm ? 0.16 : 0.45)) { const kind = lane.deco[Math.floor(hash2(x, n * 13) * lane.deco.length)].kind; place(kind, x + (hash2(n, x) - 0.5) * 0.3, 0.85 + hash2(x, n) * 0.35, hash2(x * 7, n) * Math.PI * 2); }
     }
-    // far "valley walls" for depth: only on non-traffic lanes so cross-moving NPCs never clip through edge rocks
+    // Sculpted indie cliffs, glacial ice spires & snowdrift corridor rims along the unplayable sides (merged into lane batch = 0 extra draw calls)
     const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac';
-    if (!platform && !hasCrossTraffic) for (const side of [-1, 1]) {
-      if (hash2(n * 3, side) < 0.7) {
-        const wall = ['icefall', 'lhotse', 'cwm', 'camp1', 'camp2', 'camp3', 'blue_glacier', 'serac_field', 'bottleneck'].includes(lane.biome) ? 'serac_tall'
-          : ['abruzzi', 'house_chimney', 'black_pyramid', 'karakoram_ridge'].includes(lane.biome) ? 'slate_boulder'
-          : lane.biome === 'death_zone' || lane.biome === 'summit' || lane.biome === 'k2_summit' ? 'ice_block_b' : 'boulder_c';
-        place(wall, side * (SPAN + 0.2), 1.2 + hash2(n, side * 9) * 0.6, hash2(side, n) * 6.28);
+    if (!platform && !hasCrossTraffic) {
+      const iceWall = ICE_CLIFF_BIOMES.has(lane.biome);
+      const cliffCols = iceWall
+        ? ['#B8D9F0', '#9DC7E8', '#E5F2FB']
+        : lane.biome === 'yellow_band'
+        ? ['#B29A6D', '#9B8458', '#F2EEE6']
+        : ['abruzzi', 'black_pyramid', 'karakoram_ridge', 'bottleneck'].includes(lane.biome)
+        ? ['#3D4559', '#2F3647', '#DCE7F4']
+        : ['#768399', '#626F85', '#EFF4FA'];
+      // Soft snowdrift ridge banks right along the outer rim so the 9-column trail feels sculpted into the mountain
+      for (const side of [-1, 1]) {
+        const rx = side * (COLS + 0.72);
+        if (!isDropCell(lane, side * (COLS + 1))) {
+          const rh = 0.16 + hash2(n, side * 5) * 0.14 + (n % 4) * 0.02;
+          batch.addBox(rx - 0.22, 0.04, -0.46, 0.44, rh, 0.92, cliffCols[2]);
+        }
+        // Stepped cliff walls & glacial spires rising away from the playable trail
+        for (let step = 2; step <= Math.min(SPAN - COLS, 5); step++) {
+          const cx = side * (COLS + step);
+          if (isDropCell(lane, cx)) continue;
+          const rnd = hash2(n * 5 + step, side * 19);
+          if (rnd < (step === 2 ? 0.42 : 0.68)) {
+            const baseH = (step - 1) * (iceWall ? 0.62 : 0.48) + rnd * 0.75;
+            const w = 0.92 + (rnd * 0.28);
+            batch.addBox(cx - w / 2, 0.0, -0.5, w, baseH, 1.0, cliffCols[step % 2]);
+            batch.addBox(cx - w * 0.46, baseH, -0.46, w * 0.92, 0.14, 0.92, cliffCols[2]); // crisp snow cap!
+            if (iceWall && rnd > 0.6) batch.addBox(cx - 0.24, baseH + 0.14, -0.24, 0.48, 0.55, 0.48, '#EAF5FD');
+          }
+        }
+      }
+    }
+    // Starlight Stepping Stones (Everest Death Zone 8 100–8 350 m): glowing golden-cyan tiles
+    if (lane.starlight?.size) {
+      view.extras.starlight = new Map();
+      for (const sxCol of lane.starlight) {
+        const sg = new THREE.Group();
+        const padMat = new THREE.MeshBasicMaterial({ color: '#FFE8A0', transparent: true, opacity: 0.72 });
+        const pad = new THREE.Mesh(sgeo(0.76, 0.04, 0.76), padMat); pad.position.y = 0.02;
+        const beamMat = new THREE.MeshBasicMaterial({ color: '#AEE8FF', transparent: true, opacity: 0.22, depthWrite: false });
+        const beam = new THREE.Mesh(sgeo(0.46, 1.4, 0.46), beamMat); beam.position.y = 0.72;
+        const glow = new THREE.Sprite(glowMatFn()); glow.scale.set(1.2, 1.2, 1); glow.position.y = 0.25;
+        sg.add(pad, beam, glow);
+        sg.position.set(sxCol, 0, 0);
+        g.add(sg);
+        view.extras.starlight.set(sxCol, { grp: sg, padMat, beamMat });
+      }
+    }
+    // Warm twilight/night golden lantern light pools on camp lanes & Balcony stove
+    if ((lane.type === 'camp' || lane.special === 'balcony') && typeof document.createElement === 'function') {
+      const lamp = new THREE.Sprite(warmGlowMatFn());
+      const lx = lane.special === 'balcony' ? (lane.balconyStoveX ?? 1) : (n % 2 ? -COLS - 1.2 : COLS + 1.2);
+      lamp.scale.set(lane.special === 'balcony' ? 3.2 : 2.8, lane.special === 'balcony' ? 3.2 : 2.8, 1);
+      lamp.position.set(lx, 0.65, 0);
+      g.add(lamp);
+      view.extras.campLamp = lamp;
+    }
+    // Geneva Spur Golden Sherpa Yak (visible during clear sunbreak window!)
+    if (lane.goldenYak) {
+      const ym = makePropMesh('golden_yak');
+      if (ym) {
+        const yh = new THREE.Group(); yh.add(ym);
+        if (lane.goldenYak.dir < 0) ym.rotation.y = Math.PI;
+        if (typeof document.createElement === 'function') {
+          const halo = new THREE.Sprite(warmGlowMatFn()); halo.scale.set(2.0, 2.0, 1); halo.position.y = 0.65; yh.add(halo);
+        }
+        yh.visible = false;
+        g.add(yh);
+        view.extras.goldenYak = { holder: yh, mesh: ym, spec: lane.goldenYak };
       }
     }
     if (lane.type === 'slide') {
@@ -373,7 +494,7 @@ export function createView(scene, world, sim, opts = {}) {
         if (r < 0.55) batch.addBox(x - 0.32 + r * 0.2, 0.004, -0.3 + hash2(n, x) * 0.5, 0.42 + r * 0.3, 0.006, 0.05, '#F4FBFF', false);
         if (r > 0.8) batch.addBox(x - 0.2, 0.004, -0.1, 0.03, 0.006, 0.36, '#6FA6D6', false);
       }
-    } else addDetails(batch, lane, n, platform, SPAN);
+    } else addDetails(batch, lane, n, platform, SPAN, calm);
     if (lane.type === 'queue') for (let x = -SPAN; x <= SPAN; x += 3) { batch.addBox(x - 0.03, 0, -0.15, 0.06, 0.62, 0.06, '#C9D2DC'); }
     if (lane.obstacles.get(2) === 'snowman') addSnowman(batch, 2);
     if (world.mountain !== 'k2' && n === KASYM_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
@@ -411,6 +532,25 @@ export function createView(scene, world, sim, opts = {}) {
       const mesh = makePropMesh(kind); if (!mesh) continue;
       mesh.castShadow = false;
       mesh.position.set(x, 0.12, 0); g.add(mesh); view.pickups.set(x, mesh);
+    }
+    // Partner Camp Gift parcel sitting glowing right beside the path
+    if (lane.partnerGift && !sim.state.giftsClaimed?.has(lane.partnerGift.key)) {
+      const pgGrp = new THREE.Group();
+      const pm = makePropMesh('partner_gift');
+      if (pm) {
+        pm.castShadow = false;
+        pm.scale.setScalar(1.12);
+        pgGrp.add(pm);
+      }
+      if (typeof document.createElement === 'function') {
+        const halo = new THREE.Sprite(warmGlowMatFn());
+        halo.scale.set(2.1, 2.1, 1);
+        halo.position.set(0, 0.45, 0);
+        pgGrp.add(halo);
+      }
+      pgGrp.position.set(lane.partnerGift.col, 0, 0);
+      g.add(pgGrp);
+      view.extras.partnerGift = { grp: pgGrp, mesh: pm, key: lane.partnerGift.key };
     }
     for (const f of (opts.getFlags?.() || [])) {
       if (f.lane !== n) continue;
@@ -453,6 +593,7 @@ export function createView(scene, world, sim, opts = {}) {
     view.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh && o.geometry && o.geometry !== blockGeo && !o.userData.shared && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isSprite && o.material.map && o.userData.ownTex) { o.material.map.dispose(); o.material.dispose(); } });
     view.extras.flagMat?.dispose(); view.extras.streakMat?.dispose();
     if (view.extras.chutes) for (const c of view.extras.chutes) { c.ringMat.dispose(); c.shMat.dispose(); }
+    if (view.extras.starlight) for (const st of view.extras.starlight.values()) { st.padMat.dispose(); st.beamMat.dispose(); }
     laneViews.delete(view.n);
   }
 
@@ -572,6 +713,12 @@ export function createView(scene, world, sim, opts = {}) {
   headlamp.rotation.x = -Math.PI / 2; headlamp.position.set(0, 0.035, 1.25);
   headlampPivot.add(headlamp); root.add(headlampPivot);
 
+  // Subtle warm Focus Ring right under the player's feet so she never loses track of herself in busy snow
+  const focusRingMat = new THREE.MeshBasicMaterial({ color: '#FFFBF2', transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
+  const focusRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.41, 24), focusRingMat);
+  focusRing.rotation.x = -Math.PI / 2; focusRing.position.y = 0.025;
+  player.root.add(focusRing);
+
   // Active ice-axe anchor ring around player's boots (K2)
   const anchorRingMat = new THREE.MeshBasicMaterial({ color: '#F2C872', transparent: true, opacity: 0, depthWrite: false });
   const anchorRing = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.52, 20), anchorRingMat);
@@ -601,6 +748,46 @@ export function createView(scene, world, sim, opts = {}) {
     w.m.position.set(x, y, z); w.m.scale.setScalar(0.45); w.m.visible = true;
   }
 
+  // Pooled floating voxel cloud puffs drifting BELOW high-altitude drop-off ridges!
+  const cloudGrp = new THREE.Group();
+  const cloudMat = new THREE.MeshLambertMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.76, depthWrite: false });
+  const clouds = [];
+  for (let i = 0; i < 14; i++) {
+    const cg = new THREE.Group();
+    const m1 = new THREE.Mesh(sgeo(2.4 + (i % 3) * 0.7, 0.36, 1.3 + (i % 2) * 0.5), cloudMat);
+    const m2 = new THREE.Mesh(sgeo(1.4, 0.28, 0.9), cloudMat); m2.position.set(0.55, 0.2, 0.12);
+    cg.add(m1, m2);
+    const side = i < 10 ? 1 : -1; // mostly on right sheer abyss; 4 extra for knife-edge left abyss
+    cg.position.set(side * (COLS + 3.2 + (i % 4) * 1.45), -1.85 + (i % 3) * 0.32, (i - 7) * 2.1);
+    cg.userData = { side, speed: 0.28 + (i % 4) * 0.1, dz: (i - 7) * 2.1 };
+    cloudGrp.add(cg); clouds.push(cg);
+  }
+  cloudGrp.visible = false;
+  root.add(cloudGrp);
+
+  // Everest Balcony rising red-gold Summit Flare + Lantern Sherpa Guide + Planted Twin Summit Flags
+  const flareGrp = new THREE.Group();
+  const flareCore = new THREE.Mesh(sgeo(0.16, 0.36, 0.16), new THREE.MeshBasicMaterial({ color: '#FF5E6C' }));
+  flareGrp.add(flareCore);
+  if (typeof document.createElement === 'function') {
+    const fg = new THREE.Sprite(warmGlowMatFn()); fg.scale.set(2.2, 2.2, 1); flareGrp.add(fg);
+  }
+  flareGrp.visible = false; root.add(flareGrp);
+  let flareAnim = null;
+
+  const guideGrp = new THREE.Group();
+  const guideSherpa = makePropMesh('sherpa');
+  if (guideSherpa) { guideSherpa.rotation.y = Math.PI / 2; guideGrp.add(guideSherpa); }
+  if (typeof document.createElement === 'function') {
+    const gl = new THREE.Sprite(warmGlowMatFn()); gl.scale.set(2.8, 2.8, 1); gl.position.set(0, 0.7, 0); guideGrp.add(gl);
+  }
+  guideGrp.visible = false; root.add(guideGrp);
+
+  const summitFlagsGrp = new THREE.Group();
+  const sfMesh = makePropMesh('summit_flags');
+  if (sfMesh) summitFlagsGrp.add(sfMesh);
+  summitFlagsGrp.visible = false; root.add(summitFlagsGrp);
+
   // Dramatic 3D Sherpa Rope Rescue cameo: voxel Sherpa pops onto the safe bank with a taut crimson rope pulling you back!
   const rescueGrp = new THREE.Group();
   const rescueSherpa = makePropMesh('sherpa');
@@ -611,24 +798,24 @@ export function createView(scene, world, sim, opts = {}) {
   root.add(rescueGrp, rescueRope);
   let rescueAnim = null; // { t, sx, sz, fromX, fromZ, toX, toZ }
 
-  // Racing Ghost Climbers (translucent voxel climber silhouettes for PB & Kasym)
+  // Racing Ghost Climbers (soft translucent wisp silhouettes, optional in Settings so they never distract)
   function makeGhost(hex, label) {
     const g = new THREE.Group();
-    const mat = new THREE.MeshLambertMaterial({ color: hex, transparent: true, opacity: 0.44, depthWrite: false });
+    const mat = new THREE.MeshLambertMaterial({ color: hex, transparent: true, opacity: 0.28, depthWrite: false });
     const body = new THREE.Mesh(sgeo(0.42, 0.52, 0.30), mat); body.position.y = 0.46;
     const head = new THREE.Mesh(sgeo(0.30, 0.30, 0.30), mat); head.position.y = 0.88;
     const legs = new THREE.Mesh(sgeo(0.36, 0.24, 0.24), mat); legs.position.y = 0.12;
-    const halo = new THREE.Sprite(glowMatFn()); halo.scale.set(1.25, 1.25, 1); halo.position.y = 0.55;
+    const halo = new THREE.Sprite(glowMatFn()); halo.scale.set(1.05, 1.05, 1); halo.position.y = 0.55;
     g.add(body, head, legs, halo);
     if (label && typeof document.createElement === 'function') {
-      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 56;
       const cx = cv.getContext('2d');
-      cx.fillStyle = 'rgba(24,39,68,0.72)'; cx.beginPath(); cx.roundRect(24, 12, 208, 40, 14); cx.fill();
-      cx.fillStyle = '#FFFBF5'; cx.font = '700 22px -apple-system, Segoe UI, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-      cx.fillText(label, 128, 33);
+      cx.fillStyle = 'rgba(24,39,68,0.48)'; cx.beginPath(); cx.roundRect(42, 12, 172, 32, 12); cx.fill();
+      cx.fillStyle = '#FFFBF5'; cx.font = '700 18px -apple-system, Segoe UI, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillText(label, 128, 28);
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.88, fog: false }));
-      sp.scale.set(1.6, 0.4, 1); sp.position.set(0, 1.38, 0); g.add(sp);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.72, fog: false }));
+      sp.scale.set(1.3, 0.3, 1); sp.position.set(0, 1.32, 0); g.add(sp);
     }
     g.visible = false;
     root.add(g);
@@ -705,6 +892,48 @@ export function createView(scene, world, sim, opts = {}) {
         rebuildAbove(s.lane - 1);
       }
       if (e.type === 'crumble_drop') { burst(e.x, 0.0, -e.lane, '#B3DDF5', 10, 1.4, 1.2, 0.5, 1.1); }
+      if (e.type === 'near_miss') {
+        spawnRing(e.x, 0.14, -e.lane, '#F2C872', 1.85, 0.36);
+        burst(e.x, 0.45, -e.lane, '#FFE08A', reduced ? 4 : 10, 1.9, 2.3, 0.42, 0.9);
+      }
+      if (e.type === 'starlight') {
+        spawnRing(e.x, 0.14, -e.lane, '#AEE8FF', 2.2, 0.45);
+        burst(e.x, 0.55, -e.lane, '#FFE8A0', reduced ? 5 : 12, 1.6, 2.6, 0.65, 0.95);
+      }
+      if (e.type === 'golden_yak') {
+        spawnRing(e.x, 0.18, -e.lane, '#F2C872', 2.8, 0.52);
+        burst(e.x, 0.7, -e.lane, '#F4D078', 18, 2.2, 3.1, 0.75, 1.15);
+        burst(e.x, 0.85, -e.lane, '#FFF6DC', 10, 1.4, 2.8, 0.65, 0.95);
+      }
+      if (e.type === 'balcony') {
+        spawnRing(e.x, 0.16, -e.lane, '#FF8B5E', 3.0, 0.58);
+        burst(e.x, 0.7, -e.lane, '#F2C872', 16, 2.0, 3.2, 0.7, 1.1);
+        flareAnim = { t: 0, x: e.x, z: -e.lane };
+        flareGrp.position.set(e.x, 0.8, -e.lane);
+        flareGrp.visible = true;
+      }
+      if (e.type === 'summit_plant') {
+        summitFlagsGrp.position.set(e.x + 0.65, 0, -e.lane);
+        summitFlagsGrp.visible = true;
+        saveBounce = 0.55;
+        celebrate(e.x, e.lane);
+      }
+      if (e.type === 'partner_gift') {
+        const v = laneViews.get(e.lane);
+        if (v?.extras?.partnerGift) v.extras.partnerGift.grp.visible = false;
+        spawnRing(e.x, 0.16, -e.lane, '#E58FAE', 2.8, 0.55);
+        burst(e.x, 0.6, -e.lane, '#F2C872', 14, 1.8, 2.8, 0.7, 1.05);
+        hearts(e.x, 0.75, -e.lane, 24);
+        saveBounce = 0.4;
+      }
+      if (e.type === 'camp_pick') {
+        spawnRing(e.x, 0.16, -e.lane, '#F2C872', 2.6, 0.5);
+        burst(e.x, 0.65, -e.lane, '#F2C872', 16, 1.9, 2.8, 0.68, 1.05);
+      }
+      if (e.type === 'thermos_brew') {
+        spawnRing(e.x, 0.16, -e.lane, '#F2A35E', 2.4, 0.48);
+        burst(e.x, 0.85, -e.lane, '#FFF4E0', 10, 0.8, 2.2, 0.7, 0.9);
+      }
       if (e.type === 'wind_shelter') { burst(e.x, 0.4, -e.lane, '#FFFFFF', 6, 1.1, 1.0, 0.35, 0.7); }
       if (e.type === 'slide') slideLean = 1;
       if (e.type === 'avalanche_warn') { aval.visible = true; avalRise = 0; avalFade = 1; }
@@ -731,6 +960,12 @@ export function createView(scene, world, sim, opts = {}) {
     if (cause === 'vulture') { birdAnim = { t: 0, x: s.x, z: -s.lane }; birdHolder.visible = true; }
   }
 
+  function celebrate(x, lane) {
+    spawnRing(x, 0.2, -lane, '#F2C872', 3.4, 0.65);
+    for (let k = 0; k < 5; k++) {
+      setTimeout(() => burst(x + (Math.random() - 0.5) * 2.6, 1.1, -lane - Math.random() * 1.4, PALETTE.prayerFlags[k % 5], 12, 2.4, 3.8, 1.0, 1.25), k * 170);
+    }
+  }
   // ---------- Easter egg reactions ----------
   let dogJoy = 0, yetiWave = 0, danceT = 0;
   function hearts(x, y, z, n = 18) {
@@ -793,13 +1028,17 @@ export function createView(scene, world, sim, opts = {}) {
         }
       }
       if (v.extras.chutes) {
+        const brightLantern = !!sim.state.twists?.includes('bright_lantern');
         for (const co of v.extras.chutes) {
           const st = chuteState(co.ch, t);
-          if (st.warning) {
+          const earlyWarn = brightLantern && !st.falling && chuteState(co.ch, t + 0.45).warning;
+          if (st.warning || earlyWarn) {
             const pulse = 0.55 + 0.45 * Math.sin(t * 24);
-            co.ringMat.color.set('#D4574E'); co.ringMat.opacity = 0.4 + 0.55 * pulse;
-            co.shMat.opacity = 0.12 + 0.35 * st.progress;
-            const sc = 0.35 + 0.65 * st.progress; co.shadow.scale.set(sc, 1, sc);
+            co.ringMat.color.set(brightLantern ? '#FFB347' : '#D4574E');
+            co.ringMat.opacity = (brightLantern ? 0.58 : 0.4) + 0.42 * pulse;
+            const prog = st.warning ? st.progress : 0.2;
+            co.shMat.opacity = 0.14 + 0.36 * prog;
+            const sc = 0.35 + 0.65 * prog; co.shadow.scale.set(sc, 1, sc);
             if (co.rock) co.rock.visible = false;
           } else if (st.falling) {
             co.ringMat.color.set('#D4574E'); co.ringMat.opacity = Math.max(0, 1 - st.progress * 1.4);
@@ -849,8 +1088,35 @@ export function createView(scene, world, sim, opts = {}) {
         y.rotation.y = 0.5 + Math.sin(t * 0.6) * 0.15;
         if (yetiWave > 0) yetiWave -= dt;
       }
-      const gold = weatherPhase === 'clear';
-      for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * (gold ? 4.4 : 2.2); pk.position.y = 0.14 + Math.sin(t * 3 + v.n) * 0.05; } }
+      if (v.extras.starlight) {
+        for (const [col, st] of v.extras.starlight) {
+          const used = sim.state.starlightUsed?.has(`${v.n},${col}`);
+          st.padMat.opacity = used ? 0.22 : (0.58 + 0.26 * Math.sin(t * 4.5 + col));
+          st.beamMat.opacity = used ? 0.04 : (0.16 + 0.10 * Math.sin(t * 3.2 + col));
+        }
+      }
+      if (v.extras.goldenYak) {
+        const gy = v.extras.goldenYak;
+        const show = !sim.state.goldenYakCaught && weatherPhase === 'clear';
+        gy.holder.visible = show;
+        if (show) {
+          const gx = ((((gy.spec.x0 + gy.spec.dir * gy.spec.speed * t + WRAP / 2) % WRAP) + WRAP) % WRAP) - WRAP / 2;
+          gy.holder.position.x = gx;
+          gy.mesh.position.y = Math.abs(Math.sin(t * 7)) * 0.06;
+        }
+      }
+      if (v.extras.partnerGift) {
+        const pg = v.extras.partnerGift;
+        const alive = !sim.state.giftsClaimed?.has(pg.key);
+        pg.grp.visible = alive;
+        if (alive && pg.mesh) {
+          pg.mesh.position.y = 0.08 + Math.sin(t * 3.2) * 0.06;
+          pg.mesh.rotation.y = Math.sin(t * 1.4) * 0.25;
+        }
+      }
+      const flagHuntGold = !!sim.state.twists?.includes('flag_hunt') && isDeadlyType(lane.type);
+      const gold = weatherPhase === 'clear' || flagHuntGold;
+      for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * (gold ? 4.4 : 2.2); pk.position.y = (gold ? 0.18 : 0.14) + Math.sin(t * 3 + v.n) * 0.05; } }
     }
 
     // player transform
@@ -955,16 +1221,59 @@ export function createView(scene, world, sim, opts = {}) {
     }
     for (const fp of prints) { fp.t += dt; fp.p.material.opacity = Math.max(0, 0.55 - fp.t * 0.05); }
 
-    // snow & birds
+    // Floating high-altitude clouds below sheer drop-off ridges
     const lnow = world.getLane(Math.max(0, Math.round(laneF)));
+    const showClouds = DROP_BIOMES.has(lnow.biome) || !!lnow.ridge || lnow.biome === 'summit' || lnow.biome === 'k2_summit';
+    cloudGrp.visible = showClouds;
+    if (showClouds) {
+      const bothSides = !!lnow.ridge || lnow.biome === 'summit' || lnow.biome === 'k2_summit';
+      cloudMat.color.set(lnow.ridge ? '#F5C4D0' : lnow.biome === 'summit' || lnow.biome === 'k2_summit' ? '#FFE6D4' : lnow.sky === 'night' ? '#4A5E8A' : '#FFFFFF');
+      cloudMat.opacity = lnow.sky === 'night' ? 0.45 : 0.76;
+      for (const cg of clouds) {
+        const allowSide = cg.userData.side > 0 || bothSides;
+        cg.visible = allowSide;
+        if (!allowSide) continue;
+        cg.position.z = -laneF + cg.userData.dz;
+        cg.position.x += cg.userData.side * dt * cg.userData.speed * 0.35;
+        if (cg.userData.side > 0 && cg.position.x > COLS + 10) cg.position.x = COLS + 3.0;
+        if (cg.userData.side < 0 && cg.position.x < -(COLS + 10)) cg.position.x = -(COLS + 3.0);
+      }
+    }
+    // Rising Balcony Summit Flare animation
+    if (flareAnim) {
+      flareAnim.t += dt;
+      const ft = flareAnim.t;
+      if (ft > 2.8) { flareAnim = null; flareGrp.visible = false; }
+      else {
+        flareGrp.position.set(flareAnim.x + Math.sin(ft * 6) * 0.14, 0.8 + ft * 4.2, flareAnim.z - ft * 0.6);
+        if (!reduced && Math.random() < 0.45) burst(flareGrp.position.x, flareGrp.position.y, flareGrp.position.z, ft < 1.2 ? '#FF6E78' : '#F2C872', 1, 0.7, 0.5, 0.45, 0.8);
+      }
+    }
+    // Lantern Sherpa Guide jogging 2.5 lanes ahead on the safe path!
+    if (s.guideUntil > s.lane && s.alive) {
+      guideGrp.visible = true;
+      const targetL = Math.min(s.guideUntil, laneF + 2.6);
+      const l0 = Math.floor(targetL), l1 = Math.ceil(targetL), f = targetL - l0;
+      const gx = world.pathAt(l0) * (1 - f) + world.pathAt(l1) * f;
+      guideGrp.position.set(gx, Math.abs(Math.sin(t * 9)) * 0.08, -targetL);
+    } else {
+      guideGrp.visible = false;
+    }
+
+    // snow & birds (calm ambient snow by default; full 520 flakes only during real storms or avalanches)
     const snowy = lnow.biome !== 'base_camp';
-    const snowTarget = Math.min(1, (snowy ? (lnow.sky === 'night' ? 0.9 : 0.65) : 0.25) + weatherK * 0.65);
+    const calmNow = opts.getCalmView ? !!opts.getCalmView() : true;
+    const stormy = weatherK > 0.08 || (s.chase && s.chase.phase === 'run');
+    const activeSnow = stormy ? SNOW_N : (calmNow ? 150 : 320);
+    const snowTarget = Math.min(1, (snowy ? (lnow.sky === 'night' ? (calmNow ? 0.55 : 0.85) : (calmNow ? 0.38 : 0.62)) : 0.18) + weatherK * 0.55);
     snow.material.opacity += (snowTarget - snow.material.opacity) * 0.08;
-    snow.material.size = 0.07 + weatherK * 0.11;
+    snow.material.size = (calmNow && !stormy ? 0.055 : 0.07) + weatherK * 0.095;
     const sp = snowGeo.attributes.position.array;
     for (let i = 0; i < SNOW_N; i++) {
-      sp[i * 3 + 1] -= dt * (0.5 + (i % 5) * 0.12 + weatherK * 1.4);
-      sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * (0.2 + weatherK * 0.6) + (lnow.type === 'wind' ? 2.5 : 0.15) + weatherK * 9.5);
+      if (i >= activeSnow) { sp[i * 3 + 1] = -30; continue; }
+      if (sp[i * 3 + 1] < -5) { sp[i * 3 + 1] = Math.random() * 6; sp[i * 3] = s.x + (Math.random() - 0.5) * 18; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
+      sp[i * 3 + 1] -= dt * (0.45 + (i % 5) * 0.1 + weatherK * 1.3);
+      sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * (0.18 + weatherK * 0.5) + (lnow.type === 'wind' ? 2.2 : 0.12) + weatherK * 8.0);
       if (sp[i * 3] > s.x + 9) sp[i * 3] -= 18;
       else if (sp[i * 3] < s.x - 9) sp[i * 3] += 18;
       if (sp[i * 3 + 1] < 0) { sp[i * 3 + 1] = 5 + Math.random(); sp[i * 3] = s.x + (Math.random() - 0.5) * 18; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
@@ -973,12 +1282,12 @@ export function createView(scene, world, sim, opts = {}) {
     flockT -= dt;
     if (flockT <= 0 && !flock.visible && lnow.sky !== 'night') {
       flock.visible = true;
-      flock.userData = { x: s.x - 10, endX: s.x + 12, z: -laneF - 3 - Math.random() * 3, dir: 1 };
-      flockT = 12 + Math.random() * 10;
+      flock.userData = { x: s.x - 12, endX: s.x + 14, z: -laneF - (calmNow ? 6.5 : 3.5) - Math.random() * 2.5, dir: 1 };
+      flockT = (calmNow ? 20 : 12) + Math.random() * 12;
     }
     if (flock.visible) {
-      flock.userData.x += dt * 3.2;
-      flock.position.set(flock.userData.x, 2.6 + Math.sin(t * 2) * 0.15, flock.userData.z);
+      flock.userData.x += dt * 3.0;
+      flock.position.set(flock.userData.x, (calmNow ? 3.8 : 2.6) + Math.sin(t * 2) * 0.14, flock.userData.z);
       for (const b of flock.children) { const a = Math.sin(t * 16 + b.position.x * 5) * 0.6; b.userData.wings[0].rotation.x = a; b.userData.wings[1].rotation.x = -a; }
       if (flock.userData.x > flock.userData.endX) flock.visible = false;
     }
@@ -996,8 +1305,13 @@ export function createView(scene, world, sim, opts = {}) {
 
     // sky + night headlamp (active at night AND throughout After Dark / Aurora themes!)
     const lane = world.getLane(Math.max(0, Math.round(laneF)));
+    // Adaptive foot-ring contrast: cool slate on bright snow/ice, warm cream on dark rock or night
+    const lightGround = ['snow', 'ice', 'blueice', 'glass'].includes(lane.ground);
     const theme = opts.getTheme?.() || 'alpine';
     const darkTheme = theme === 'after_dark' || theme === 'aurora';
+    const darkScene = lane.sky === 'night' || darkTheme;
+    focusRingMat.color.set(lightGround && !darkScene ? '#2B4366' : '#FFFBF2');
+    focusRingMat.opacity = lightGround && !darkScene ? 0.28 : 0.44;
     setSky(lane.sky);
     const hlTarget = (lane.sky === 'night' || darkTheme) ? (world.mountain === 'k2' && lane.sky === 'night' ? 0.92 : 0.74) : 0;
     headlamp.material.opacity += (hlTarget - headlamp.material.opacity) * 0.1;
@@ -1013,6 +1327,7 @@ export function createView(scene, world, sim, opts = {}) {
     deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI; slideLean = 0; ropeT = 0;
     aval.visible = false; weatherK = 0; weatherPhase = null;
     rescueAnim = null; rescueGrp.visible = false; rescueRope.visible = false;
+    flareAnim = null; flareGrp.visible = false; guideGrp.visible = false; summitFlagsGrp.visible = false; cloudGrp.visible = false;
     saveBounce = 0; teaAuraMat.opacity = 0;
     for (const w of waveRings) { w.active = false; w.m.visible = false; }
     for (const f of fx) { f.p.visible = false; fxPool.push(f.p); } fx.length = 0;
@@ -1034,5 +1349,14 @@ export function createView(scene, world, sim, opts = {}) {
     for (const v of laneViews.values()) if (v.n > laneNum) disposeLane(v);
   }
 
-  return { update, onEvents, reset, relayout, rebuildAbove, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world) };
+  function rebuildAll() {
+    for (const v of laneViews.values()) disposeLane(v);
+  }
+
+  function rebuildLane(n) {
+    const v = laneViews.get(n);
+    if (v) disposeLane(v);
+  }
+
+  return { update, onEvents, reset, relayout, rebuildAbove, rebuildAll, rebuildLane, celebrate, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world) };
 }

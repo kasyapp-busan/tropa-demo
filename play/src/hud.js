@@ -2,10 +2,12 @@
 // weather badge, K2 ice-axe anchor meter, alpine radio strip, night headlamp cone, and avalanche glow.
 import { altitudeAt, biomeAt, O2_FROM, SUMMIT_LANE } from './world.js';
 import { CRAMPON_ROWS, ANCHOR_MAX, ANCHOR_CD } from './sim.js';
+import { CARD_BY_ID } from './campcards.js';
+import { PROFILES } from './sync.js';
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
-export function createHud({ onPause, onAnchor }) {
+export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
   const el = document.createElement('div');
   el.id = 'hud';
   el.innerHTML = `
@@ -17,37 +19,74 @@ export function createHud({ onPause, onAnchor }) {
       <div class="alt"><span id="hud-alt">5 364</span><small> м</small></div>
       <div class="place" id="hud-place">Базовый лагерь</div>
       <div class="o2" id="hud-o2"><b>O₂</b><i><u id="hud-o2bar"></u></i></div>
-      <div class="wx" id="hud-wx"><span id="hud-wxtxt"></span><i><u id="hud-wxbar"></u></i></div>
-      <button class="anchor-hud" id="hud-anchor" type="button" title="Удерживай Shift или E, чтобы вонзить ледоруб"><b>⛏ Ледоруб</b><span class="akey">Shift / E</span><i><u id="hud-abar"></u></i></button>
+      <div class="wx" id="hud-wx"><span id="hud-wxtxt"></span><em id="hud-wxnext"></em><i><u id="hud-wxbar"></u></i></div>
+      <button class="anchor-hud" id="hud-anchor" type="button" title="Удерживай Shift или E, чтобы вонзить ледоруб"><b>⛏ Ледоруб</b><span class="acharge" id="hud-acharge">★ авто</span><span class="akey">Shift / E</span><i><u id="hud-abar"></u></i></button>
     </div>
     <div class="hud-right">
       <div class="tokens"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i><span id="hud-tokens">0</span></div>
       <button id="hud-pause" type="button" aria-label="Пауза" title="Пауза (Esc)"><i></i><i></i></button>
     </div>
     <div class="toast" id="hud-toast"></div>
+    <div class="gift-banner" id="hud-gift-banner" aria-live="polite">
+      <div class="gb-ic" id="hud-gb-ic">🎁</div>
+      <div class="gb-body">
+        <b id="hud-gb-head"></b>
+        <p id="hud-gb-note"></p>
+      </div>
+    </div>
+    <div class="near-pop" id="hud-near"></div>
+    <button class="camp-gift-cta" id="hud-camp-gift" type="button">🎁 Оставить подарок партнёру</button>
+    <button class="summit-cta" id="hud-summit-cta" type="button">🏔 Водрузить флаги на вершине · <b>Пробел</b></button>
     <div class="hud-items">
       <span class="it" id="hud-shield" title="Горячий чай">☕</span>
       <span class="it" id="hud-crampons" title="Кошки"><b class="cramp"></b><small id="hud-cramp-n"></small></span>
       <span class="it" id="hud-rope" title="Верёвка шерпа">🪢</span>
-      <span class="it" id="hud-axe" title="Страховочный ледоруб">⛏</span>
+      <div class="hud-twists" id="hud-twists" aria-label="Помощь привала"></div>
     </div>
     <div class="pause-veil" id="hud-veil"><div>Пауза</div><small>нажми или Esc, чтобы продолжить</small></div>`;
   document.body.appendChild(el);
   const $ = (id) => el.querySelector('#' + id);
   $('hud-pause').addEventListener('click', (e) => { e.stopPropagation(); onPause(); });
   $('hud-veil').addEventListener('click', () => onPause());
+  $('hud-summit-cta').addEventListener('click', (e) => { e.stopPropagation(); onPlantFlag?.(); });
+  $('hud-camp-gift').addEventListener('click', (e) => { e.stopPropagation(); onCampGift?.(); });
   const ab = $('hud-anchor');
   ab.addEventListener('pointerdown', (e) => { e.stopPropagation(); onAnchor?.(true); });
   ab.addEventListener('pointerup', (e) => { e.stopPropagation(); onAnchor?.(false); });
   ab.addEventListener('pointerleave', () => onAnchor?.(false));
   ab.addEventListener('pointercancel', () => onAnchor?.(false));
 
-  let shownAlt = 5364, lastPlace = '', toastT = 0, radioT = 0, lastAltTxt = '', lastShield = null, slidSeen = false, crumbleSeen = false, shelterSeen = false, cache = {};
+  let shownAlt = 5364, lastPlace = '', toastT = 0, radioT = 0, nearT = 0, giftBannerT = 0, lastAltTxt = '', lastShield = null, slidSeen = false, crumbleSeen = false, shelterSeen = false, cache = {};
+  const seenPickups = new Set();
   const set = (key, v, fn) => { if (cache[key] !== v) { cache[key] = v; fn(v); } }; // touch the DOM only on change
-  function toast(text, sub = '', ms = 2200) {
+  function toast(text, sub = '', ms = 2000) {
     const t = $('hud-toast');
-    t.innerHTML = `<b>${text}</b>${sub ? `<span>${sub}</span>` : ''}`;
+    t.textContent = '';
+    const b = document.createElement('b');
+    b.textContent = text;
+    t.appendChild(b);
+    if (sub) {
+      const sp = document.createElement('span');
+      sp.textContent = sub;
+      t.appendChild(sp);
+    }
     t.classList.add('on'); toastT = performance.now() + ms;
+  }
+  function showGiftBanner(gift, ms = 4400) {
+    const fromName = gift.from === 'kasym' ? 'Касыма' : gift.from === 'arailym' ? 'Арайлым' : (PROFILES[gift.from]?.name || 'партнёра');
+    const itemName = gift.kind === 'rope' ? 'Верёвка шерпы' : 'Горячий чай';
+    $('hud-gb-ic').textContent = gift.kind === 'rope' ? '🪢' : '☕';
+    $('hud-gb-head').textContent = `Подарок от ${fromName} · ${itemName}`;
+    $('hud-gb-note').textContent = gift.note ? `«${gift.note}»` : 'С тёплыми пожеланиями у палатки ♥';
+    $('hud-gift-banner').classList.add('on');
+    giftBannerT = performance.now() + ms;
+  }
+  function nearPop(text) {
+    const np = $('hud-near');
+    if (!np) return;
+    np.textContent = text;
+    np.classList.remove('on'); void np.offsetWidth; np.classList.add('on');
+    nearT = performance.now() + 900;
   }
   function radio(text, ms = 3600) {
     $('hud-radio-txt').textContent = text;
@@ -56,6 +95,8 @@ export function createHud({ onPause, onAnchor }) {
   }
   return {
     toast,
+    showGiftBanner,
+    nearPop,
     radio,
     setRun(state, world) {
       shownAlt = world?.altitudeAt ? world.altitudeAt(state.maxLane) : altitudeAt(state.maxLane);
@@ -63,17 +104,33 @@ export function createHud({ onPause, onAnchor }) {
       slidSeen = false; crumbleSeen = false; shelterSeen = false;
       cache = {};
       $('hud-radio').classList.remove('on'); radioT = 0;
+      $('hud-toast').classList.remove('on'); toastT = 0;
+      $('hud-near')?.classList.remove('on'); nearT = 0;
+      $('hud-gift-banner')?.classList.remove('on'); giftBannerT = 0;
+      $('hud-camp-gift')?.classList.remove('on');
+      const tw = $('hud-twists'); if (tw) tw.innerHTML = '';
     },
     setPaused(p) { $('hud-veil').classList.toggle('on', p); },
     onEvents(events, state, world) {
       const isK2 = world?.mountain === 'k2';
       for (const e of events) {
-        if ((e.type === 'pickup' && (e.kind === 'token_flag' || e.kind === 'litter')) || e.type === 'avalanche_end' || e.type === 'litter_streak') { const t = $('hud-tokens'); t.textContent = state.tokens; t.parentElement.classList.remove('pop'); void t.offsetWidth; t.parentElement.classList.add('pop'); }
+        if ((e.type === 'pickup' && (e.kind === 'token_flag' || e.kind === 'litter')) || e.type === 'avalanche_end' || e.type === 'litter_streak' || e.type === 'near_miss' || e.type === 'golden_yak') { const t = $('hud-tokens'); t.textContent = state.tokens; t.parentElement.classList.remove('pop'); void t.offsetWidth; t.parentElement.classList.add('pop'); }
+        if (e.type === 'near_miss') nearPop('✨ Близко! +1');
+        if (e.type === 'golden_yak') toast('✨ Золотой як!', '+3 флажка и горячий чай', 2200);
+        if (e.type === 'starlight') nearPop('✦ Звёздный свет · O₂ пауза');
+        if (e.type === 'balcony') toast('🔥 Балкон · 8 400 м', 'кислород 100%, шерпа с фонарём ведёт вперёд!', 2800);
+        if (e.type === 'summit_plant') toast('🏔 Флаги на вершине!', '8 848 м · открытка с вершины сохранена', 2800);
+        if (e.type === 'thermos_brew') nearPop('☕ Чай заварен!');
+        if (e.type === 'camp_pick' && e.card) toast(`${e.card.icon} ${e.card.name}`, e.jumped ? 'короткая тропа вывела выше в снежный заряд' : '', 1900);
+        if (e.type === 'partner_gift') showGiftBanner(e, 4400);
         if ((e.type === 'pickup' && e.kind === 'o2_bottle') || (e.type === 'litter_streak' && e.buff === 'o2')) { const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp'); }
-        if (e.type === 'pickup' && e.kind === 'crampons') toast('Кошки', `${CRAMPON_ROWS} рядов: лёд не скользит, ветер не сдувает`, 2000);
-        if (e.type === 'crampons_off') toast('Кошки затупились', '', 1200);
-        if (e.type === 'pickup' && e.kind === 'sherpa_rope') toast('Верёвка шерпа', 'вытащит из одной трещины или ручья', 2000);
-        if (e.type === 'pickup' && e.kind === 'ice_axe_pickup') toast('Страховочный ледоруб', 'спасёт от обвала карниза или порыва ветра', 2200);
+        if (e.type === 'pickup' && e.kind === 'crampons' && !seenPickups.has('crampons')) { seenPickups.add('crampons'); toast('Кошки', `${CRAMPON_ROWS} рядов: лёд не скользит, ветер не сдувает`, 1900); }
+        if (e.type === 'crampons_off') toast('Кошки затупились', '', 1100);
+        if (e.type === 'pickup' && e.kind === 'sherpa_rope' && !seenPickups.has('sherpa_rope')) { seenPickups.add('sherpa_rope'); toast('Верёвка шерпа', 'вытащит из одной трещины или ручья', 1900); }
+        if (e.type === 'pickup' && e.kind === 'ice_axe_pickup') {
+          if (!seenPickups.has('ice_axe_pickup')) { seenPickups.add('ice_axe_pickup'); toast('Ледоруб заряжен', 'готов мгновенно и сам спасёт от обвала', 2000); }
+          else nearPop('⛏ Ледоруб ★');
+        }
         if (e.type === 'rope') toast('Шерпа вытащил!', 'верёвка потрачена', 1500);
         if (e.type === 'axe_save') toast('Ледоруб спас!', 'зацепилась за склон', 1600);
         if (e.type === 'crumble_warn' && !crumbleSeen) { crumbleSeen = true; toast('Хрупкий карниз!', 'не стой на треснувшем снегу — прыгай дальше', 2100); }
@@ -83,17 +140,17 @@ export function createHud({ onPause, onAnchor }) {
         if (e.type === 'avalanche_warn') toast('Лавина!', 'беги вверх и не останавливайся', 2000);
         if (e.type === 'avalanche_end') toast('Ушла от лавины!', `+${e.bonus} флажков`, 1800);
         if (e.type === 'o2_low') toast('Кислород на исходе!', 'баллоны лежат на тропе', 1600);
-        if (e.type === 'weather' && e.phase && !e.from) toast(isK2 ? 'Шквал на K2' : 'Непогода на Женевском отроге', 'после бурана — окно погоды: флажки ×2', 2600);
-        else if (e.type === 'weather' && e.phase === 'warn') toast('Надвигается буран', '', 1300);
-        else if (e.type === 'weather' && e.phase === 'clear') toast('Окно погоды!', 'флажки ×2, пока светит солнце', 1600);
+        if (e.type === 'weather' && e.phase && !e.from) toast(isK2 ? 'Переменчивая погода' : 'Женевский отрог', 'смотри прогноз слева · после бурана солнце ×2', 2400);
+        else if (e.type === 'weather' && e.phase === 'clear') toast('Солнечное окно!', 'флажки ×2, пока светит солнце', 1500);
         if (e.type === 'pickup' && e.kind === 'token_flag' && e.bonus > 1) { const t = $('hud-tokens').parentElement; t.classList.add('gold'); setTimeout(() => t.classList.remove('gold'), 400); }
-        if (e.type === 'pickup' && e.kind === 'tea_thermos') toast('Горячий чай', 'второе дыхание: один удар не страшен');
+        if (e.type === 'pickup' && e.kind === 'tea_thermos' && !seenPickups.has('tea_thermos')) { seenPickups.add('tea_thermos'); toast('Горячий чай', 'второе дыхание: один удар не страшен', 1800); }
         if (e.type === 'pickup' && e.kind === 'litter') {
-          if (state.litter % 3 !== 0) toast('Чистая гора · +1 флажок', `собрано за забег: ${state.litter}`, 1400);
+          if (state.litter % 3 !== 0 && !seenPickups.has('litter')) { seenPickups.add('litter'); toast('Чистая гора · +1 флажок', 'каждые 3 штуки дают бонус', 1600); }
+          else if (state.litter % 3 !== 0) nearPop('♻ +1');
         }
         if (e.type === 'litter_streak') {
           const perk = e.buff === 'o2' ? '+22% кислорода' : 'защита от порывов ветра на 12 с';
-          toast(`♻ Чистая гора ×${e.count} · +${e.bonus} флажков`, perk, 2200);
+          toast(`♻ Чистая гора ×${e.count} · +${e.bonus} флажков`, perk, 2100);
         }
         if (e.type === 'shield') toast('Чай спас!', 'второе дыхание потрачено', 1500);
         if (e.type === 'gate') toast('Южное седло · 7 950 м', 'выше откроется 31 декабря — вместе с экспедицией', 3200);
@@ -115,13 +172,38 @@ export function createHud({ onPause, onAnchor }) {
       set('cr', state.crampons > 0, (v) => $('hud-crampons').classList.toggle('on', v));
       set('crn', state.crampons, (v) => { $('hud-cramp-n').textContent = v || ''; });
       set('rope', !!state.rope, (v) => $('hud-rope').classList.toggle('on', v));
-      set('axe', !!state.axe, (v) => $('hud-axe').classList.toggle('on', v));
-      // K2 active ice-axe anchor meter
+      // Active K2 campfire twist icon chips (at most 3)
+      const twistKey = (state.twists || []).join(',');
+      set('tw', twistKey, () => {
+        const box = $('hud-twists');
+        if (!box) return;
+        box.textContent = '';
+        for (const id of (state.twists || []).slice(0, 3)) {
+          const card = CARD_BY_ID.get(id);
+          if (!card) continue;
+          const sp = document.createElement('span');
+          sp.className = 'tw-chip';
+          sp.textContent = card.icon;
+          sp.title = card.chipTitle || card.name;
+          box.appendChild(sp);
+        }
+      });
+      // Non-intrusive partner gift chip while standing on an Everest camp lane (Camp I..IV)
+      const curLaneObj = world?.getLane ? world.getLane(state.lane) : null;
+      const showCampGift = !isK2 && state.alive && !state.summitWait && !!curLaneObj?.campKey;
+      set('cg', showCampGift ? curLaneObj.campKey : '', (k) => {
+        const btn = $('hud-camp-gift');
+        if (!btn) return;
+        btn.classList.toggle('on', !!k);
+        if (k && curLaneObj?.campName) btn.textContent = `🎁 Оставить подарок · ${curLaneObj.campName}`;
+      });
+      // K2 unified ice-axe anchor meter (merges passive auto-arrest charge right into the single anchor pill)
       set('k2a', isK2, (v) => $('hud-anchor').classList.toggle('on', v));
       if (isK2) {
         const aState = state.anchor > 0 ? 'active' : state.anchorCd > 0 ? 'cool' : 'ready';
         const frac = state.anchor > 0 ? state.anchor / ANCHOR_MAX : state.anchorCd > 0 ? 1 - state.anchorCd / ANCHOR_CD : 1;
         set('ast', aState, (v) => { $('hud-anchor').dataset.state = v; });
+        set('achg', !!state.axe, (v) => { $('hud-anchor').dataset.charged = v ? '1' : '0'; });
         set('af', Math.round(frac * 100), (v) => { $('hud-abar').style.transform = `scaleX(${v / 100})`; });
       }
       // Night headlamp cone in K2 Bottleneck (full dark) or gentle cone in After Dark / Aurora themes
@@ -135,15 +217,28 @@ export function createHud({ onPause, onAnchor }) {
       if (o2on) {
         set('o2w', Math.round(state.o2 * 200), (v) => { $('hud-o2bar').style.transform = `scaleX(${v / 200})`; });
         set('o2low', state.o2 < 0.28, (v) => $('hud-o2').classList.toggle('low', v));
+        set('o2p', state.o2Pause > 0, (v) => $('hud-o2').classList.toggle('paused', v));
       }
-      // weather badge
+      set('scta', !!state.summitWait, (v) => $('hud-summit-cta').classList.toggle('on', v));
+      // weather forecast strip (current phase + clear upcoming phase so storms feel fair and readable)
       const w = state.weather;
+      const wxNextName = { clear: '☀ Солнце ×2', calm: '⛅ Облака', warn: '🌨 Скоро буран', whiteout: '🌨 Буран' };
       set('wx', w ? w.phase : '', (ph) => {
         $('hud-wx').className = 'wx' + (ph ? ' on ' + ph : '');
-        $('hud-wxtxt').textContent = { clear: '☀ Окно погоды · флажки ×2', calm: '⛅ Переменная облачность', warn: '🌨 Надвигается буран', whiteout: '🌨 Буран · держись тропы' }[ph] || '';
+        $('hud-wxtxt').textContent = { clear: '☀ Солнце · ×2', calm: '⛅ Облачно', warn: '🌨 Скоро буран', whiteout: '🌨 Буран' }[ph] || '';
       });
-      if (w) set('wxb', Math.round((w.left / w.dur) * 100), (v) => { $('hud-wxbar').style.transform = `scaleX(${v / 100})`; });
-      set('wo', w ? Math.round(w.k * 100) : 0, (v) => { $('hud-whiteout').style.opacity = (v / 100 * 0.98).toFixed(2); });
+      if (w) {
+        const secs = Math.max(1, Math.ceil(w.left));
+        const nextLbl = `→ ${wxNextName[w.nextPhase] || ''} · ${secs} с`;
+        set('wxn', nextLbl, (v) => { $('hud-wxnext').textContent = v; });
+        set('wxb', Math.round((w.left / w.dur) * 100), (v) => { $('hud-wxbar').style.transform = `scaleX(${v / 100})`; });
+      }
+      // Readable storm haze (softened further by K2 Bright Lantern twist; blends shortcut squall)
+      const bright = !!state.twists?.includes('bright_lantern');
+      const squallK = state.squallT > 0 ? Math.min(0.85, state.squallT / 2.2) : 0;
+      const effK = Math.max(w ? w.k : 0, squallK);
+      const woCap = bright ? 0.32 : 0.56;
+      set('wo', Math.round(effK * 100) + (bright ? 1000 : 0), () => { $('hud-whiteout').style.opacity = (effK * woCap).toFixed(2); });
       // avalanche: snow glow rising from the bottom of the screen as the wall closes in
       let dk = 0; const ch = state.chase;
       if (ch && state.alive && ch.phase === 'warn') dk = 0.25 + 0.15 * Math.sin(performance.now() / 90);
@@ -151,6 +246,8 @@ export function createHud({ onPause, onAnchor }) {
       set('dk', Math.round(dk * 50), (v) => { $('hud-danger').style.opacity = (v / 50).toFixed(2); });
       if (toastT && performance.now() > toastT) { $('hud-toast').classList.remove('on'); toastT = 0; }
       if (radioT && performance.now() > radioT) { $('hud-radio').classList.remove('on'); radioT = 0; }
+      if (nearT && performance.now() > nearT) { $('hud-near')?.classList.remove('on'); nearT = 0; }
+      if (giftBannerT && performance.now() > giftBannerT) { $('hud-gift-banner')?.classList.remove('on'); giftBannerT = 0; }
     },
   };
 }

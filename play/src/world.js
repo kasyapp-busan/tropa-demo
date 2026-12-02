@@ -40,6 +40,10 @@ export const BIOMES = [
   { id: 'summit', name: 'Вершина', from: 600, to: 640, sky: 'sunrise', ground: 'snow', camp: true },
 ];
 export const GATE_LANE = 450; // last South Col lane; above it opens on 31 Dec
+export const SOUTH_COL_LANE = 446; // Camp IV · South Col (~7 950 m) — unlocks K2
+export const BALCONY_LANE = 523;   // The Balcony (~8 400 m) — campfire stove, summit flare & Sherpa guide
+export const STARLIGHT_BAND = { from: 472, to: 514 }; // Death Zone starlight stepping stones (~8 100–8 350 m)
+export const RIDGE_BAND = { from: 558, to: 582 };     // Knife-edge sunrise ridge (~8 600–8 740 m)
 
 // Everest camp checkpoints (only real camps, unlocked in the main menu as you reach them).
 export const CHECKPOINTS = [
@@ -108,16 +112,18 @@ export function weatherAt(world, lane, t) {
   for (const st of storms) if (lane >= st.from && lane <= st.to) { active = st; break; }
   if (!active) return null;
   let p = ((t + active.phase) % WEATHER_PERIOD + WEATHER_PERIOD) % WEATHER_PERIOD;
-  for (const [phase, d] of WEATHER) {
+  for (let i = 0; i < WEATHER.length; i++) {
+    const [phase, d] = WEATHER[i];
     if (p < d) {
       let k = 0; // whiteout strength 0..1 (clouds gather during 'warn', clear over the last 1.5 s)
       if (phase === 'warn') k = 0.3 * (p / d);
       if (phase === 'whiteout') k = Math.min(1, 0.3 + 0.7 * p / 1.2, (d - p) / 1.5);
-      return { phase, k, left: d - p, dur: d };
+      const nextPhase = WEATHER[(i + 1) % WEATHER.length][0];
+      return { phase, nextPhase, k, left: d - p, dur: d };
     }
     p -= d;
   }
-  return { phase: 'calm', k: 0, left: 0, dur: 1 };
+  return { phase: 'calm', nextPhase: 'warn', k: 0, left: 0, dur: 1 };
 }
 export function checkpointLanes(world) {
   if (world.checkpointSpecs) {
@@ -296,6 +302,11 @@ export function createWorld(seed, opts = {}) {
   const queueGaps = isK2 ? K2_QUEUE_GAPS : QUEUE_GAPS;
   const summitOpen = isK2 ? true : (opts.nogate || now >= SUMMIT_OPEN);
   const k2 = isK2 ? buildK2Layout(baseSeed) : null;
+  const camps = isK2
+    ? k2.checkpointSpecs.map((c) => ({ band: c.band, lane: c.at, name: c.name, key: `k2_${c.band}` }))
+    : CHECKPOINTS.map((c, i) => ({ band: i + 1, lane: c.at, name: c.name, key: `everest_${i + 1}` }));
+  const campByLane = new Map(camps.map((c) => [c.lane, c]));
+  let partnerGifts = { ...(opts.partnerGifts || {}) };
   const worldBiomeAt = isK2 ? k2.worldBiomeAt : (n) => biomeAt(n, 'everest');
   const worldAltAt = (n) => altitudeAt(n, mountain);
   const worldO2Sec = (lane) => (isK2 ? 42 : 46) - 10 * Math.max(0, Math.min(1, (lane - o2From) / (summitLane - o2From)));
@@ -330,6 +341,7 @@ export function createWorld(seed, opts = {}) {
     if (biome.camp) return 'camp';
     if (lane <= 2) return 'safe';
     if (!isK2 && lane === FLAG_6650_LANE) return 'rope_flag';
+    if (!isK2 && lane === BALCONY_LANE) return 'safe';
     if (isK2 && k2.forks.some((f) => f.lane === lane)) return 'safe_rock';
     if (isK2 && k2.cpForced.has(lane)) return 'camp';
     if (isK2 && k2.cacheLanes.has(lane)) return 'safe_rock';
@@ -349,7 +361,7 @@ export function createWorld(seed, opts = {}) {
     // Runs of the same moving type read like real traffic ("roads").
     if (DEADLY.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
     // ice fields: always 2–3 glassy rows in a row (never leave a 1-row orphan right before a forced lane like 6 650 m or a camp)
-    const nextForced = worldBiomeAt(lane + 1).camp || (!isK2 && lane + 1 === FLAG_6650_LANE) || (!summitOpen && lane + 1 > GATE_LANE)
+    const nextForced = worldBiomeAt(lane + 1).camp || (!isK2 && (lane + 1 === FLAG_6650_LANE || lane + 1 === BALCONY_LANE)) || (!summitOpen && lane + 1 > GATE_LANE)
       || avalancheLanes.includes(lane + 1) || queueLanes.has(lane + 1) || queueGaps.has(lane + 1)
       || (isK2 && (k2.cpForced.has(lane + 1) || k2.cacheLanes.has(lane + 1) || k2.forks.some((f) => f.lane === lane + 1)));
     let iceRun = 0; for (const p of [prev1, prev2, prev3]) { if (p === 'slide') iceRun++; else break; }
@@ -451,9 +463,10 @@ export function createWorld(seed, opts = {}) {
   function placePickups(lane, n, type, path, calm) {
     if (n <= 0 || PLATFORM.has(type) || type === 'queue' || type === 'gate_closed') return;
     const pr = makeRng(pickSeed ^ Math.imul(n + 104729, 2654435761));
-    const k = calm ? 1 : 0.3;                        // hazard rows: fewer, riskier
+    const k = calm ? 1 : 0.34;                       // survival gear mostly on calm rows
+    const flagK = calm ? 0.65 : 1.25;                // flags reward bold crossings on hazard rows
     const free = []; for (let c = -COLS; c <= COLS; c++) if (!lane.obstacles.has(c)) free.push(c);
-    if (pr.chance(0.045 * k) && free.length >= 3) {   // a short line of flags
+    if (pr.chance(0.055 * flagK) && free.length >= 3) { // tempting short line of flags (richer on traffic rows)
       const len = pr.int(2, 4), i0 = pr.int(0, Math.max(0, free.length - len));
       for (let i = i0; i < i0 + len && i < free.length; i++) if (free[i] - free[i0] === i - i0) lane.pickups.set(free[i], 'token_flag');
     }
@@ -461,7 +474,13 @@ export function createWorld(seed, opts = {}) {
     for (const c of free) {
       if (lane.pickups.has(c)) continue;
       let r = pr.next();
-      for (const [kind, p, from] of PICKUPS) { if (n < from) continue; const q = p * k * (kind === 'token_flag' ? mood : 1); if (r < q) { lane.pickups.set(c, kind); break; } r -= q; }
+      for (const [kind, p, from] of PICKUPS) {
+        if (n < from) continue;
+        const mul = kind === 'token_flag' ? flagK * mood : k;
+        const q = p * mul;
+        if (r < q) { lane.pickups.set(c, kind); break; }
+        r -= q;
+      }
     }
     // K2 supply caches: guaranteed gear + flags on seeded supply lanes
     if (isK2 && calm && k2.cacheLanes.has(n)) {
@@ -483,7 +502,7 @@ export function createWorld(seed, opts = {}) {
     const rng = makeRng(baseSeed ^ Math.imul(n + 7919, 2246822519));
     const biome = worldBiomeAt(n);
     const d = difficulty(isK2 ? n * 1.15 : n);
-    const lane = { n, biome: biome.id, biomeName: biome.name, alt: worldAltAt(n), ground: biome.ground, sky: biome.sky, obstacles: new Map(), pickups: new Map(), fragile: new Set(), deco: [], special: null };
+    const lane = { n, biome: biome.id, biomeName: biome.name, alt: worldAltAt(n), ground: biome.ground, sky: biome.sky, obstacles: new Map(), pickups: new Map(), fragile: new Set(), starlight: new Set(), deco: [], special: null };
     lanes.set(n, lane); // set early: typeFor reads previous lanes only
     let type = typeFor(n, rng, biome);
     if (!summitOpen && n > GATE_LANE) type = 'gate_closed';
@@ -532,7 +551,7 @@ export function createWorld(seed, opts = {}) {
         : biome.id === 'prayer_pass' ? ['puja_chorten', 'mani_stone', 'prayer_pole', 'boulder_a']
         : biome.id === 'death_zone' ? ['boulder_a', 'boulder_c', 'oxygen_stack'] : ['boulder_a', 'boulder_b', 'gear_barrel', 'ice_block_a'],
       safe_ice: ['ice_block_a', 'ice_block_b', 'serac_tall', 'ice_block_a'],
-      safe_rock: isK2 ? ['slate_boulder', 'boulder_c', 'boulder_a'] : ['boulder_a', 'boulder_b', 'boulder_c'],
+      safe_rock: isK2 ? ['slate_boulder', 'boulder_c', 'boulder_a'] : ['crag_snow', 'boulder_a', 'boulder_c'],
       slide: ['ice_block_a', 'ice_block_b'],
       rope: isK2 ? ['rope_anchor', 'slate_boulder', 'ice_block_a'] : ['rope_anchor', 'ice_block_a', 'boulder_c'],
       rope_flag: ['rope_anchor', 'ice_block_a'],
@@ -587,6 +606,20 @@ export function createWorld(seed, opts = {}) {
       }
     }
     placePickups(lane, n, type, path, !!staticKinds);
+    const campMeta = campByLane.get(n);
+    if (campMeta) {
+      lane.campBand = campMeta.band;
+      lane.campKey = campMeta.key;
+      lane.campName = campMeta.name;
+      lane.campEntry = true;
+      applyCampGift(lane, campMeta);
+    } else if (!isK2 && biome.camp) {
+      const bandIdx = { camp1: 1, camp2: 2, camp3: 3, south_col: 4 }[biome.id];
+      if (bandIdx) {
+        const cm = camps[bandIdx - 1];
+        if (cm) { lane.campBand = cm.band; lane.campKey = cm.key; lane.campName = cm.name; }
+      }
+    }
     if (type === 'rope_flag') lane.special = 'flag_6650';
     if (isK2) {
       const fk = k2.forks.find((f) => f.lane === n);
@@ -600,6 +633,30 @@ export function createWorld(seed, opts = {}) {
       if (n === 540) lane.landmark = 'resting_climber';
       if (n === 498) lane.landmark = 'memorial_cairn';
     }
+    if (!isK2 && n === BALCONY_LANE) {
+      lane.special = 'balcony';
+      lane.obstacles.clear();
+      // Place glowing campfire stove right beside the guaranteed path (never blocking it)
+      const stoveCol = path >= 2 ? path - 1 : path + 1;
+      lane.balconyStoveX = stoveCol;
+      lane.obstacles.set(stoveCol, 'camp_stove');
+    }
+    // Everest Death Zone Starlight Stepping Stones (8 100–8 350 m): glowing safe tiles that pause O2 drain & chime
+    if (!isK2 && n >= STARLIGHT_BAND.from && n <= STARLIGHT_BAND.to && staticKinds && !PLATFORM.has(type) && type !== 'camp' && type !== 'gate_closed' && rng.chance(0.55)) {
+      lane.starlight.add(path);
+      const altC = path + (rng.chance(0.5) ? 1 : -1);
+      if (Math.abs(altC) <= COLS && !lane.obstacles.has(altC) && rng.chance(0.45)) lane.starlight.add(altC);
+    }
+    // Everest Knife-Edge Sunrise Ridge (8 600–8 740 m): dramatic rose-gold sky transition & cloud drop-offs on both sides
+    if (!isK2 && n >= RIDGE_BAND.from && n <= RIDGE_BAND.to) {
+      lane.ridge = true;
+      if (n >= RIDGE_BAND.from + 12) lane.sky = 'dusk';
+    }
+    // Everest Geneva Spur Golden Sherpa Yak: friendly bonus yak trotting on one calm spur lane during clear sunbreaks!
+    const GOLDEN_YAK_LANE = !isK2 ? (STORM.from + 12 + ((baseSeed >>> 9) % 24)) : -1;
+    if (!isK2 && n === GOLDEN_YAK_LANE && !PLATFORM.has(type) && type !== 'serac' && type !== 'camp' && !lane.special) {
+      lane.goldenYak = { dir: rng.chance(0.5) ? 1 : -1, speed: 1.35, x0: rng.range(-4, 4) };
+    }
     if (!isK2 && n === 3) lane.special = 'dog';
     if (!isK2 && n === -3) { lane.obstacles.set(2, 'snowman'); lane.pickups.delete(2); } // Easter egg: a snowman below Base Camp (hug = bump)
     if (n === summitLane) lane.special = 'summit';
@@ -611,12 +668,12 @@ export function createWorld(seed, opts = {}) {
       if (!earlier) lane.special = 'yeti';
     }
 
-    // Decorative columns beyond the playable area: only on non-traffic lanes so walkers/movers never phase through rocks!
+    // Decorative columns beyond the playable area: sparser for visual focus, never on cross-traffic lanes
     const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac';
     if (!hasCrossTraffic) {
       for (let c = COLS + 1; c <= DECO; c++) {
         for (const side of [-1, 1]) {
-          if (rng.chance(0.55)) lane.deco.push({ x: side * c, kind: rng.pick(decoFor(biome.id, type)) });
+          if (rng.chance(0.24)) lane.deco.push({ x: side * c, kind: rng.pick(decoFor(biome.id, type)) });
         }
       }
     }
@@ -659,6 +716,40 @@ export function createWorld(seed, opts = {}) {
     return branch;
   }
 
+  function applyCampGift(lane, campMeta) {
+    const g = partnerGifts?.[campMeta.key];
+    if (!g || g.thanked) { lane.partnerGift = null; return; }
+    const path = pathAt(campMeta.lane);
+    const candidates = [path + 1, path - 1, path + 2, path - 2, path];
+    let col = path;
+    for (const c of candidates) {
+      if (Math.abs(c) <= COLS && !lane.obstacles.has(c)) { col = c; break; }
+    }
+    lane.pickups.delete(col);
+    lane.partnerGift = {
+      key: campMeta.key,
+      col,
+      from: g.from,
+      kind: g.kind,
+      note: g.note || '',
+      at: g.at || 0,
+      campName: campMeta.name,
+    };
+  }
+
+  function attachPartnerGifts(giftsMap) {
+    partnerGifts = { ...(giftsMap || {}) };
+    const touched = [];
+    for (const cm of camps) {
+      const existing = lanes.get(cm.lane);
+      if (existing) {
+        applyCampGift(existing, cm);
+        touched.push(cm.lane);
+      }
+    }
+    return touched;
+  }
+
   function flagBonusAt(lane) {
     if (!isK2) return 1;
     const b = worldBiomeAt(lane);
@@ -671,6 +762,7 @@ export function createWorld(seed, opts = {}) {
     summitOpen, seed: baseSeed, yetiFrom: YETI_FROM,
     avalancheLane: AVAL_LANE, avalancheLanes, stormPhase, storms,
     checkpointSpecs: isK2 ? k2.checkpointSpecs : null,
+    camps, attachPartnerGifts,
     signs,
     overrides: isK2 ? k2.overrides : [],
     forks: isK2 ? k2.forks : [],
@@ -683,7 +775,7 @@ function decoFor(biome, type) {
   if (biome === 'prayer_pass') return ['puja_chorten', 'mani_stone', 'prayer_pole', 'boulder_a', 'tent_yellow'];
   if (biome === 'icefall' || biome === 'lhotse' || biome === 'blue_glacier' || biome === 'serac_field' || biome === 'bottleneck') return ['ice_block_a', 'ice_block_b', 'serac_tall', 'serac_tall'];
   if (biome === 'abruzzi' || biome === 'house_chimney' || biome === 'black_pyramid' || biome === 'karakoram_ridge') return ['slate_boulder', 'boulder_c', 'slate_boulder', 'ice_block_b'];
-  if (biome === 'yellow_band') return ['boulder_a', 'boulder_c', 'boulder_b'];
+  if (biome === 'yellow_band') return ['crag_snow', 'boulder_a', 'boulder_c'];
   return ['boulder_a', 'boulder_b', 'ice_block_a', 'serac_tall'];
 }
 
@@ -719,6 +811,32 @@ export function hazardAt(lane, x, t) {
     for (const ch of lane.chutes) {
       const st = chuteState(ch, t);
       if (st.falling && st.progress >= 0.4 && st.progress <= 0.95 && Math.abs(x - ch.col) < 0.56) return 'chute_boulder';
+    }
+  }
+  return null;
+}
+
+// Close call ("Близко!"): returns hazard kind if a moving hazard/serac/boulder passed just beside x without hitting
+export function nearMissAt(lane, x, t) {
+  if (!lane || hazardAt(lane, x, t)) return null;
+  const half = 0.30, margin = 0.42;
+  if (lane.movers && !lane.platform) {
+    if (lane.stepper && !queueMoving(lane, t)) return null; // never trigger beside stationary Hillary Step climbers
+    for (const m of lane.movers) {
+      const mx = moverX(lane, m, t);
+      const a = lane.dir > 0 ? mx - m.len : mx;
+      const b = lane.dir > 0 ? mx : mx + m.len;
+      if (x + half + margin > a + 0.08 && x - half - margin < b - 0.08) return m.kind;
+    }
+  }
+  if (lane.type === 'serac') {
+    const s = seracState(lane, t);
+    if (s.sweeping && Math.abs(x - s.x) < 1.85) return 'serac';
+  }
+  if (lane.type === 'chute' && lane.chutes) {
+    for (const ch of lane.chutes) {
+      const st = chuteState(ch, t);
+      if (st.falling && st.progress >= 0.4 && st.progress <= 0.95 && Math.abs(x - ch.col) < 1.05) return 'chute_boulder';
     }
   }
   return null;
@@ -768,3 +886,39 @@ export function windState(lane, t) {
 }
 
 export const isDeadlyType = (t) => DEADLY.has(t);
+
+// Find a strictly calm, obstacle-free, non-fragile landing tile for K2 Bold Shortcut.
+// Never lands on hazards/wind/slide/crevasse/avalanche, and never skips over an upcoming camp or unchosen fork.
+export function findSafeShortcutTarget(world, fromLane) {
+  if (!world) return null;
+  const summitLane = world.summitLane ?? K2_SUMMIT_LANE;
+  const nextCamp = world.camps?.find((c) => c.lane > fromLane)?.lane;
+  const nextFork = world.forks?.find((f) => !f.chosen && f.lane > fromLane)?.lane;
+  let maxTarget = summitLane - 8;
+  if (nextCamp) maxTarget = Math.min(maxTarget, nextCamp - 2);
+  if (nextFork) maxTarget = Math.min(maxTarget, nextFork - 1);
+  const minTarget = fromLane + 4;
+  if (maxTarget < minTarget) return null;
+
+  const want = Math.max(minTarget, Math.min(maxTarget, fromLane + 18));
+  const CALM = new Set(['safe', 'safe_ice', 'safe_rock', 'rope', 'camp']);
+  const maxDist = Math.max(want - minTarget, maxTarget - want);
+  for (let d = 0; d <= maxDist; d++) {
+    const cands = d === 0 ? [want] : [want + d, want - d];
+    for (const cand of cands) {
+      if (cand < minTarget || cand > maxTarget) continue;
+      if (world.avalancheLanes?.includes(cand)) continue;
+      const L = world.getLane(cand);
+      if (!CALM.has(L.type)) continue;
+      const pathX = world.pathAt(cand);
+      const colOrder = [pathX];
+      for (const dx of [1, -1, 2, -2, 3, -3, 4, -4]) {
+        if (Math.abs(pathX + dx) <= COLS) colOrder.push(pathX + dx);
+      }
+      for (const x of colOrder) {
+        if (!L.obstacles.has(x) && !L.fragile?.has(x)) return { lane: cand, x };
+      }
+    }
+  }
+  return null;
+}

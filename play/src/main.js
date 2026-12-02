@@ -2,7 +2,7 @@
 import { createScene } from './scene.js';
 import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
-import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SUMMIT_LANE, COLS } from './world.js';
+import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SOUTH_COL_LANE, SUMMIT_LANE, COLS } from './world.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { createSim } from './sim.js';
 import { createView, SIGNS } from './view.js';
@@ -14,18 +14,23 @@ import { createSky } from './sky.js';
 import { createShell, BADGES } from './shell.js';
 import { createAudio } from './audio.js';
 import { save } from './save.js';
-import { createSync } from './sync.js';
+import { createSync, GIFT_CAMP_GENITIVE, checkRivalOvertake } from './sync.js';
+import { rollCampCards } from './campcards.js';
 import { createEggs } from './eggs.js';
 import { createWardrobe } from './wardrobe.js';
 import { createRouteCard } from './routecard.js';
 import { botAltitude, laneForAltitude, KASYM_BEST_LANE } from './personal.js';
 
+const fmtAlt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const params = new URLSearchParams(location.search);
 const DEBUG = params.get('debug') === '1';
 const AUTOPLAY = params.get('autoplay');
 const NOGATE = params.get('nogate') === '1';
 const START_LANE = parseInt(params.get('lane') || '0', 10);
-const SKIP_TITLE = !!AUTOPLAY || params.get('play') === '1';
+const CAMP_CARD_DEMO = params.get('campcard') === '1';
+const GIFT_DEMO = params.get('giftdemo') === '1';
+const QA_MODE = START_LANE > 0 || NOGATE || CAMP_CARD_DEMO || GIFT_DEMO || params.get('unlockk2') === '1' || params.get('qa') === '1' || !!AUTOPLAY;
+const SKIP_TITLE = !!AUTOPLAY || params.get('play') === '1' || CAMP_CARD_DEMO || GIFT_DEMO;
 const MAX_SUBSTEP = 1 / 60;
 const PERF = params.get('perf') === '1';
 const pf = { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 };
@@ -34,7 +39,7 @@ function showError(msg) { const el = document.getElementById('error'); el.textCo
 
 async function boot() {
   const isK2Unlocked = (d = save.get()) =>
-    (d.best || 0) >= SUMMIT_LANE || (d.badges || []).includes('everest_summit') || params.get('unlockk2') === '1';
+    (d.best || 0) >= SOUTH_COL_LANE || (d.badges || []).includes('everest_summit') || params.get('unlockk2') === '1';
 
   if (params.get('mountain') === 'everest') {
     save.set({ mountain: 'everest' });
@@ -86,11 +91,20 @@ async function boot() {
   player.setCharacter(save.get().character);
 
   let world, sim, view, bot, mode = 'title', snapCam = true, runCounted = false, eggRun = new Set();
-  let runTrace = [], runNewBadges = [], radioSent = new Set();
+  let runTrace = [], runNewBadges = [], radioSent = new Set(), runStartLane = 0, resultsTimer = 0, hitStopT = 0, runJustUnlockedK2 = false;
+  let runRivalLane = 0, runRivalPassed = true, campGiftPause = false, giftModalReturn = null;
   const danceLog = [];
   const hud = createHud({
     onPause: () => togglePause(),
-    onAnchor: (held) => { if (mode === 'play' && !game.paused) sim?.setAnchor(held); },
+    onAnchor: (held) => { if (mode === 'play' && !game.paused && !campGiftPause && !sim?.state?.pendingCamp) sim?.setAnchor(held); },
+    onPlantFlag: () => { if (mode === 'play' && sim?.state?.summitWait) { audio.unlock(); sim.plantSummitFlag(); } },
+    onCampGift: () => {
+      if (mode !== 'play' || !sim?.state?.alive || game.paused || shell.visible()) return;
+      const curL = world?.getLane(sim.state.lane);
+      if (!curL?.campKey) return;
+      audio.unlock(); audio.play('ui');
+      openCampGiftModal({ key: curL.campKey, name: curL.campName || 'Лагерь' }, { returnTo: 'play' });
+    },
   });
 
   let sync = null;
@@ -136,12 +150,17 @@ async function boot() {
   }
   function getGhosts(t) {
     if (mode !== 'play' || !world || !sim?.state.started) return null;
+    if (!save.get().settings?.ghosts) return null;
     const m = world.mountain;
-    const pb = sampleTrace(save.get().ghost?.[m], t);
+    const pbTrace = save.get().ghost?.[m];
+    const pbOk = Array.isArray(pbTrace) && pbTrace.length >= 2 && Math.abs((pbTrace[0][0] || 0) - runStartLane) <= 12;
+    const pb = pbOk ? sampleTrace(pbTrace, t) : null;
     const riv = sync?.getRival();
     const rivLane = riv ? (m === 'k2' ? riv.bestK2 : riv.best) : (m === 'everest' ? KASYM_BEST_LANE : 0);
-    let rival = sampleTrace(riv?.ghost?.[m], t);
-    if (!rival && rivLane > 10) {
+    const rivTrace = riv?.ghost?.[m];
+    const rivOk = Array.isArray(rivTrace) && rivTrace.length >= 2 && Math.abs((rivTrace[0][0] || 0) - runStartLane) <= 12;
+    let rival = rivOk ? sampleTrace(rivTrace, t) : null;
+    if (!rival && runStartLane === 0 && rivLane > 10) {
       const kLane = Math.min(rivLane, t * 0.72);
       const l0 = Math.floor(kLane), l1 = Math.min(rivLane, l0 + 1);
       const f = kLane - l0;
@@ -192,13 +211,23 @@ async function boot() {
     const freshTag = Date.now() + '-' + Math.floor(Math.random() * 1e6);
     const seed = params.get('seed') || (isK2 ? 'k2-' + freshTag : (d.mode === 'daily' ? dailySeed() : 'free-' + freshTag));
     runSeed = seed;
-    world = createWorld(seed, { mountain: m, nogate: NOGATE, pickupSeed: params.get('seed') ? null : seed + ':' + Date.now() });
+    const incomingGifts = { ...(sync?.getIncomingGifts?.() || {}) };
+    if (GIFT_DEMO) {
+      const from = save.rival();
+      const demo = { from, kind: 'tea', note: 'Держи чай, дальше скользко ♥', at: Date.now(), thanked: false };
+      incomingGifts.everest_1 = demo;
+      incomingGifts.k2_1 = demo;
+    }
+    world = createWorld(seed, { mountain: m, nogate: NOGATE, pickupSeed: params.get('seed') ? null : seed + ':' + Date.now(), partnerGifts: incomingGifts });
     sky.setMountain(m);
     sim = createSim(world);
     runCps = checkpointLanes(world);
     runCampsNotified = new Set();
     runTrace = [[0, 0, 0]];
     runNewBadges = [];
+    runJustUnlockedK2 = false;
+    campGiftPause = false;
+    giftModalReturn = null;
     radioSent = new Set();
 
     let startLane = 0;
@@ -208,12 +237,16 @@ async function boot() {
     } else if (START_LANE && !opts.ignoreUrlLane) {
       startLane = START_LANE;
     }
+    runStartLane = startLane;
+    const rival = sync?.getRival?.();
+    runRivalLane = rival ? (isK2 ? (rival.bestK2 || 0) : (rival.best || 0)) : (!isK2 && save.profile() !== 'kasym' ? KASYM_BEST_LANE : 0);
+    runRivalPassed = runRivalLane <= 4 || startLane >= runRivalLane;
     if (startLane > 0) {
       sim.state.lane = sim.state.maxLane = startLane;
       sim.state.x = (startLane === START_LANE && params.has('px')) ? parseInt(params.get('px'), 10) : world.pathAt(startLane);
       runTrace = [[startLane, sim.state.x, 0]];
     }
-    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags, getSpan: worldSpan, getAhead: lookAhead, getGhosts, getRivalMeta: () => sync?.getRival(), getTheme: () => activeTheme });
+    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags, getSpan: worldSpan, getAhead: lookAhead, getGhosts, getRivalMeta: () => sync?.getRival(), getTheme: () => activeTheme, getCalmView: () => save.get().settings?.calmView !== false });
     else { view.reset(); view.setWorld(world, sim); }
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
     hud.setRun(sim.state, world);
@@ -222,6 +255,54 @@ async function boot() {
 
   const game = { runs: 0, fps: 0, frames: 0, paused: false, get mode() { return mode; }, get state() { return sim?.state; }, get world() { return world; } };
   window.__game = game; game.audio = audio;
+
+  function openCampChoiceModal(camp) {
+    if (!camp) return;
+    shell.campChoice(camp, {
+      onPick: (cardId) => {
+        const picked = sim.chooseCampCard(cardId);
+        if (picked) audio.play('unlock');
+      },
+      onSkip: () => {
+        sim.chooseCampCard(null);
+      },
+      onOpenGift: () => {
+        openCampGiftModal(camp, { returnTo: 'camp_choice' });
+      },
+    });
+  }
+
+  function closeCampGiftReturn(ret) {
+    giftModalReturn = null;
+    if (ret?.returnTo === 'camp_choice' && sim?.state?.pendingCamp) {
+      openCampChoiceModal(sim.state.pendingCamp);
+    } else if (ret?.returnTo === 'play') {
+      campGiftPause = false;
+    } else if (ret?.returnTo === 'results' && ret.resultsRun) {
+      shell.results(ret.resultsRun);
+    }
+  }
+
+  function openCampGiftModal(camp, { returnTo = 'play', resultsRun = null } = {}) {
+    if (!camp?.key) return;
+    if (returnTo === 'play') campGiftPause = true;
+    giftModalReturn = { returnTo, resultsRun };
+    const existingGift = sync?.getSentGifts?.()?.[camp.key] || null;
+    shell.campGift(camp, {
+      fromProfile: save.profile(),
+      existingGift,
+      onSend: ({ kind, note }) => {
+        const ret = giftModalReturn;
+        sync?.leaveCampGift(camp.key, { kind, note });
+        audio.play('gift');
+        hud.toast('🎁 Подарок оставлен!', `${camp.name} · партнёр найдёт его у палатки`, 2800);
+        closeCampGiftReturn(ret);
+      },
+      onCancel: () => {
+        closeCampGiftReturn(giftModalReturn);
+      },
+    });
+  }
 
   const routeCard = createRouteCard();
   const eggs = createEggs({ sfx: (n) => audio.play(n) });
@@ -235,6 +316,7 @@ async function boot() {
     onTheme: (t) => { applyTheme(t); },
     getMenuInfo,
     onWardrobe: (slot) => wardrobe.open(slot),
+    onCampGiftFromResults: (camp, run) => openCampGiftModal(camp, { returnTo: 'results', resultsRun: run }),
     onRouteMap: (slot, run) => {
       const m = run.mountain || world.mountain;
       const d = save.get();
@@ -265,11 +347,17 @@ async function boot() {
     },
     onOutfit: (o) => player.setOutfit(o),
     onCharacter: (c) => player.setCharacter(c),
-    onSettings: (st) => { audio.setEnabled(st.sound); audio.setMusicEnabled(st.music !== false); reducedMotion = !st.motion; },
+    onSettings: (st) => {
+      audio.setEnabled(st.sound);
+      audio.setMusicEnabled(st.music !== false);
+      reducedMotion = !st.motion;
+      view?.rebuildAll?.();
+    },
     sfx: (n) => { audio.unlock(); audio.play(n); },
   });
 
   sync = createSync(save, {
+    qaMode: QA_MODE,
     onMerged: () => {
       const d = save.get();
       player.setOutfit(d.outfit);
@@ -278,8 +366,27 @@ async function boot() {
       if (shell.screen() === 'title') shell.title();
       else if (shell.screen() === 'settings') shell.settings();
     },
-    onRivalUpdate: () => {
+    onRivalUpdate: (riv) => {
       if (shell.screen() === 'settings') shell.settings();
+      if (world && sim && !sim.state.started) {
+        const isK2 = world.mountain === 'k2';
+        runRivalLane = riv ? (isK2 ? (riv.bestK2 || 0) : (riv.best || 0)) : runRivalLane;
+        runRivalPassed = runRivalLane <= 4 || runStartLane >= runRivalLane;
+      }
+    },
+    onGiftsUpdate: (gifts) => {
+      if (!world || GIFT_DEMO) return;
+      const touched = world.attachPartnerGifts(gifts);
+      for (const ln of touched) view?.rebuildLane?.(ln);
+    },
+    onGiftThanked: (list) => {
+      if (!list?.length || QA_MODE) return;
+      const who = save.rival() === 'arailym' ? 'Арайлым забрала' : 'Касым забрал';
+      const first = list[0];
+      const campLbl = GIFT_CAMP_GENITIVE[first.key] || 'лагеря';
+      const sub = first.gift?.kind === 'rope' ? 'Верёвка шерпы пригодилась в пути!' : 'Горячий чай согрел на тропе!';
+      hud.toast(`${who} твой подарок у ${campLbl} ♥`, sub, 3800);
+      audio.play('gift');
     },
   });
   sync.syncNow({ force: true });
@@ -293,7 +400,24 @@ async function boot() {
   });
   game.wardrobe = wardrobe;
 
+  function quickRestart() {
+    if (wardrobe.isOpen) return;
+    if (shell.visible() && !['results', 'title'].includes(shell.screen())) return;
+    clearTimeout(resultsTimer); resultsTimer = 0;
+    hitStopT = 0;
+    game.paused = false; hud.setPaused(false);
+    audio.unlock(); audio.play('restart');
+    shell.hide();
+    const m = world?.mountain || (save.get().mountain === 'k2' ? 'k2' : 'everest');
+    const band = chosenStartBand(m);
+    lastChosenBand[m] = band;
+    newRun({ mountain: m, band, ignoreUrlLane: true });
+    mode = 'play';
+    document.body.classList.add('playing');
+  }
+
   function startPlay(opts = {}) {
+    clearTimeout(resultsTimer); resultsTimer = 0;
     if (mode !== 'play') {
       const m = opts.mountain || world?.mountain || (save.get().mountain === 'k2' ? 'k2' : 'everest');
       const band = opts.band !== undefined ? (Number(opts.band) || 0) : chosenStartBand(m);
@@ -314,26 +438,32 @@ async function boot() {
     const isK2 = m === 'k2';
     const prevBest = isK2 ? (d.bestK2 || 0) : (d.best || 0);
     const newBest = s.maxLane > prevBest;
-    const patch = { tokens: d.tokens + s.tokens, litter: d.litter + s.litter, runs: d.runs + 1 };
-    if (newBest) {
-      if (isK2) patch.bestK2 = s.maxLane;
-      else patch.best = s.maxLane;
-      if (runTrace.length > 3) patch.ghost = { ...(d.ghost || {}), [m]: runTrace };
+    const unlockedK2Now = runJustUnlockedK2 || (!isK2 && prevBest < SOUTH_COL_LANE && s.maxLane >= SOUTH_COL_LANE);
+    if (!QA_MODE) {
+      const patch = { tokens: d.tokens + s.tokens, litter: d.litter + s.litter, runs: d.runs + 1 };
+      if (newBest) {
+        if (isK2) patch.bestK2 = s.maxLane;
+        else patch.best = s.maxLane;
+        // Only overwrite full-climb ghost trace from Base Camp so ghosts race fairly from lane 0
+        if (runTrace.length > 3 && runStartLane === 0) patch.ghost = { ...(d.ghost || {}), [m]: runTrace };
+      }
+      if (!isK2 && d.mode === 'daily') {
+        const k = new Date().toDateString();
+        patch.bestDaily = { ...d.bestDaily, [k]: Math.max(d.bestDaily[k] || 0, s.maxLane) };
+      }
+      save.set(patch);
+      sync?.pushMine();
+      sync?.syncNow();
     }
-    if (!isK2 && d.mode === 'daily') {
-      const k = new Date().toDateString();
-      patch.bestDaily = { ...d.bestDaily, [k]: Math.max(d.bestDaily[k] || 0, s.maxLane) };
-    }
-    save.set(patch);
-    sync?.pushMine();
-    sync?.syncNow();
     mode = 'results'; document.body.classList.remove('playing');
     const biome = world.biomeAt(s.maxLane);
     const earned = [...runNewBadges];
-    setTimeout(() => {
-      shell.results({ mountain: m, biome, maxLane: s.maxLane, cause: s.cause, tokens: s.tokens, litter: s.litter, newBest, summited: s.summited, newBadges: earned });
+    const giftCamp = [...(world.camps || [])].reverse().find((c) => s.maxLane >= c.lane) || null;
+    clearTimeout(resultsTimer);
+    resultsTimer = setTimeout(() => {
+      shell.results({ mountain: m, biome, maxLane: s.maxLane, cause: s.cause, tokens: s.tokens, litter: s.litter, newBest, summited: s.summited, summitPlanted: s.summitPlanted, unlockedK2: unlockedK2Now, newBadges: earned, giftCamp });
       if (newBest && s.maxLane > 3) audio.play('record');
-    }, s.cause === 'gate' ? 2600 : 900);
+    }, s.cause === 'gate' ? 2400 : 480);
   }
 
   if (params.get('cp')) {
@@ -353,10 +483,29 @@ async function boot() {
   if (scr === 'settings') shell.settings();
   if (params.get('egg')) setTimeout(() => { eggs.found(params.get('egg')); view.egg(params.get('egg')); }, 600);
   if (scr === 'bag') { save.set({ tokens: Math.max(save.get().tokens, 40) }); shell.bag(); }
+  if (CAMP_CARD_DEMO) {
+    newRun({ mountain: 'k2', ignoreUrlLane: true });
+    const c1 = world.camps[0];
+    sim.state.lane = sim.state.maxLane = c1.lane;
+    sim.state.x = world.pathAt(c1.lane);
+    sim.state.started = true;
+    hud.setRun(sim.state, world);
+    mode = 'play'; document.body.classList.add('playing');
+    const cards = rollCampCards(sim.state, world);
+    sim.state.pendingCamp = { band: c1.band, lane: c1.lane, name: c1.name, key: c1.key, cards };
+    openCampChoiceModal(sim.state.pendingCamp);
+  } else if (GIFT_DEMO && !START_LANE) {
+    const c1 = world.camps[0];
+    sim.state.lane = sim.state.maxLane = c1.lane;
+    sim.state.x = world.pathAt(c1.lane);
+    sim.state.started = true;
+    hud.setRun(sim.state, world);
+    mode = 'play'; document.body.classList.add('playing');
+  }
 
   createInput(canvas, (dir) => {
     audio.unlock();
-    if (game.paused || shell.visible()) return;
+    if (game.paused || campGiftPause || shell.visible() || sim?.state?.pendingCamp) return;
     if (mode === 'title') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
     if (mode !== 'play') return;
     sim.input(dir);
@@ -366,15 +515,34 @@ async function boot() {
       if (danceLog.length === 6 && now - danceLog[0][0] < 3000 && danceLog.every((d, i) => i === 0 || d[1] !== danceLog[i - 1][1]) && !eggRun.has('dance') && !bot) { eggRun.add('dance'); danceLog.length = 0; eggs.found('dance'); view.egg('dance'); }
     } else danceLog.length = 0;
   }, {
-    onAnchor: (held) => { if (mode === 'play' && !game.paused && !shell.visible()) sim.setAnchor(held); },
-    onPause: () => {
+    onAnchor: (held) => { if (mode === 'play' && !game.paused && !campGiftPause && !shell.visible() && !sim?.state?.pendingCamp) sim.setAnchor(held); },
+    onDigit: (idx) => {
+      if (shell.screen() === 'camp_choice' && sim?.state?.pendingCamp?.cards?.[idx]) {
+        audio.unlock();
+        const card = sim.state.pendingCamp.cards[idx];
+        shell.hide();
+        const picked = sim.chooseCampCard(card.id);
+        if (picked) audio.play('unlock');
+        return true;
+      }
+      return false;
+    },
+    onRestart: () => {
+      // Safe R retry: instant on Results, after a fall, or while Paused (never discards an active live climb next to E)
+      if (shell.screen() === 'camp_choice' || shell.screen() === 'camp_gift') return;
+      if (mode === 'results' || (mode === 'play' && (!sim.state.alive || game.paused))) quickRestart();
+    },
+    onPause: (isEsc = true) => {
+      if (shell.screen() === 'camp_choice') { if (isEsc) { shell.hide(); sim.chooseCampCard(null); } return; }
+      if (shell.screen() === 'camp_gift') { if (isEsc) { shell.hide(); closeCampGiftReturn(giftModalReturn); } return; }
       if (mode === 'play' && !shell.visible()) togglePause();
-      else if (shell.visible() && ['bag', 'settings', 'gift'].includes(shell.screen())) shell.title();
+      else if (isEsc && shell.visible() && ['bag', 'settings', 'gift'].includes(shell.screen())) shell.title();
     },
     onConfirm: () => {
       audio.unlock();
       if (shell.screen() === 'title') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
       else if (shell.screen() === 'results') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
+      else if (mode === 'play' && sim?.state?.summitWait) { sim.plantSummitFlag(); }
     },
   });
 
@@ -393,8 +561,24 @@ async function boot() {
     for (const e of events) {
       if (e.type === 'progress') {
         runTrace.push([e.lane, Math.round(s.x), +s.t.toFixed(2)]);
+        // Mid-run Rival Overtake Fanfare (once per run, outside QA_MODE)
+        if (checkRivalOvertake({ lane: e.lane, rivalLane: runRivalLane, startLane: runStartLane, alreadyPassed: runRivalPassed, qaMode: QA_MODE })) {
+          runRivalPassed = true;
+          const me = save.profile();
+          const head = me === 'kasym' ? '🎉 Ты обошёл рекорд Арайлым!' : '🎉 Ты обошла рекорд Касыма!';
+          hud.toast(head, `${fmtAlt(world.altitudeAt(e.lane))} м · теперь ты впереди!`, 3400);
+          audio.play('record');
+          view.celebrate?.(s.x, e.lane);
+        }
         const alt = world.altitudeAt(e.lane);
         if (!isK2 && alt >= 7000) awardBadge('everest_7k');
+        if (!isK2 && e.lane >= SOUTH_COL_LANE && !runJustUnlockedK2 && (save.get().best || 0) < SOUTH_COL_LANE) {
+          runJustUnlockedK2 = true;
+          if (!QA_MODE) save.set({ best: Math.max(save.get().best || 0, SOUTH_COL_LANE) });
+          hud.toast('🏔 Открыта гора K2!', 'Южное седло пройдено — Дикая гора ждёт в меню', 3400);
+          audio.play('summit');
+          view.celebrate?.(s.x, e.lane);
+        }
         if (isK2 && alt >= 6000) awardBadge('k2_abruzzi');
         if (isK2 && alt >= 7000) awardBadge('k2_pyramid');
         if (isK2 && alt >= 8000) awardBadge('k2_bottleneck');
@@ -414,7 +598,20 @@ async function boot() {
       }
       if (e.type === 'summit') {
         awardBadge(isK2 ? 'k2_summit' : 'everest_summit');
-        if (!isK2) setTimeout(() => hud.toast('Открыта гора K2!', '8 611 м · сложный маршрут ждёт в меню', 3400), 2200);
+      }
+      if (e.type === 'summit_plant') {
+        awardBadge('summit_postcard');
+        if (!QA_MODE && !(save.get().summitPostcardAt)) save.set({ summitPostcardAt: Date.now() });
+      }
+      if (e.type === 'partner_gift' && !QA_MODE) {
+        sync?.claimCampGift(e.key);
+      }
+      if (e.type === 'camp_choice') {
+        audio.play('campfire');
+        openCampChoiceModal(e);
+      }
+      if (e.type === 'camp_pick' && e.jumped) {
+        snapCam = true;
       }
       if (e.type === 'avalanche_end') {
         awardBadge('avalanche_hero');
@@ -484,8 +681,15 @@ async function boot() {
       if (e.type === 'land') audio.play(e.riding ? 'ladder' : 'step', e.ground);
       if (e.type === 'bump') audio.play(e.gate ? 'gate' : 'bump');
       if (e.type === 'pickup') audio.play({ token_flag: 'token', tea_thermos: 'tea', o2_bottle: 'oxygen', crampons: 'crampons', sherpa_rope: 'rope', ice_axe_pickup: 'crampons' }[e.kind] || 'litter');
-      if (e.type === 'rope') { audio.play('shield'); hud.toast('🪢 Шерпа вытянул!', 'верёвка удержала над пропастью', 1500); }
-      if (e.type === 'axe_save') { audio.play('shield'); hud.toast('⛏ Самозадержание!', 'ледоруб удержал на склоне', 1500); }
+      if (e.type === 'near_miss') audio.play('near_miss');
+      if (e.type === 'starlight') audio.play('starlight', e.idx);
+      if (e.type === 'golden_yak') audio.play('golden_yak');
+      if (e.type === 'balcony') audio.play('flare');
+      if (e.type === 'summit_plant') audio.play('summit');
+      if (e.type === 'partner_gift') audio.play('gift');
+      if (e.type === 'thermos_brew') audio.play('tea');
+      if (e.type === 'rope') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('🪢 Шерпа вытянул!', 'верёвка удержала над пропастью', 1500); }
+      if (e.type === 'axe_save') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('⛏ Самозадержание!', 'ледоруб удержал на склоне', 1500); }
       if (e.type === 'anchor_on') audio.play('anchor');
       if (e.type === 'crumble_warn') audio.play('crumble_crack');
       if (e.type === 'crumble_drop') audio.play('crumble_fall');
@@ -499,7 +703,7 @@ async function boot() {
       if (e.type === 'weather' && e.phase === 'clear' && e.from) audio.play('prayer_chime');
       if (e.type === 'progress' && e.lane === world.o2From) setTimeout(() => hud.toast('Кислород', 'баллон тает — новые лежат на тропе', 2400), 1900);
       if (e.type === 'progress' && world.queueLanes.size && e.lane === Math.min(...world.queueLanes) - 1) setTimeout(() => hud.toast(world.mountain === 'k2' ? 'Траверс Бутылочного горлышка' : 'Пробка на ступени Хиллари', 'проскочи в просвет между связками', 2200), 300);
-      if (e.type === 'shield') { audio.play('shield'); hud.toast('☕ Чай спас!', 'горячий термос принял удар', 1400); }
+      if (e.type === 'shield') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('☕ Чай спас!', 'горячий термос принял удар', 1400); }
       if (e.type === 'gust') audio.play('gust');
       if (e.type === 'vulture_warn') audio.play('vulture');
       if (e.type === 'summit') audio.play('summit');
@@ -509,6 +713,7 @@ async function boot() {
       if (e.type === 'death') {
         const c = e.cause;
         if (c === 'gate' || c === 'summit') continue;
+        if (c.startsWith('hit') || c === 'serac' || c === 'avalanche' || c === 'queue') hitStopT = Math.max(hitStopT, 0.055);
         audio.play(c === 'stream' ? 'splash' : c === 'crevasse' || c === 'crumble' || c === 'swept' || c === 'wind' ? 'fall' : c === 'serac' || c === 'avalanche' ? 'avalanche' : c === 'vulture' ? 'vulture' : c === 'oxygen' ? 'gasp' : 'hit');
       }
     }
@@ -520,9 +725,10 @@ async function boot() {
   let last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0, rumbleT = 0;
   const hudEl = document.getElementById('hud'), projV = new THREE.Vector3();
   function update(dt) {
-    if (game.paused) return;
+    if (game.paused || campGiftPause) return;
+    if (hitStopT > 0) { hitStopT = Math.max(0, hitStopT - dt); return; }
     if (mode === 'play') {
-      if (bot) { const d = bot.decide(dt); if (d) sim.input(d); }
+      if (bot && !sim.state.pendingCamp) { const d = bot.decide(dt); if (d) sim.input(d); }
       sim.step(dt);
     } else {
       sim.state.t += dt; // keep the world moving behind menus
@@ -549,18 +755,21 @@ async function boot() {
     for (let i = 0; i < steps; i++) update(subDt);
     const p1 = performance.now();
     if (wardrobe.isOpen) { wardrobe.frame(dt); audio.music('menu'); return; }
-    // Dynamic fog range (wide look-ahead on MacBook; tightens only during whiteouts)
-    const wx = mode === 'play' || mode === 'results' ? weatherAt(world, sim.state.lane, sim.state.t) : null;
-    const wk = wx ? wx.k : 0;
-    view.setWeather(wx);
+    // Dynamic fog range (wide look-ahead on MacBook; tightens during whiteouts or shortcut squall, softened by Bright Lantern)
+    const wxRaw = mode === 'play' || mode === 'results' ? weatherAt(world, sim.state.lane, sim.state.t) : null;
+    const squallK = sim.state.squallT > 0 ? Math.min(0.85, sim.state.squallT / 2.2) : 0;
+    const brightLantern = !!sim.state.twists?.includes('bright_lantern');
+    const rawK = Math.max(wxRaw ? wxRaw.k : 0, squallK);
+    const wk = brightLantern ? rawK * 0.52 : rawK;
+    view.setWeather(wxRaw ? { ...wxRaw, k: wk } : (wk > 0 ? { phase: 'whiteout', k: wk } : null));
     const [fNear, fFar] = fogRange();
-    scene.fog.near = fNear - wk * (fNear - 10.1);
-    scene.fog.far = fFar - wk * (fFar - 13.2);
-    scene.fog.color.copy(fogBase).lerp(fogWhite, wk);
+    scene.fog.near = fNear - wk * (fNear - 13.8);
+    scene.fog.far = fFar - wk * (fFar - 19.2);
+    scene.fog.color.copy(fogBase).lerp(fogWhite, wk * 0.72);
     // avalanche: a continuous rumble while it rolls
     const ch = sim.state.chase;
-    if (ch && ch.phase === 'run' && sim.state.alive && !game.paused) { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = 0.75; audio.play('rumble', Math.max(0.2, 1 - (sim.state.lane - ch.front) / 8)); } }
-    const v = view.update(game.paused ? 0 : dt, sim.state.t);
+    if (ch && ch.phase === 'run' && sim.state.alive && !game.paused && !campGiftPause) { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = 0.75; audio.play('rumble', Math.max(0.2, 1 - (sim.state.lane - ch.front) / 8)); } }
+    const v = view.update(game.paused || campGiftPause ? 0 : dt, sim.state.t);
     const p2 = performance.now();
     // menus: frame her cleanly above the lower title dock
     const menu = mode !== 'play' && shell.visible();

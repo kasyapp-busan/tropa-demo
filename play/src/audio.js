@@ -191,6 +191,13 @@ export function createAudio(base = './assets/audio/') {
     shelter: () => { noise(0.28, { freq: 260, q: 0.7, gain: 0.14, type: 'lowpass', attack: 0.04, decay: 0.28 }); },
     badge: () => { duck(1.3); [392, 494, 587, 784].forEach((f, i) => { tone(f, 0.32, { type: 'sine', gain: 0.055, delay: i * 0.08 }); }); },
     prayer_chime: () => { tone(396, 1.3, { type: 'sine', gain: 0.042, attack: 0.025 }); tone(594, 0.9, { type: 'sine', gain: 0.02, attack: 0.035 }); },
+    near_miss: () => { tone(587, 0.14, { type: 'sine', gain: 0.065 }); tone(880, 0.22, { type: 'triangle', gain: 0.05, delay: 0.055 }); },
+    restart: () => { noise(0.11, { freq: 950, q: 0.9, gain: 0.12 }); tone(440, 0.09, { type: 'sine', gain: 0.045, slide: 1.25 }); },
+    starlight: (idx = 0) => { const notes = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5]; const f = notes[idx % notes.length]; tone(f, 0.65, { type: 'sine', gain: 0.06 }); tone(f * 1.5, 0.35, { type: 'triangle', gain: 0.022, delay: 0.04 }); },
+    flare: () => { noise(0.65, { freq: 1400, q: 0.6, gain: 0.18, attack: 0.03, decay: 0.65 }); tone(280, 0.55, { type: 'triangle', gain: 0.07, slide: 2.6 }); },
+    golden_yak: () => { bell(523, 0.055); bell(659, 0.05); tone(784, 0.45, { type: 'triangle', gain: 0.06, delay: 0.12 }); },
+    gift: () => { [440, 554.37, 659.25, 880].forEach((f, i) => tone(f, 0.36, { type: 'sine', gain: 0.055, delay: i * 0.075 })); },
+    campfire: () => { noise(0.18, { freq: 520, q: 1.1, gain: 0.1, attack: 0.02, decay: 0.18 }); tone(392, 0.28, { type: 'sine', gain: 0.05 }); tone(494, 0.32, { type: 'sine', gain: 0.045, delay: 0.09 }); },
   };
 
   // Cinematic low timpani pulse for high altitude & avalanche tension (no white noise!)

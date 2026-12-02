@@ -6,7 +6,7 @@ const material = new THREE.MeshLambertMaterial({ vertexColors: true });
 const cache = new Map();   // kind → { geometry, size:[w,h,d] in world units }
 let manifest = null;
 
-export const FACES_PLUS_X = new Set(['yak', 'yak_light', 'porter', 'sherpa', 'trekker_a', 'trekker_b', 'trekker_c', 'dog', 'lammergeier', 'climber_night']);
+export const FACES_PLUS_X = new Set(['yak', 'yak_light', 'golden_yak', 'porter', 'sherpa', 'trekker_a', 'trekker_b', 'trekker_c', 'dog', 'lammergeier', 'climber_night']);
 
 export async function loadProps(base) {
   try {
@@ -37,6 +37,41 @@ function box(list, x0, y0, z0, w, h, d, hex) {
 const FALLBACK = {
   yak(l) { box(l, 0, 5, 0, 22, 9, 10, '#3B2A22'); box(l, 22, 9, 2, 6, 6, 6, '#4E392D'); box(l, 24, 15, 1, 1, 2, 1, '#EDE3D2'); box(l, 24, 15, 8, 1, 2, 1, '#EDE3D2'); for (const [x, z] of [[2, 1], [2, 7], [17, 1], [17, 7]]) box(l, x, 0, z, 3, 5, 2, '#2E211B'); box(l, 6, 14, 1, 10, 4, 8, '#4A78B5'); },
   yak_light(l) { FALLBACK.yak(l); for (const v of l) if (v[3] === '#3B2A22' && (v[0] + v[2]) % 7 < 3) v[3] = '#EFE6DA'; },
+  golden_yak(l) {
+    FALLBACK.yak(l);
+    for (const v of l) {
+      if (v[3] === '#3B2A22') v[3] = '#E5B44B';
+      else if (v[3] === '#4E392D') v[3] = '#F4D078';
+      else if (v[3] === '#2E211B') v[3] = '#9B6B28';
+      else if (v[3] === '#4A78B5') v[3] = '#C84664';
+    }
+    box(l, 9, 18, 3, 4, 5, 4, '#FFF6DC'); // golden tea cargo on back
+  },
+  crag_snow(l) {
+    box(l, 1, 0, 2, 14, 5, 11, '#8C7A5B');
+    box(l, 2, 5, 3, 11, 4, 9, '#A6906B');
+    box(l, 4, 9, 4, 7, 3, 6, '#C4AE84');
+    box(l, 4, 12, 4, 7, 2, 6, '#F7F9FC');
+    box(l, 2, 9, 9, 4, 1, 3, '#EEF3FA');
+  },
+  camp_stove(l) {
+    box(l, 4, 0, 4, 8, 3, 8, '#5E667A');
+    box(l, 5, 3, 5, 6, 4, 6, '#E87A4A');
+    box(l, 6, 7, 6, 4, 3, 4, '#F2C872');
+    box(l, 7, 10, 7, 2, 2, 2, '#FFF8DC');
+  },
+  partner_gift(l) {
+    box(l, 3, 0, 3, 10, 8, 10, '#FAF4EC');
+    box(l, 7, 0, 2, 2, 9, 12, '#D95B7A');
+    box(l, 2, 0, 7, 12, 9, 2, '#D95B7A');
+    box(l, 6, 9, 6, 4, 2, 4, '#F2C872');
+  },
+  summit_flags(l) {
+    box(l, 3, 0, 7, 1, 20, 1, '#DDE6F0');
+    box(l, 4, 14, 7, 6, 5, 1, '#E87A9E');
+    box(l, 11, 0, 7, 1, 20, 1, '#DDE6F0');
+    box(l, 12, 14, 7, 6, 5, 1, '#5B8FD0');
+  },
   porter(l) { box(l, 3, 0, 3, 4, 8, 3, '#3B4252'); box(l, 2, 8, 2, 6, 7, 5, '#5B4A3E'); box(l, 3, 15, 3, 4, 4, 4, '#E7C7AE'); box(l, -2, 9, 1, 5, 14, 7, '#A58A5E'); box(l, -2, 23, 1, 5, 3, 7, '#4A78B5'); },
   sherpa(l) { box(l, 3, 0, 3, 4, 8, 3, '#7A2338'); box(l, 2, 8, 2, 6, 8, 5, '#C84664'); box(l, 3, 16, 3, 4, 4, 4, '#E7C7AE'); box(l, 3, 20, 3, 4, 1, 4, '#F2C872'); box(l, -1, 9, 3, 3, 6, 4, '#2E3442'); },
   trekker_a(l) { box(l, 3, 0, 3, 4, 7, 3, '#4B5563'); box(l, 2, 7, 2, 6, 7, 5, '#F08A5D'); box(l, 3, 14, 3, 4, 4, 4, '#E7C7AE'); box(l, 3, 18, 3, 4, 2, 4, '#182744'); box(l, -1, 8, 3, 3, 5, 4, '#5E6690'); },

@@ -83,19 +83,19 @@ export function createScene(canvas) {
   }
   follow(0, 0, 1);
 
-  // Light moods per time of day (keeps hazards readable even at night)
+  // Light moods per time of day (crisp Himalayan blue shadows against warm sunlit snow)
   const MOODS = {
-    day:     { amb: 2.1, sky: 0xF6F1F0, gnd: 0xC5D5E8, sun: 2.4, sunC: 0xFFFDFB },
-    dawn:    { amb: 1.9, sky: 0xF7E6EC, gnd: 0xB9C6E0, sun: 2.0, sunC: 0xFFE3D6 },
-    late:    { amb: 1.9, sky: 0xF7EEE6, gnd: 0xC2CBE0, sun: 2.1, sunC: 0xFFEBD8 },
-    dusk:    { amb: 1.6, sky: 0xE7D3E3, gnd: 0x8E97C0, sun: 1.5, sunC: 0xF7C9C8 },
-    night:   { amb: 1.15, sky: 0x9FB2DD, gnd: 0x3B4A78, sun: 0.65, sunC: 0xB8C8F0 },
-    sunrise: { amb: 1.9, sky: 0xFBE3DA, gnd: 0xB8B4D6, sun: 2.3, sunC: 0xFFD7B8 },
-    glacier: { amb: 2.05, sky: 0xE6F4FC, gnd: 0xA8CDE8, sun: 2.3, sunC: 0xF2FAFF },
-    ridge:   { amb: 1.75, sky: 0xE5DFEC, gnd: 0x8D95AE, sun: 2.0, sunC: 0xFFE6CC },
-    golden:  { amb: 2.0, sky: 0xFDE9D8, gnd: 0xC8B8C4, sun: 2.35, sunC: 0xFFD9B3 },
-    k2_day:  { amb: 1.95, sky: 0xEBF2FB, gnd: 0xA8BDD9, sun: 2.3, sunC: 0xF5F8FF },
-    k2_dusk: { amb: 1.5, sky: 0xD8CEE4, gnd: 0x7A83AE, sun: 1.55, sunC: 0xF4C4D0 },
+    day:     { amb: 2.08, sky: 0xFFF7F2, gnd: 0xA8C3E2, sun: 2.48, sunC: 0xFFFDF8 },
+    dawn:    { amb: 1.9, sky: 0xF7E6EC, gnd: 0xA9BCE0, sun: 2.08, sunC: 0xFFE3D6 },
+    late:    { amb: 1.9, sky: 0xF7EEE6, gnd: 0xB2C2DE, sun: 2.18, sunC: 0xFFEBD8 },
+    dusk:    { amb: 1.6, sky: 0xE7D3E3, gnd: 0x8290BE, sun: 1.55, sunC: 0xF7C9C8 },
+    night:   { amb: 1.15, sky: 0x9FB2DD, gnd: 0x354676, sun: 0.68, sunC: 0xB8C8F0 },
+    sunrise: { amb: 1.95, sky: 0xFCE0D2, gnd: 0xB0ACD6, sun: 2.4, sunC: 0xFFD2AD },
+    glacier: { amb: 2.05, sky: 0xE8F5FD, gnd: 0x9BC6E6, sun: 2.35, sunC: 0xF2FAFF },
+    ridge:   { amb: 1.75, sky: 0xE5DFEC, gnd: 0x8390AE, sun: 2.05, sunC: 0xFFE6CC },
+    golden:  { amb: 2.05, sky: 0xFDE9D8, gnd: 0xC2B2C2, sun: 2.42, sunC: 0xFFD9B3 },
+    k2_day:  { amb: 1.95, sky: 0xEBF2FB, gnd: 0x9BB7DB, sun: 2.35, sunC: 0xF5F8FF },
+    k2_dusk: { amb: 1.5, sky: 0xD8CEE4, gnd: 0x727DAE, sun: 1.58, sunC: 0xF4C4D0 },
   };
   let activeTheme = 'alpine', lastMoodKey = 'day';
   function mood(key, horizonHex) {
