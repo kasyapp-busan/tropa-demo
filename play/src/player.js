@@ -1,10 +1,256 @@
-// Arailym or Kasym (composited from the shared voxel wardrobe) or an unlocked character (Sherpa, yak, dog).
+// Playable characters: Arailym, Kasym, Sherpa (full human voxel rig) and Yak / Camp Dog (fitted animal voxel wardrobe).
 import * as THREE from '../vendor/three.module.min.js';
-import { loadWardrobe, compositeOutfit, buildVoxelGeometry } from './voxel.js';
-import { makePropMesh } from './props.js';
+import { loadWardrobe, compositeOutfit, buildVoxelGeometry, gridFromList } from './voxel.js';
+import { makePropMesh, getPropVoxels } from './props.js';
 
 export const PLAYER_VOXEL = 0.03; // 22 voxels wide → 0.66 cell; 42 tall → 1.26 cells
-export const isHumanChar = (c) => c === 'arailym' || c === 'kasym';
+export const isHumanChar = (c) => c === 'arailym' || c === 'kasym' || c === 'sherpa';
+
+const SHERPA_DEFAULT = {
+  outer: 'downsuit_red', pants: 'shell_black', shoes: 'boots_8000',
+  ears: 'none', head: 'beanie_pompom', neck: 'none', eyes: 'none',
+  hands: 'none', jewelry: 'none', hair: 'none', bag: 'ice_axe',
+};
+const ANIMAL_DEFAULT = {
+  outer: 'none', pants: 'none', shoes: 'none',
+  ears: 'none', head: 'none', neck: 'none', eyes: 'none',
+  hands: 'none', jewelry: 'none', hair: 'none', bag: 'none',
+};
+
+export function defaultOutfitFor(character, outfits) {
+  if (character === 'kasym') return { ...(outfits?.kasymDefault || outfits?.default || {}) };
+  if (character === 'sherpa') return { ...SHERPA_DEFAULT };
+  if (character === 'yak' || character === 'dog') return { ...ANIMAL_DEFAULT };
+  return { ...(outfits?.default || {}) };
+}
+
+// Build a warm sun-kissed Sherpa human body from bodyKasym so every human clothing item fits natively
+let _sherpaBodyCache = null;
+export function sherpaBodyFor(wardrobe) {
+  if (_sherpaBodyCache) return _sherpaBodyCache;
+  const src = wardrobe?.bodyKasym || wardrobe?.body;
+  if (!src) return null;
+  const skinRe = new Map([
+    ['#F0D2BC', '#CFA07E'], ['#DDBBA1', '#BA8B69'], ['#E0BCA4', '#BE8D6B'],
+    ['#E7B9A5', '#C69172'], ['#ECC7B5', '#CA997A'], ['#F5D7C3', '#D4A583'],
+  ]);
+  const colors = {};
+  for (const [k, v] of Object.entries(src.colors || {})) {
+    const up = String(v).toUpperCase();
+    colors[k] = skinRe.get(up) || v;
+  }
+  _sherpaBodyCache = { ...src, colors };
+  return _sherpaBodyCache;
+}
+
+// Extract the two most prominent non-black/non-skin palette colors from a wardrobe item JSON
+function itemPalette(itemsById, id, fallA = '#C84664', fallB = '#F2C872') {
+  const it = itemsById?.get(id);
+  if (!it?.voxels?.length || !it.colors) return [fallA, fallB];
+  const counts = new Map();
+  for (const [, , , ck] of it.voxels) {
+    const hex = it.colors[ck];
+    if (!hex) continue;
+    counts.set(hex, (counts.get(hex) || 0) + 1);
+  }
+  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([h]) => h);
+  return [sorted[0] || fallA, sorted[1] || sorted[0] || fallB];
+}
+
+// Composite fitted voxel clothes & accessories onto Yak (22×16×11, faces +X) or Dog (14×12×7, faces +X)
+export function dressAnimalGrid(charId, selection, itemsById) {
+  const raw = getPropVoxels(charId);
+  if (!raw?.voxels?.length) return null;
+  const grid = gridFromList(raw.voxels);
+  const put = (x, y, z, hex) => grid.set(`${x},${y},${z}`, { x, y, z, hex });
+  const box = (x0, y0, z0, w, h, d, hex) => {
+    for (let x = x0; x < x0 + w; x++)
+      for (let y = y0; y < y0 + h; y++)
+        for (let z = z0; z < z0 + d; z++) put(x, y, z, hex);
+  };
+  const sel = selection || {};
+  const isYak = charId === 'yak';
+
+  if (isYak) {
+    // Outer: expedition saddle-coat draped over the yak's back & flanks
+    if (sel.outer && sel.outer !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.outer, '#C84664', '#F2C872');
+      for (let x = 5; x <= 13; x++) {
+        for (let z = 0; z <= 10; z++) put(x, 14, z, (x === 5 || x === 13) ? c2 : c1);
+        for (let y = 8; y <= 13; y++) {
+          const col = (y === 8 || x === 5 || x === 13) ? c2 : c1;
+          put(x, y, 0, col); put(x, y, 10, col);
+        }
+      }
+      // Cozy quilted ridge down the spine
+      box(6, 15, 2, 7, 1, 7, c1);
+      box(8, 15, 3, 3, 1, 5, c2);
+    }
+    // Pants: colorful alpine leg-warmers / fringed saddle skirt
+    if (sel.pants && sel.pants !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.pants, '#4A78B5', '#D8CFC0');
+      for (const lx of [4, 13]) {
+        box(lx, 3, 1, 3, 3, 2, c1); box(lx, 3, 8, 3, 3, 2, c1);
+        box(lx, 5, 1, 3, 1, 2, c2); box(lx, 5, 8, 3, 1, 2, c2);
+      }
+    }
+    // Shoes: 4 tiny alpine boots / trainers on all four hooves
+    if (sel.shoes && sel.shoes !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.shoes, '#8C5E3C', '#F4F1EA');
+      for (const lx of [4, 13]) {
+        for (const lz of [1, 8]) {
+          box(lx, 0, lz, 3, 1, 2, c2);
+          box(lx, 1, lz, 3, 2, 2, c1);
+        }
+      }
+    }
+    // Neck: striped scarf or teal buff wrapped around the yak's neck + trailing ends
+    if (sel.neck && sel.neck !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.neck, '#D4574E', '#FAF6F0');
+      for (let y = 6; y <= 11; y++) {
+        for (let z = 2; z <= 8; z++) {
+          if (y === 6 || y === 11 || z === 2 || z === 8) put(16, y, z, (y + z) % 2 ? c1 : c2);
+        }
+      }
+      box(15, 4, 8, 2, 4, 2, c1);
+      box(15, 3, 8, 2, 1, 2, c2);
+    }
+    // Head: beanie / pompom / headlamp / floral bandana tucked snugly between the horns
+    if (sel.head && sel.head !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.head, '#D4574E', '#F2C872');
+      box(17, 12, 3, 4, 2, 5, c1);
+      box(18, 14, 4, 2, 1, 3, c1);
+      if (sel.head === 'beanie_pompom') box(18, 15, 5, 2, 2, 2, c2);
+      else if (sel.head === 'beanie_headlamp') {
+        box(20, 12, 4, 2, 2, 3, '#2E3442');
+        box(21, 12, 5, 1, 2, 1, '#FFF6C8');
+      } else {
+        box(17, 12, 3, 4, 1, 5, c2);
+      }
+    }
+    // Eyes: ski goggles or glacier glasses across the yak's brow
+    if (sel.eyes && sel.eyes !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.eyes, '#E87A4A', '#1E2A45');
+      box(20, 10, 2, 2, 2, 7, c2);
+      box(21, 10, 3, 1, 2, 2, c1);
+      box(21, 10, 6, 1, 2, 2, c1);
+    }
+    // Ears: fluffy earmuffs / earband beside the horns
+    if (sel.ears && sel.ears !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.ears, '#F2A7C0', '#E58FAE');
+      box(18, 13, 2, 1, 1, 7, c2);
+      box(17, 9, 0, 2, 3, 2, c1);
+      box(17, 9, 9, 2, 3, 2, c1);
+    }
+    // Hands: braided ankle wraps / warmers on front shins
+    if (sel.hands && sel.hands !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.hands, '#D4574E', '#F2C872');
+      box(14, 3, 0, 2, 2, 2, c1); box(14, 3, 9, 2, 2, 2, c1);
+      put(15, 4, 0, c2); put(15, 4, 10, c2);
+    }
+    // Jewelry: gleaming silver/gold alpine yak bell hanging at the throat
+    if (sel.jewelry && sel.jewelry !== 'none') {
+      const [c1] = itemPalette(itemsById, sel.jewelry, '#DDE6F0', '#F2C872');
+      box(17, 4, 4, 2, 2, 3, c1);
+      put(18, 3, 5, '#F2C872');
+    }
+    // Bag: expedition saddle packs, ice axe, or flowers strapped onto the saddle
+    if (sel.bag && sel.bag !== 'none') {
+      if (sel.bag === 'ice_axe') {
+        box(7, 15, 1, 6, 1, 1, '#7A2338');
+        box(12, 14, 0, 2, 3, 2, '#DDE6F0');
+        box(12, 16, 0, 1, 1, 2, '#F2C872');
+      } else if (sel.bag === 'bouquet_flowers') {
+        box(8, 15, 1, 3, 2, 2, '#6BA368');
+        put(8, 17, 1, '#E87A9E'); put(9, 17, 2, '#F2C872'); put(10, 17, 1, '#FFFFFF');
+      } else {
+        const [c1, c2] = itemPalette(itemsById, sel.bag, '#5B4A3E', '#F2C872');
+        box(7, 9, -1, 5, 4, 2, c1); box(8, 11, -1, 3, 1, 1, c2);
+        box(7, 9, 10, 5, 4, 2, c1); box(8, 11, 11, 3, 1, 1, c2);
+      }
+    }
+  } else {
+    // Camp Dog (14×12×7, faces +X)
+    if (sel.outer && sel.outer !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.outer, '#5B8FD0', '#FAF6F0');
+      for (let x = 4; x <= 8; x++) {
+        for (let z = 1; z <= 5; z++) put(x, 8, z, (x === 4 || x === 8) ? c2 : c1);
+        for (let y = 4; y <= 7; y++) {
+          const col = y === 4 ? c2 : c1;
+          put(x, y, 0, col); put(x, y, 6, col);
+        }
+      }
+    }
+    if (sel.pants && sel.pants !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.pants, '#4A78B5', '#D8CFC0');
+      box(2, 2, 1, 3, 2, 1, c1); box(2, 2, 5, 3, 2, 1, c1);
+      box(8, 2, 1, 2, 2, 1, c2); box(8, 2, 5, 2, 2, 1, c2);
+    }
+    if (sel.shoes && sel.shoes !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.shoes, '#8C5E3C', '#FAF6F0');
+      for (const [lx, lw] of [[2, 3], [8, 3]]) {
+        for (const lz of [1, 5]) {
+          box(lx, 0, lz, lw, 1, 1, c2);
+          box(lx, 1, lz, lw, 1, 1, c1);
+        }
+      }
+    }
+    if (sel.neck && sel.neck !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.neck, '#D4574E', '#FAF6F0');
+      for (let y = 5; y <= 8; y++) {
+        put(9, y, 0, y % 2 ? c1 : c2); put(9, y, 6, y % 2 ? c1 : c2);
+      }
+      box(9, 4, 1, 2, 2, 5, c1);
+      box(8, 3, 5, 2, 2, 2, c2);
+    }
+    if (sel.head && sel.head !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.head, '#D4574E', '#F2C872');
+      box(9, 10, 1, 4, 2, 5, c1);
+      box(10, 12, 2, 2, 1, 3, c1);
+      if (sel.head === 'beanie_pompom') box(10, 13, 3, 2, 1, 1, c2);
+      else if (sel.head === 'beanie_headlamp') {
+        box(12, 10, 2, 2, 2, 3, '#2E3442');
+        box(13, 10, 3, 1, 2, 1, '#FFF6C8');
+      } else {
+        box(9, 10, 1, 4, 1, 5, c2);
+      }
+    }
+    if (sel.eyes && sel.eyes !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.eyes, '#E87A4A', '#1E2A45');
+      box(12, 8, 1, 1, 2, 5, c2);
+      put(13, 8, 2, c1); put(13, 8, 4, c1);
+    }
+    if (sel.ears && sel.ears !== 'none') {
+      const [c1, c2] = itemPalette(itemsById, sel.ears, '#F2A7C0', '#E58FAE');
+      box(10, 11, 0, 1, 1, 7, c2);
+      box(9, 8, -1, 2, 2, 2, c1);
+      box(9, 8, 6, 2, 2, 2, c1);
+    }
+    if (sel.hands && sel.hands !== 'none') {
+      const [c1] = itemPalette(itemsById, sel.hands, '#D4574E', '#F2C872');
+      box(9, 2, 0, 2, 1, 2, c1); box(9, 2, 5, 2, 1, 2, c1);
+    }
+    if (sel.jewelry && sel.jewelry !== 'none') {
+      const [c1] = itemPalette(itemsById, sel.jewelry, '#DDE6F0', '#F2C872');
+      box(10, 4, 3, 2, 2, 1, c1);
+      put(11, 3, 3, '#F2C872');
+    }
+    if (sel.bag && sel.bag !== 'none') {
+      if (sel.bag === 'ice_axe') {
+        box(5, 9, 1, 4, 1, 1, '#7A2338');
+        box(8, 8, 0, 2, 3, 2, '#DDE6F0');
+      } else if (sel.bag === 'bouquet_flowers') {
+        box(6, 9, 2, 2, 1, 2, '#6BA368');
+        put(6, 10, 2, '#E87A9E'); put(7, 10, 3, '#F2C872');
+      } else {
+        const [c1, c2] = itemPalette(itemsById, sel.bag, '#5B4A3E', '#F2C872');
+        box(5, 6, -1, 3, 3, 2, c1); put(6, 7, -1, c2);
+        box(5, 6, 6, 3, 3, 2, c1); put(6, 7, 7, c2);
+      }
+    }
+  }
+  return { grid, voxelSize: raw.voxelSize };
+}
 
 export async function createPlayer(assetBase, outfit = null) {
   const wardrobe = await loadWardrobe(assetBase);
@@ -18,21 +264,22 @@ export async function createPlayer(assetBase, outfit = null) {
   let mesh = null, character = 'arailym', meshOwned = false;
 
   function activeOutfit() {
-    const base = character === 'kasym' && wardrobe.outfits.kasymDefault
-      ? wardrobe.outfits.kasymDefault
-      : wardrobe.outfits.default;
+    const base = defaultOutfitFor(character, wardrobe.outfits);
     const merged = { ...base, ...(userOutfit || {}) };
-    merged.hair = character === 'kasym' ? 'none' : 'hair_long';
+    if (character === 'arailym') merged.hair = 'hair_long';
+    else merged.hair = 'none';
     return merged;
   }
 
   function clear() { if (mesh) { body.remove(mesh); if (meshOwned) mesh.geometry.dispose(); mesh = null; meshOwned = false; } }
   function rebuild() {
     clear();
+    const merged = activeOutfit();
+    Object.assign(selection, merged);
     if (isHumanChar(character)) {
-      const baseBody = character === 'kasym' && wardrobe.bodyKasym ? wardrobe.bodyKasym : wardrobe.body;
-      const merged = activeOutfit();
-      Object.assign(selection, merged);
+      const baseBody = character === 'sherpa'
+        ? sherpaBodyFor(wardrobe)
+        : (character === 'kasym' && wardrobe.bodyKasym ? wardrobe.bodyKasym : wardrobe.body);
       const grid = compositeOutfit(baseBody, wardrobe.outfits, wardrobe.itemsById, merged);
       mesh = new THREE.Mesh(buildVoxelGeometry(grid, PLAYER_VOXEL), material);
       mesh.castShadow = true;
@@ -40,12 +287,25 @@ export async function createPlayer(assetBase, outfit = null) {
       body.add(mesh);
       return grid.size;
     }
+    const dressed = dressAnimalGrid(character, merged, wardrobe.itemsById);
+    if (dressed) {
+      const geo = buildVoxelGeometry(dressed.grid, dressed.voxelSize);
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      const len = bb ? (bb.max.x - bb.min.x) : 1;
+      mesh = new THREE.Mesh(geo, material);
+      mesh.castShadow = true;
+      mesh.rotation.y = -Math.PI / 2;
+      if (len > 1.1) { const sc = 1.05 / len; mesh.scale.setScalar(sc); mesh.userData.baseScaleY = sc; }
+      meshOwned = true;
+      body.add(mesh);
+      return dressed.grid.size;
+    }
     mesh = makePropMesh(character);
     if (mesh) {
-      // props face +x; the player model faces +z
       mesh.rotation.y = -Math.PI / 2;
       const len = mesh.userData.size?.[0] || 1;
-      if (len > 1.1) mesh.scale.setScalar(1.05 / len); // a yak is long: shrink to fit a cell
+      if (len > 1.1) mesh.scale.setScalar(1.05 / len);
       body.add(mesh);
     }
     return 0;

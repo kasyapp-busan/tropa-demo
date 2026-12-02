@@ -14,7 +14,8 @@ const DEFAULTS = {
   litterMilestones: [],    // triggered Base Camp karma milestones (10, 25, 50)
   runs: 0,
   unlocked: [],            // wardrobe item ids / character ids unlocked beyond defaults
-  outfit: null,            // selection overrides
+  outfit: null,            // selection overrides (active character)
+  outfitsByChar: {},       // per-character outfit overrides (arailym, kasym, sherpa, yak, dog)
   character: 'arailym',
   settings: { sound: true, motion: true, checkpoints: false, ghosts: false, calmView: true },
   checkpoints: {},         // Everest: mode → { seed, lane, name }
@@ -30,6 +31,7 @@ const DEFAULTS = {
   ghost: { everest: null, k2: null }, // best run trace: [[lane, x, t], ...]
   seenIntro: false,
   eggs: [],                // found Easter egg ids
+  k2ResetV1: 1,            // one-time wipe of pre-3600m K2 test stats
 };
 
 function detectProfile() {
@@ -54,6 +56,18 @@ function loadProfile(p) {
   } catch { /* private mode etc. */ }
   // migrate: the owner's flag egg was once keyed 'kass' (his name is Касым)
   if (Array.isArray(d.eggs)) d.eggs = d.eggs.map((e) => (e === 'kass' ? 'kasym' : e));
+  // one-time wipe of pre-3600m K2 stats so old browser caches never re-push test K2 progress
+  if (!d.k2ResetV1) {
+    const k2Badges = new Set(['k2_abruzzi', 'k2_pyramid', 'k2_bottleneck', 'k2_summit', 'fork_explorer', 'wind_shelter', 'ice_axe_master']);
+    d.bestK2 = 0;
+    d.mountain = 'everest';
+    d.checkpointsK2 = null;
+    if (d.startCp && typeof d.startCp === 'object') d.startCp = { ...d.startCp, k2: 0 };
+    if (d.ghost && typeof d.ghost === 'object') d.ghost = { ...d.ghost, k2: null };
+    if (Array.isArray(d.badges)) d.badges = d.badges.filter((b) => !k2Badges.has(b));
+    d.k2ResetV1 = 1;
+    try { localStorage.setItem(keyFor(p), JSON.stringify(d)); } catch { /* ignore */ }
+  }
   return d;
 }
 

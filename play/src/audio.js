@@ -6,7 +6,15 @@ const SFX = {
   step_snow: 5, step_rock: 5, ladder: 3, bump: 3, hit: 3, token: 3, litter: 4,
   tea: 1, shield: 1, thud: 1, camp: 1, ui: 1, unlock: 1, summit: 1, egg: 1, record: 1,
 };
-const MUSIC = { menu: 'menu.mp3', trail: 'trail.mp3', heights: 'heights.mp3' };
+// Stress-tiered classical playlists (all real human CC0/PD/Musopen recordings — see assets/audio/CREDITS.md).
+// Level 0 (menu): calm & tender · Level 1 (low): flowing · Level 2 (mid): rising drive · Level 3 (high): relentless storm/pressure.
+const MUSIC_TIERS = {
+  menu: ['menu.mp3', 'menu_chopin.mp3', 'menu_moonlight1.mp3'],
+  low:  ['trail.mp3', 'low_morning.mp3', 'low_spring.mp3'],
+  mid:  ['heights.mp3', 'mid_beethoven5.mp3', 'mid_moonlight3.mp3'],
+  high: ['high_summer.mp3', 'high_bald.mp3', 'high_mars.mp3'],
+};
+const TIER_ALIAS = { trail: 'low', heights: 'mid' };
 const MUSIC_VOL = 0.36;
 
 export function createAudio(base = './assets/audio/') {
@@ -14,9 +22,13 @@ export function createAudio(base = './assets/audio/') {
   let musicOn = true;
   let score = null, pulseT = 0;
   const buffers = new Map();       // 'step_snow_2' → AudioBuffer
-  const musicBufs = new Map();     // 'trail' → Promise<AudioBuffer>
-  let current = null;              // { key, src, gain }
-  let wantKey = null;
+  const musicBufs = new Map();     // 'trail.mp3' → Promise<AudioBuffer>
+  const tierDecks = new Map();     // tier → shuffled queue of remaining filenames
+  const tierResume = new Map();    // tier → { file, offset } saved at death/tier-switch so music resumes where you left off
+  let current = null;              // { tier, file, src, gain, startedAt, startOffset, dur, endTimer }
+  let wantTier = null;
+  let deathPaused = false;
+  let playToken = 0;
 
   // Safari < 14.1 only has the callback form of decodeAudioData
   const decode = (ab) => new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); });
@@ -52,7 +64,7 @@ export function createAudio(base = './assets/audio/') {
     sfxBus = ctx.createGain(); sfxBus.connect(sfxWarm);
     musicBus = ctx.createGain(); musicBus.gain.value = 1; musicBus.connect(master);
     loadSfx();
-    if (wantKey) setTimeout(() => setMusic(wantKey, true), 0);
+    if (wantTier && !deathPaused) setTimeout(() => setMusic(wantTier, true), 0);
     // white noise buffer reused by one-shot effects (steps, gusts, avalanche, splash)
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -92,36 +104,118 @@ export function createAudio(base = './assets/audio/') {
   }
   const bell = (f = 540, g = 0.045) => { tone(f, 0.55, { type: 'sine', gain: g }); tone(f * 1.5, 0.3, { type: 'sine', gain: g * 0.28 }); };
 
-  // music: gapless loop of the decoded buffer (encoder padding trimmed), 1.6 s crossfade between tracks
+  // music: 4 stress tiers × 3 classical pieces, non-repeating shuffled playlist per tier,
+  // smooth crossfades between tracks & tiers, and exact playback resume from the death point.
   function trimmed(buf) {
     const d = buf.getChannelData(0), lim = Math.floor(buf.sampleRate * 0.12), eps = 1e-4;
     let a = 0; while (a < lim && Math.abs(d[a]) < eps) a++;
     let b = d.length - 1; while (d.length - 1 - b < lim && Math.abs(d[b]) < eps) b--;
     return [a / buf.sampleRate, (b + 1) / buf.sampleRate];
   }
-  function getMusic(key) {
-    if (!musicBufs.has(key)) musicBufs.set(key, load(base + 'music/' + MUSIC[key]).catch(() => null));
-    return musicBufs.get(key);
+  function normTier(key) {
+    const t = TIER_ALIAS[key] || key;
+    return MUSIC_TIERS[t] ? t : 'menu';
   }
-  function setMusic(key, force = false) {
-    wantKey = key;
-    if (!ctx || !musicOn || !enabled) return;
-    if (!force && current?.key === key) return;
-    getMusic(key).then((buf) => {
-      if (!buf || wantKey !== key || (current?.key === key)) return;
-      const t = ctx.currentTime, XF = 1.6;
-      if (current) { const old = current; old.gain.gain.cancelScheduledValues(t); old.gain.gain.setValueAtTime(old.gain.gain.value, t); old.gain.gain.linearRampToValueAtTime(0, t + XF); old.src.stop(t + XF + 0.1); }
-      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-      const [a, b] = trimmed(buf); src.loopStart = a; src.loopEnd = b;
-      const gain = ctx.createGain(); gain.gain.setValueAtTime(0, t); gain.gain.linearRampToValueAtTime(MUSIC_VOL, t + XF);
-      src.connect(gain); gain.connect(musicBus); src.start(t, a);
-      current = { key, src, gain };
+  function nextFileFor(tier, avoid = null) {
+    let deck = tierDecks.get(tier);
+    if (!deck || !deck.length) {
+      const list = [...MUSIC_TIERS[tier]];
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+      if (avoid && list.length > 1 && list[0] === avoid) [list[0], list[list.length - 1]] = [list[list.length - 1], list[0]];
+      deck = list;
+      tierDecks.set(tier, deck);
+    }
+    return deck.shift();
+  }
+  function peekNextFile(tier) {
+    const deck = tierDecks.get(tier);
+    if (deck && deck.length) return deck[0];
+    return MUSIC_TIERS[tier]?.[0] || null;
+  }
+  function getMusicFile(file) {
+    if (!musicBufs.has(file)) musicBufs.set(file, load(base + 'music/' + file).catch(() => null));
+    return musicBufs.get(file);
+  }
+  function saveCurrentPos() {
+    if (!current || !ctx) return;
+    const elapsed = Math.max(0, ctx.currentTime - current.startedAt);
+    const pos = current.startOffset + elapsed;
+    // If near the very end (< 4 s left), advance to the next song on resume instead of playing 2 s of tail
+    if (pos >= current.dur - 4) tierResume.delete(current.tier);
+    else tierResume.set(current.tier, { file: current.file, offset: pos });
+  }
+  function fadeOutCurrent(xf = 1.6) {
+    if (!current || !ctx) return;
+    const old = current; current = null;
+    if (old.endTimer) clearTimeout(old.endTimer);
+    const t = ctx.currentTime;
+    old.gain.gain.cancelScheduledValues(t);
+    old.gain.gain.setValueAtTime(old.gain.gain.value, t);
+    old.gain.gain.linearRampToValueAtTime(0, t + xf);
+    try { old.src.stop(t + xf + 0.12); } catch { /* already stopped */ }
+  }
+  function startTrack(tier, file, offset = 0, xf = 1.6) {
+    const tok = ++playToken;
+    getMusicFile(file).then((buf) => {
+      if (!buf || tok !== playToken || !ctx || !musicOn || !enabled || deathPaused || wantTier !== tier) return;
+      fadeOutCurrent(xf);
+      const [a, b] = trimmed(buf);
+      const dur = Math.max(1, b - a);
+      const safeOff = offset > 0.2 && offset < dur - 3 ? offset : 0;
+      const t = ctx.currentTime;
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = false;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(MUSIC_VOL, t + xf);
+      src.connect(gain); gain.connect(musicBus);
+      src.start(t, a + safeOff);
+      const remaining = Math.max(2, dur - safeOff);
+      // Pre-warm next track in this stress tier shortly before transition
+      const upcoming = peekNextFile(tier);
+      if (upcoming) setTimeout(() => { if (current?.src === src) getMusicFile(upcoming); }, Math.max(1500, (remaining - 12) * 1000));
+      const endTimer = setTimeout(() => {
+        if (current?.src !== src || !ctx || !musicOn || !enabled || deathPaused || wantTier !== tier) return;
+        tierResume.delete(tier);
+        const nxt = nextFileFor(tier, file);
+        if (nxt) startTrack(tier, nxt, 0, 2.0);
+      }, Math.max(1000, (remaining - 2.2) * 1000));
+      current = { tier, file, src, gain, startedAt: t, startOffset: safeOff, dur, endTimer };
     });
   }
+  function setMusic(key, force = false) {
+    const tier = normTier(key);
+    wantTier = tier;
+    if (deathPaused) return;
+    if (!ctx || !musicOn || !enabled) return;
+    if (!force && current?.tier === tier) return;
+    if (current && current.tier !== tier) saveCurrentPos();
+    const saved = tierResume.get(tier);
+    const file = saved?.file || nextFileFor(tier, current?.file || null);
+    const offset = saved?.offset || 0;
+    const xf = offset > 0 ? 0.9 : 1.7;
+    if (file) startTrack(tier, file, offset, xf);
+  }
+  // Freeze music cleanly at the exact moment of death so restarting resumes right from the death point
+  function pauseAtDeath() {
+    if (deathPaused) return;
+    saveCurrentPos();
+    deathPaused = true;
+    playToken++;
+    fadeOutCurrent(0.65);
+  }
+  function resumeFromDeath(key = null) {
+    if (!deathPaused) { if (key) setMusic(key); return; }
+    deathPaused = false;
+    if (key) wantTier = normTier(key);
+    if (wantTier) setMusic(wantTier, true);
+  }
   function stopMusic() {
-    if (!current || !ctx) return;
-    const t = ctx.currentTime, old = current; current = null;
-    old.gain.gain.cancelScheduledValues(t); old.gain.gain.setValueAtTime(old.gain.gain.value, t); old.gain.gain.linearRampToValueAtTime(0, t + 0.8); old.src.stop(t + 0.9);
+    saveCurrentPos();
+    playToken++;
+    fadeOutCurrent(0.8);
   }
   // dip the music under a jingle
   function duck(sec = 2) {
@@ -246,10 +340,12 @@ export function createAudio(base = './assets/audio/') {
   return {
     unlock: ensure,
     play(name, arg) { if (!enabled || !ctx) return; sounds[name]?.(arg); },
-    setEnabled(on) { enabled = on; if (master) master.gain.value = on ? 0.8 : 0; if (on && wantKey) setMusic(wantKey, true); if (!on) stopMusic(); },
-    setMusicEnabled(on) { musicOn = on; if (!on) stopMusic(); else if (wantKey) setMusic(wantKey, true); },
+    setEnabled(on) { enabled = on; if (master) master.gain.value = on ? 0.8 : 0; if (on && wantTier && !deathPaused) setMusic(wantTier, true); if (!on) stopMusic(); },
+    setMusicEnabled(on) { musicOn = on; if (!on) stopMusic(); else if (wantTier && !deathPaused) setMusic(wantTier, true); },
     music: (key) => setMusic(key),
-    stats: () => ({ sfx: buffers.size, current: current?.key || null, state: ctx?.state || 'none', loopEnd: current?.src.loopEnd, dur: current?.src.buffer.duration }),
+    pauseAtDeath,
+    resumeFromDeath,
+    stats: () => ({ sfx: buffers.size, current: current?.file || null, tier: current?.tier || null, state: ctx?.state || 'none', dur: current?.dur }),
     suspend(hidden) { if (!ctx) return; if (hidden) ctx.suspend?.(); else ctx.resume?.(); },
     setWind() {},
     setIntensity,

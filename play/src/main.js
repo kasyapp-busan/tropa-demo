@@ -85,10 +85,18 @@ async function boot() {
   applyTheme(activeTheme);
   onSky('day');
 
+  const outfitForChar = (d, c = d.character || 'arailym') => d.outfitsByChar?.[c] || ((c === 'arailym' || c === 'kasym') ? d.outfit : null) || null;
+  const musicTierFor = (lane, w) => {
+    if (!w) return 'low';
+    const f = Math.max(0, Math.min(1, lane / (w.summitLane || 600)));
+    if (w.mountain === 'k2') return f >= 0.52 ? 'high' : f >= 0.22 ? 'mid' : 'low';
+    return f >= 0.66 ? 'high' : f >= 0.32 ? 'mid' : 'low';
+  };
   await loadProps('./assets/props/');
   prewarmProps();
-  const player = await createPlayer('./assets/voxel/', save.get().outfit);
-  player.setCharacter(save.get().character);
+  const d0 = save.get();
+  const player = await createPlayer('./assets/voxel/', outfitForChar(d0));
+  player.setCharacter(d0.character);
 
   let world, sim, view, bot, mode = 'title', snapCam = true, runCounted = false, eggRun = new Set();
   let runTrace = [], runNewBadges = [], radioSent = new Set(), runStartLane = 0, resultsTimer = 0, hitStopT = 0, runJustUnlockedK2 = false;
@@ -331,13 +339,13 @@ async function boot() {
     onStart: (opts) => { audio.unlock(); startPlay(opts || {}); },
     onMountain: (m) => { if (m === 'k2' && !isK2Unlocked()) return; newRun({ mountain: m, ignoreUrlLane: true }); },
     onCheckpoint: (band) => { lastChosenBand[world.mountain] = band; moveTitleToBand(band); },
-    onHome: () => { mode = 'title'; newRun({ ignoreUrlLane: true }); },
+    onHome: () => { mode = 'title'; audio.resumeFromDeath('menu'); newRun({ ignoreUrlLane: true }); },
     k2Unlocked: () => isK2Unlocked(),
     onTheme: (t) => { applyTheme(t); },
     getMenuInfo,
     onWardrobe: (slot) => wardrobe.open(slot),
     onCampGiftFromResults: (camp, run) => openCampGiftModal(camp, { returnTo: 'results', resultsRun: run }),
-    onRouteMap: (slot, run) => {
+    onRouteMap: (slot, run, stageOpts) => {
       const m = run.mountain || world.mountain;
       const d = save.get();
       const bestL = m === 'k2' ? (d.bestK2 || 0) : (d.best || 0);
@@ -350,7 +358,7 @@ async function boot() {
         best: altitudeAt(Math.max(bestL, run.maxLane || 0), m),
         rival: p ? { alt: p.alt, color: p.color || partnerColor(p.id) } : null,
         expedition: null,
-      });
+      }, stageOpts);
     },
     getRival: () => sync?.getRival(),
     getSyncStatus: () => sync?.status(),
@@ -359,8 +367,8 @@ async function boot() {
       save.setProfile(nextP);
       const d = save.get();
       if (d.mountain === 'k2' && !isK2Unlocked(d)) save.set({ mountain: 'everest' }, { silent: true });
-      player.setOutfit(d.outfit);
       player.setCharacter(d.character);
+      player.setOutfit(outfitForChar(d));
       applyTheme(d.theme || 'alpine');
       newRun({ ignoreUrlLane: true });
       sync?.reloadProfile();
@@ -380,8 +388,8 @@ async function boot() {
     qaMode: QA_MODE,
     onMerged: () => {
       const d = save.get();
-      player.setOutfit(d.outfit);
       player.setCharacter(d.character);
+      player.setOutfit(outfitForChar(d));
       if (d.theme && d.theme !== activeTheme) applyTheme(d.theme);
       if (mode === 'title' && sim && !sim.state.started) moveTitleToBand(chosenStartBand());
       if (shell.screen() === 'title') shell.title();
@@ -453,6 +461,7 @@ async function boot() {
       sim.state.facing = 'up';
       mode = 'play';
       document.body.classList.add('playing');
+      audio.resumeFromDeath(musicTierFor(sim.state.lane, world));
       if (world.mountain === 'k2') {
         const names = [...new Set(world.overrides.map((o) => o.name))].slice(0, 2).join(', ');
         setTimeout(() => { if (mode === 'play') { audio.play('radio'); hud.radio(`K2 сегодня: ${names}. Ледоруб (Shift/E) тормозит лёд и держит ветер.`, 4200); } }, 500);
@@ -483,6 +492,7 @@ async function boot() {
       sync?.syncNow();
     }
     mode = 'results'; document.body.classList.remove('playing');
+    if (s.cause !== 'summit') audio.pauseAtDeath();
     const biome = world.biomeAt(s.maxLane);
     const earned = [...runNewBadges];
     const giftCamp = [...(world.camps || [])].reverse().find((c) => s.maxLane >= c.lane) || null;
@@ -506,8 +516,8 @@ async function boot() {
         save.setProfile(p);
         const d = save.get();
         if (d.mountain === 'k2' && !isK2Unlocked(d)) save.set({ mountain: 'everest' }, { silent: true });
-        player.setOutfit(d.outfit);
         player.setCharacter(d.character);
+        player.setOutfit(outfitForChar(d));
         applyTheme(d.theme || 'alpine');
         newRun({ ignoreUrlLane: true });
         sync?.reloadProfile();
@@ -522,7 +532,7 @@ async function boot() {
   if (scr === 'results') {
     mode = 'results';
     const m = world.mountain;
-    shell.results({ mountain: m, biome: world.biomeAt(231), maxLane: 231, cause: m === 'k2' ? 'hit:chute_boulder' : 'hit:yak', tokens: 7, litter: 2, newBest: 231 > ((m === 'k2' ? save.get().bestK2 : save.get().best) || 0), summited: false, newBadges: m === 'k2' ? [BADGES[2], BADGES[7]] : [] });
+    shell.results({ mountain: m, biome: world.biomeAt(231), maxLane: 231, cause: m === 'k2' ? 'hit:chute_boulder' : 'hit:yak', tokens: 7, litter: 2, newBest: 231 > ((m === 'k2' ? save.get().bestK2 : save.get().best) || 0), summited: false, newBadges: m === 'k2' ? [BADGES[2], BADGES[7]] : [], giftCamp: params.get('gift') === '1' ? (world.camps || [])[1] || null : null, unlockedK2: params.get('k2new') === '1' });
   }
   if (scr === 'tent') shell.tent(params.get('cat') || 'outer');
   if (scr === 'settings') shell.settings();
@@ -800,7 +810,7 @@ async function boot() {
     const subDt = dt / steps;
     for (let i = 0; i < steps; i++) update(subDt);
     const p1 = performance.now();
-    if (wardrobe.isOpen) { wardrobe.frame(dt); audio.music('menu'); return; }
+    if (wardrobe.isOpen) { wardrobe.frame(dt); audio.resumeFromDeath('menu'); return; }
     // Dynamic fog range (wide look-ahead on MacBook; tightens during whiteouts or shortcut squall, softened by Bright Lantern)
     const wxRaw = mode === 'play' || mode === 'results' ? weatherAt(world, sim.state.lane, sim.state.t) : null;
     const squallK = sim.state.squallT > 0 ? Math.min(0.85, sim.state.squallT / 2.2) : 0;
@@ -832,7 +842,9 @@ async function boot() {
     projV.set(v.x, 0.45, -v.laneF).project(camera);
     hudEl.style.setProperty('--px', `${((projV.x * 0.5 + 0.5) * 100).toFixed(1)}%`);
     hudEl.style.setProperty('--py', `${((0.5 - projV.y * 0.5) * 100).toFixed(1)}%`);
-    renderer.render(scene, camera);
+    // Results and Stats cover the trail with their own opaque full-bleed 3D stage: skip drawing the trail underneath
+    const covered = shell.visible() && (shell.screen() === 'results' || shell.screen() === 'stats');
+    if (!covered) renderer.render(scene, camera);
     if (PERF) {
       const p3 = performance.now(); pf.upd += p1 - p0; pf.view += p2 - p1; pf.render += p3 - p2; pf.n++; pf.worst = Math.max(pf.worst, p3 - p0); pf.calls += renderer.info.render.calls; pf.tris += renderer.info.render.triangles;
       if (pf.n === 120) { const vp = view.perf; console.warn(`PERF upd ${(pf.upd / pf.n).toFixed(2)} view ${(pf.view / pf.n).toFixed(2)} render ${(pf.render / pf.n).toFixed(2)} worst ${pf.worst.toFixed(1)} calls ${(pf.calls / pf.n).toFixed(0)} tris ${(pf.tris / pf.n / 1000).toFixed(0)}k builds ${vp.builds} avgBuild ${(vp.buildMs / Math.max(1, vp.builds)).toFixed(2)} maxBuild ${vp.buildMax.toFixed(1)} geos ${renderer.info.memory.geometries} progs ${renderer.info.programs.length}`); Object.assign(pf, { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 }); Object.assign(vp, { builds: 0, buildMs: 0, buildMax: 0 }); }
@@ -847,9 +859,8 @@ async function boot() {
       dt,
     });
     if ((game.frames & 15) === 0) {
-      const hiLane = world.mountain === 'k2' ? 165 : 260;
-      const onResults = mode === 'results' && shell.screen() === 'results';
-      audio.music(mode === 'play' ? (sim.state.lane >= hiLane ? 'heights' : 'trail') : onResults ? (sim.state.maxLane >= hiLane ? 'heights' : 'trail') : 'menu');
+      if (mode === 'play') audio.music(musicTierFor(sim.state.lane, world));
+      else if (mode !== 'results') audio.music('menu');
     }
     sky.progress(Math.min(1, sim.state.maxLane / world.summitLane));
     game.frames++; fpsT += dt; fpsN++;

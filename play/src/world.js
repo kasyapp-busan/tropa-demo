@@ -405,7 +405,9 @@ export function createWorld(seed, opts = {}) {
 
   function makeMovers(lane, type, rng, d) {
     if (type === 'queue') return makeQueue(lane, rng);
-    const dir = rng.chance(0.5) ? 1 : -1;
+    const prevL = lane > 0 ? getLane(lane - 1) : null;
+    // Always alternate direction on consecutive moving lanes so adjacent streams never phase-lock into an impassable wall
+    const dir = (prevL && prevL.movers && prevL.dir) ? -prevL.dir : (rng.chance(0.5) ? 1 : -1);
     const spec = {
       yaks:        { kinds: ['yak', 'yak_light'], len: 1.5, gap: [2.5, 5.5], speed: [0.9, 1.6], group: [1, 3] },
       porters:     { kinds: ['porter'], len: 0.7, gap: [1.6, 3.6], speed: [0.7, 1.1], group: [1, 4] },
@@ -448,13 +450,15 @@ export function createWorld(seed, opts = {}) {
         placed.push(len);
         x += len + (spec.queue ? rng.range(spec.gap[0], spec.gap[1]) : 0.25);
       }
-      x += spec.queue ? rng.range(2.8, 4.4) * (1.2 - 0.25 * d) : rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d);
+      x += spec.queue
+        ? Math.max(2.6, rng.range(2.8, 4.4) * (1.2 - 0.25 * d))
+        : Math.max(2.2, rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d));
       const used = x - movers[0].x0;
       if (used > WRAP - 3) break;
     }
-    // trim anything overlapping the wrap seam
+    // trim anything overlapping the wrap seam (keep at least a 2.4-cell seam pocket on moving hazard lanes)
     const start = movers[0].x0;
-    const kept = movers.filter((m) => m.x0 + m.len - start <= WRAP - (spec.platform ? 1.2 : 2.2));
+    const kept = movers.filter((m) => m.x0 + m.len - start <= WRAP - (spec.platform ? 1.2 : 2.4));
     return { dir, speed, movers: kept, platform: !!spec.platform };
   }
 

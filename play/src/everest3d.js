@@ -815,7 +815,7 @@ export function createRouteMap() {
   function setMarker(id, alt, color, mountain, h = 6.2) {
     let mk = markers.get(id);
     if (alt == null) { if (mk) mk.visible = false; return; }
-    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.34); markers.set(id, mk); root.add(mk); }
+    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.34); mk.userData.h = h; markers.set(id, mk); root.add(mk); }
     const cm = mk.userData?.cloth?.material;
     if (cm) { cm.color.set(color); cm.emissive?.set(color); cm.emissiveIntensity = 0.35; }
     const [u, v] = routeUV(alt, mountain);
@@ -879,6 +879,10 @@ export function createRouteMap() {
   }
 
   function applyTheme(theme) {
+    applyThemeColors(theme);
+    fogDensity = scene.fog.density;
+  }
+  function applyThemeColors(theme) {
     if (theme === 'after_dark') {
       scene.fog.color.set('#142347'); scene.fog.density = 0.0040;
       hemi.intensity = 1.15; hemi.color.set('#8FAEE6'); hemi.groundColor.set('#1C2A4D');
@@ -954,19 +958,62 @@ export function createRouteMap() {
 
   const camera = new THREE.PerspectiveCamera(27, 1.45, 1, 700);
   let t = 0, userYaw = 0, userPitch = 0, dragging = false;
+  // Full-bleed framing: the massif is fitted into a target rectangle of the canvas (CSS px) by moving the camera
+  // back and shifting the projection window, so the orbit pivot always lands in the middle of that rectangle.
+  const TARGET = new THREE.Vector3(2, 20, 0);
+  const BASE_DIST = 132, FIT_HALF_W = 57, FIT_HALF_H = 40;
+  let fitDist = BASE_DIST, fogDensity = scene.fog.density;
+  function setFrame(W, H, rect) {
+    if (!W || !H) return;
+    camera.aspect = W / H;
+    if (!rect || rect.w < 8 || rect.h < 8) {
+      camera.fov = 27; fitDist = BASE_DIST; camera.clearViewOffset();
+    } else {
+      camera.fov = W / H < 0.9 ? 36 : 27; // portrait phones: a touch wider so the camera stays out of the fog
+      const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      fitDist = Math.max((FIT_HALF_W * H) / (rect.w * tanV), (FIT_HALF_H * H) / (rect.h * tanV));
+      camera.setViewOffset(W, H, W / 2 - (rect.x + rect.w / 2), H / 2 - (rect.y + rect.h / 2), W, H);
+    }
+    camera.near = Math.max(1, fitDist - 160);
+    camera.far = fitDist + 460;
+    camera.updateProjectionMatrix();
+  }
   function orbit(dx, dy) {
     userYaw = Math.max(-1.3, Math.min(1.3, userYaw - dx * 0.008));
     userPitch = Math.max(-0.22, Math.min(0.28, userPitch + dy * 0.005));
   }
   function setDragging(on) { dragging = on; }
+  // Screen positions (CSS px of a W×H canvas) of the beacon and the two flags, for the DOM callout pins.
+  // Call after render so the camera matrices match the frame on screen. null = marker not shown.
+  const _pv = new THREE.Vector3();
+  function projectPoint(x, y, z, W, H) {
+    _pv.set(x, y, z).project(camera);
+    if (_pv.z > 1 || _pv.z < -1) return null;
+    return { x: (_pv.x + 1) * 0.5 * W, y: (1 - _pv.y) * 0.5 * H };
+  }
+  function project(W, H) {
+    const out = { now: projectPoint(you.position.x, you.position.y + GEM_Y, you.position.z, W, H), best: null, rival: null };
+    for (const id of ['best', 'rival']) {
+      const mk = markers.get(id);
+      if (mk?.visible) out[id] = projectPoint(mk.position.x, mk.position.y + (mk.userData.h || 6) * mk.scale.y - 0.4, mk.position.z, W, H);
+    }
+    return out;
+  }
+  // true when a canvas point (CSS px) lands on the massif (taps on open sky can close a modal)
+  const _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2();
+  function hitsMountain(px, py, W, H) {
+    _ndc.set((px / W) * 2 - 1, 1 - (py / H) * 2);
+    _ray.setFromCamera(_ndc, camera);
+    return _ray.intersectObject(massif, false).length > 0;
+  }
   function update(dt) {
     t += dt;
     const sway = dragging ? 0 : Math.sin(t * 0.22) * 0.11;
     const a = -0.34 + userYaw + sway;
     const elev = 64 + userPitch * 55;
-    const dist = 132;
-    camera.position.set(Math.sin(a) * dist, elev, Math.cos(a) * dist);
-    camera.lookAt(2, 20, 0);
+    camera.position.set(Math.sin(a) * BASE_DIST, elev - TARGET.y, Math.cos(a) * BASE_DIST).normalize().multiplyScalar(fitDist).add(TARGET);
+    camera.lookAt(TARGET);
+    scene.fog.density = fogDensity * Math.min(1, BASE_DIST / fitDist);
     // beacon: gem bobs and spins, halo breathes, rings spread out along the trail and fade
     gem.position.y = GEM_Y + Math.sin(t * 3.2) * 0.7;
     halo.position.y = gem.position.y;
@@ -1007,5 +1054,5 @@ export function createRouteMap() {
     snow.update(dt);
     plume?.update(dt);
   }
-  return { scene, camera, update, set, orbit, setDragging };
+  return { scene, camera, update, set, orbit, setDragging, setFrame, project, hitsMountain };
 }

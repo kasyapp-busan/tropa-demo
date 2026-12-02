@@ -1,13 +1,16 @@
-// Results-card progress map: the voxel Everest with the South Col route. Walked part crimson (this run) and gold
-// (best), flags for the record and the partner, a beacon where this run ended (gold on the record in Stats).
-// One small persistent canvas + renderer, moved into whichever card shows it; the loop runs only while visible.
+// Full-bleed progress stage for Results and Stats: the voxel Everest / K2 with the route, walked part crimson (this run)
+// and gold (best), flags for the record and the partner, a beacon where this run ended (gold on the record in Stats).
+// One persistent transparent canvas + renderer, moved into whichever screen shows it; the loop runs only while visible.
+// The massif is fitted into a frame element (an empty box in the screen's layout) and the screen positions of the
+// beacon and flags are handed to onProject every frame, so DOM callout pins can follow them while the user orbits.
 import * as THREE from '../vendor/three.module.min.js';
 import { createRouteMap } from './everest3d.js';
 
 export function createRouteCard() {
   const canvas = document.createElement('canvas');
   canvas.className = 'route-canvas';
-  let renderer = null, map = null, raf = 0, last = 0, dragId = null, lx = 0, ly = 0;
+  let renderer = null, map = null, raf = 0, last = 0, dragId = null, lx = 0, ly = 0, sx = 0, sy = 0, moved = false;
+  let opts = {}, frameKey = '';
   function ensure() {
     if (renderer) return;
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -19,7 +22,7 @@ export function createRouteCard() {
     map = createRouteMap();
     canvas.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      dragId = e.pointerId; lx = e.clientX; ly = e.clientY;
+      dragId = e.pointerId; lx = sx = e.clientX; ly = sy = e.clientY; moved = false;
       canvas.setPointerCapture?.(e.pointerId);
       canvas.classList.add('dragging');
       map.setDragging(true);
@@ -27,12 +30,18 @@ export function createRouteCard() {
     canvas.addEventListener('pointermove', (e) => {
       if (dragId !== e.pointerId) return;
       e.stopPropagation();
+      if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 6) moved = true;
       map.orbit(e.clientX - lx, e.clientY - ly);
       lx = e.clientX; ly = e.clientY;
     });
     const endDrag = (e) => {
       if (dragId !== e.pointerId) return;
       dragId = null; canvas.classList.remove('dragging'); map.setDragging(false);
+      // a tap (no drag) on open sky, not on the mountain, is a "background click"
+      if (e.type === 'pointerup' && !moved && opts.onTapEmpty) {
+        const r = canvas.getBoundingClientRect();
+        if (!map.hitsMountain(e.clientX - r.left, e.clientY - r.top, r.width, r.height)) opts.onTapEmpty();
+      }
     };
     canvas.addEventListener('pointerup', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
@@ -43,15 +52,27 @@ export function createRouteCard() {
     raf = requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - (last || now)) / 1000); last = now;
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (w && h && (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio()))) {
-      renderer.setSize(w, h, false); map.camera.aspect = w / h; map.camera.updateProjectionMatrix();
+    if (!w || !h) return;
+    const pr = renderer.getPixelRatio();
+    if (canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr)) renderer.setSize(w, h, false);
+    // re-fit only when the canvas or the frame box actually moved (resize, rotation, scroll)
+    let rect = null;
+    if (opts.frameEl?.isConnected) {
+      const c = canvas.getBoundingClientRect(), f = opts.frameEl.getBoundingClientRect();
+      rect = { x: f.left - c.left, y: f.top - c.top, w: f.width, h: f.height };
     }
+    const key = `${w}x${h}|${rect ? `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.w)},${Math.round(rect.h)}` : '-'}`;
+    if (key !== frameKey) { frameKey = key; map.setFrame(w, h, rect); }
     map.update(dt);
     renderer.render(map.scene, map.camera);
+    opts.onProject?.(map.project(w, h), w, h);
   }
-  // mount into a placeholder element and show the given altitudes (metres; null hides a flag)
-  function show(slot, data) {
+  // mount into a placeholder element and show the given altitudes (metres; null hides a flag).
+  // o.frameEl: element whose box the massif is fitted into; o.onProject(points, w, h): per-frame marker positions;
+  // o.onTapEmpty(): a tap on open sky.
+  function show(slot, data, o = {}) {
     ensure();
+    opts = o; frameKey = '';
     slot.appendChild(canvas);
     map.set(data);
     if (!raf) { last = 0; raf = requestAnimationFrame(loop); }

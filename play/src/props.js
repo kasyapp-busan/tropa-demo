@@ -25,7 +25,7 @@ export async function loadProps(base) {
       const g = buildVoxelGeometry(grid, vs);
       g.computeBoundingBox();
       const bb = g.boundingBox;
-      cache.set(id, { geometry: g, size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z] });
+      cache.set(id, { geometry: g, size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z], voxels: list, voxelSize: vs });
     } catch (err) { console.warn('prop', id, err.message); }
   }));
 }
@@ -139,9 +139,14 @@ export function getPropGeometry(kind) {
   const g = buildVoxelGeometry(gridFromList(list), 0.0625);
   g.computeBoundingBox();
   const bb = g.boundingBox;
-  const entry = { geometry: g, size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z] };
+  const entry = { geometry: g, size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z], voxels: list, voxelSize: 0.0625 };
   cache.set(kind, entry);
   return entry;
+}
+
+export function getPropVoxels(kind) {
+  const e = getPropGeometry(kind);
+  return e ? { voxels: e.voxels || [], voxelSize: e.voxelSize || 0.0625 } : null;
 }
 
 // Build every procedural prop up front (at load) so the first encounter on the trail never stalls a hop.

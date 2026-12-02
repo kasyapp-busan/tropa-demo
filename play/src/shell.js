@@ -2,7 +2,7 @@
 // tent (wardrobe + characters), expedition bag, gifts, settings & badges.
 import { EGGS, EGG_REWARD } from './eggs.js';
 import { altitudeAt, biomeAt } from './world.js';
-import { factFor, deathLine } from './facts.js';
+import { factFor } from './facts.js';
 import { save } from './save.js';
 import { GIFT_EVERY_MS, GIFT_TOKENS, MORNING_TOKENS, BAG_COST, todayStr, KASYM_BEST_LANE, MAP_COLORS, partnerColor } from './personal.js';
 import { giftNotePresets } from './campcards.js';
@@ -11,10 +11,99 @@ const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rivalGenitive = (id) => (id === 'kasym' ? 'Касыма' : 'Арайлым');
 const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
-// legend chip under the 3D map: coloured pin + name + altitude
-const legendChip = (color, name, alt) => `<span class="lg-chip" style="--c:${color}"><i aria-hidden="true"></i>${esc(name)}<b>${fmt(alt)}&nbsp;м</b></span>`;
-// five-colour prayer-flag token, drawn small for the run rewards
-const FLAG_TOKEN = '<svg class="loot-ic" viewBox="0 0 15 12" aria-hidden="true"><path d="M0 1h15" stroke="#8C6A4A" stroke-width="1.2"/><rect x=".5" y="2" width="2.4" height="6" fill="#4A7FC8"/><rect x="3.4" y="2" width="2.4" height="6" fill="#F4F1EA" stroke="#D8CFC0" stroke-width=".5"/><rect x="6.3" y="2" width="2.4" height="6" fill="#D4574E"/><rect x="9.2" y="2" width="2.4" height="6" fill="#6BA368"/><rect x="12.1" y="2" width="2.4" height="6" fill="#E9C24F"/></svg>';
+// five-colour prayer-flag string, drawn small for the run rewards
+const FLAG_TOKEN = '<svg class="rb-ic" viewBox="0 0 40 22" aria-hidden="true"><path d="M1 3.5Q20 10 39 3.5" stroke="#8C6A4A" stroke-width="1.4" fill="none"/><rect x="3" y="5.6" width="6" height="9" rx=".6" fill="#4A7FC8"/><rect x="10.5" y="7.4" width="6" height="9" rx=".6" fill="#F4F1EA" stroke="#D8CFC0" stroke-width=".6"/><rect x="18" y="8" width="6" height="9" rx=".6" fill="#D4574E"/><rect x="25.5" y="7.4" width="6" height="9" rx=".6" fill="#6BA368"/><rect x="33" y="5.6" width="6" height="9" rx=".6" fill="#E9C24F"/></svg>';
+const LEAF_ICON = '<svg class="rb-ic leaf" viewBox="0 0 26 26" aria-hidden="true"><path d="M5 21C5 10 12 4 22 4c0 10-6 17-17 17z" fill="#6DBE6A"/><path d="M5 21 16 10" stroke="#3D8B3E" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const MENU_ICON = '<svg class="om-ic" viewBox="0 0 30 30" aria-hidden="true"><path d="M3 25 12 11l4 6 3-4 8 12z" fill="#5DA35A"/><path d="m12 11 2.5 4-2.5-1-2 1.5z" fill="#fff"/><rect x="18" y="4" width="2" height="10" fill="#7A6450"/><path d="M20 4h7l-2 2.5L27 9h-7z" fill="#D9413B"/></svg>';
+
+// Badge medals: a gradient disc + a small white glyph. «how» is shown on the locked dots in Stats.
+const BADGE_ART = {
+  everest_7k: { bg: ['#F7D774', '#E0A22E'], how: 'поднимись на Эвересте выше 7 000 м', g: '<path d="M2 24 11 9l4 6 4-8 9 17z" fill="#fff"/><text x="15" y="22.4" text-anchor="middle" font-size="6.6" font-weight="800" fill="#B07A12" font-family="system-ui,sans-serif">7000</text>' },
+  everest_summit: { bg: ['#F4B27A', '#C8455F'], how: 'дойди до вершины Эвереста, 8 848 м', g: '<path d="M3 26 15 9l12 17z" fill="#fff"/><path d="M15 9V2.5" stroke="#fff" stroke-width="1.6"/><path d="M15.7 2.6h6.3l-1.9 2.1 1.9 2.1h-6.3z" fill="#fff"/>' },
+  summit_postcard: { bg: ['#F2A7C0', '#6C9BDA'], how: 'поставь флаг на вершине Эвереста', g: '<path d="M9 25V6M20 25V6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/><path d="M9.8 6h7.4l-2.2 2.6 2.2 2.6H9.8z" fill="#fff"/><path d="M20.8 6h6.4l-2 2.6 2 2.6h-6.4z" fill="#fff" opacity=".8"/>' },
+  k2_abruzzi: { bg: ['#8FA6D6', '#3B5487'], how: 'поднимись на K2 выше 6 000 м', g: '<path d="M3 26 15 4l12 22z" fill="#fff"/><path d="M15 9.5 19 15l-2 3 3 5" stroke="#3B5487" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-dasharray="2 2"/>' },
+  k2_pyramid: { bg: ['#6B7590', '#262D42'], how: 'пройди на K2 Чёрную пирамиду, 7 000 м', g: '<path d="M4 25 15 6l11 19z" fill="#fff"/><path d="M9.5 18h11M7.6 21.5h14.8" stroke="#262D42" stroke-width="1.6"/>' },
+  k2_bottleneck: { bg: ['#8FD8DF', '#2C8F9E'], how: 'пройди на K2 Горлышко, 8 000 м', g: '<path d="M12 3h6v5c0 2 4 4 4 9v6a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-6c0-5 4-7 4-9z" fill="#fff"/><path d="M11 17h8" stroke="#2C8F9E" stroke-width="1.6"/>' },
+  k2_summit: { bg: ['#A99BEA', '#4C3E92'], how: 'дойди до вершины K2, 8 611 м', g: '<path d="M3 27 15 10l12 17z" fill="#fff"/><path d="m15 1.6 1.5 3.2 3.4.4-2.5 2.3.7 3.4-3.1-1.7-3.1 1.7.7-3.4-2.5-2.3 3.4-.4z" fill="#fff"/>' },
+  avalanche_hero: { bg: ['#9CC7F2', '#4A90E2'], how: 'убеги от лавины до конца погони', g: '<path d="M3 12q6-9 12-2t12-2" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M3 20q6-7 12-2t12-1" stroke="#fff" stroke-width="2.4" fill="none" opacity=".75" stroke-linecap="round"/>' },
+  wind_shelter: { bg: ['#B5C0D3', '#5D6C8A'], how: 'спрячься от порыва ветра за скалой', g: '<path d="M4 26v-7l4-5h7l3 4v8z" fill="#fff"/><path d="M14 9h10a2.5 2.5 0 1 0-2.5-2.5M17 13h9a2 2 0 1 1-2 2" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/>' },
+  axe_master: { bg: ['#F6B57D', '#D06A2E'], how: 'удержись ледорубом на крутом склоне', g: '<path d="M8 26 20 7" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M13 5.5c4-1.6 9-1 12 1.5-3-.4-5.8.2-7.6 1.6z" fill="#fff"/>' },
+  fork_explorer: { bg: ['#C8A2EC', '#7A50B8'], how: 'выбери свою линию на развилке K2', g: '<path d="M15 27v-9L7 8M15 18l8-10" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="6.5" r="2.4" fill="#fff"/><circle cx="23" cy="6.5" r="2.4" fill="#fff"/>' },
+  clean_mountain: { bg: ['#A6DB98', '#56A653'], how: 'собери 5 мусора за один забег', g: '<path d="M6 24C6 12 13 6 24 5c0 11-7 19-18 19z" fill="#fff"/><path d="M7 23 17 13" stroke="#56A653" stroke-width="1.8" stroke-linecap="round"/>' },
+  mountain_keeper: { bg: ['#7CC6A0', '#2F7D5B'], how: 'собери 30 мусора за все забеги', g: '<path d="M15 26c-6-4-10-7.5-10-12a5 5 0 0 1 10-1.4A5 5 0 0 1 25 14c0 4.5-4 8-10 12z" fill="#fff"/><path d="M11 17c2-3 5-4 8-4-1 3-4 5-8 4z" fill="#2F7D5B"/>' },
+};
+const medal = (id, cls = '') => {
+  const a = BADGE_ART[id] || { bg: ['#F7D774', '#E0A22E'], g: '' };
+  return `<span class="medal-disc ${cls}" style="--m1:${a.bg[0]};--m2:${a.bg[1]}" aria-hidden="true"><svg viewBox="0 0 30 30">${a.g}</svg></span>`;
+};
+
+// Open-stage backdrop shared by Results and Stats: theme sky, the full-bleed 3D canvas slot, a soft ground mist,
+// and the layers for leader lines and callout pins.
+const stageLayers = () => `
+  <div class="os-sky" aria-hidden="true"></div>
+  <div class="route-slot os-canvas"></div>
+  <div class="os-mist" aria-hidden="true"></div>
+  <svg class="os-leads" aria-hidden="true"></svg>
+  <div class="os-pins" aria-hidden="true"></div>`;
+
+// Callout pins + dashed leader lines that follow the live 3D markers. Returns the per-frame onProject handler.
+// Pins sit beside their marker (right if there is room inside the frame, else left), stay inside the frame box,
+// and are pushed apart vertically when altitudes are close so they never overlap.
+function pinStage(scr, defs) {
+  const layer = scr.querySelector('.os-pins'), svg = scr.querySelector('.os-leads'), frame = scr.querySelector('.os-frame');
+  layer.innerHTML = defs.map((d) => `<div class="os-pin${d.main ? ' main' : ''}" data-pin="${d.id}" style="--c:${d.color}"><i></i><span>${esc(d.label)}</span><b>${fmt(d.alt)}&nbsp;м</b></div>`).join('');
+  svg.innerHTML = defs.map((d) => `<g data-lead="${d.id}" style="--c:${d.color}"><line${d.main ? '' : ' class="dash"'}></line><circle r="4.2"></circle></g>`).join('');
+  const items = defs.map((d) => ({ d, el: layer.querySelector(`[data-pin="${d.id}"]`), g: svg.querySelector(`[data-lead="${d.id}"]`), w: 0, h: 0 }));
+  for (const it of items) { it.line = it.g.querySelector('line'); it.dot = it.g.querySelector('circle'); }
+  let sizeKey = '';
+  const GAP = 30, LIFT = 16, SEP = 8;
+  return (pts, W, H) => {
+    if (!layer.isConnected) return;
+    const k = `${W}x${H}`;
+    if (k !== sizeKey) {
+      sizeKey = k;
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      for (const it of items) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; }
+    }
+    const lr = layer.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+    const bl = Math.max(10, fr.left - lr.left - 24), br = Math.min(W - 10, fr.right - lr.left + 24);
+    const bt = Math.max(8, fr.top - lr.top), bb = Math.min(H - 8, fr.bottom - lr.top);
+    const placed = [];
+    for (const it of items) {
+      const p = pts[it.d.id];
+      const show = !!p && p.x > -40 && p.x < W + 40 && p.y > -40 && p.y < H + 40;
+      it.el.classList.toggle('on', show);
+      it.g.style.display = show ? '' : 'none';
+      if (!show) continue;
+      let right = p.x + GAP + it.w <= br;
+      if (!right && p.x - GAP - it.w < bl) right = br - p.x >= p.x - bl;
+      const x = Math.max(bl, Math.min(br - it.w, right ? p.x + GAP : p.x - GAP - it.w));
+      placed.push({ it, p, x, y: p.y - it.h / 2 - LIFT, right });
+    }
+    placed.sort((a, b) => a.y - b.y);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 1; i < placed.length; i++) {
+        for (let j = 0; j < i; j++) {
+          const a = placed[j], b = placed[i];
+          const overlapX = b.x < a.x + a.it.w + SEP && a.x < b.x + b.it.w + SEP;
+          if (overlapX && b.y < a.y + a.it.h + SEP && b.y + b.it.h > a.y - SEP) b.y = a.y + a.it.h + SEP;
+        }
+      }
+      // keep the stack inside the frame: lift everything if the lowest pin spills out of the bottom
+      const spill = placed.reduce((m, q) => Math.max(m, q.y + q.it.h - bb), 0);
+      if (spill > 0) for (const q of placed) q.y -= spill;
+      for (const q of placed) q.y = Math.max(bt, q.y);
+    }
+    for (const q of placed) {
+      const { it, p, x, y } = q;
+      it.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      // the line runs from the marker to the pin's near edge (the pin layer sits above the lines)
+      it.line.setAttribute('x1', p.x.toFixed(1)); it.line.setAttribute('y1', p.y.toFixed(1));
+      it.line.setAttribute('x2', (q.right ? x + 6 : x + it.w - 6).toFixed(1)); it.line.setAttribute('y2', (y + it.h / 2).toFixed(1));
+      it.dot.setAttribute('cx', p.x.toFixed(1)); it.dot.setAttribute('cy', p.y.toFixed(1));
+    }
+  };
+}
 const isDesktop = () => window.innerWidth >= 820 && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
 export const THEMES = [
@@ -353,76 +442,58 @@ export function createShell({
     const isBest = run.newBest;
     const biome = run.biome || biomeAt(run.maxLane, m);
     const desk = isDesktop();
+    // milestone stamps only when earned this run
     const stamps = [
-      isBest ? '<div class="stamp">Новый рекорд!</div>' : '',
-      run.unlockedK2 ? '<div class="stamp summit">K2 открыта!</div>' : '',
-      run.summitPlanted ? '<div class="stamp summit">Открытка с вершины</div>' : (run.summited ? `<div class="stamp summit">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</div>` : ''),
+      isBest ? '<span class="os-stamp">Новый рекорд!</span>' : '',
+      run.unlockedK2 ? '<span class="os-stamp gold">K2 открыта!</span>' : '',
+      run.summitPlanted ? '<span class="os-stamp gold">Открытка с вершины</span>' : (run.summited ? `<span class="os-stamp gold">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</span>` : ''),
     ].join('');
 
     const info = getMenuInfo?.() || { cps: [] };
     const savedBand = Number(d.startCp?.[m]) || 0;
     const chosenCp = info.cps.find((c) => c.band === savedBand && c.unlocked) || info.cps[0] || { band: 0, shortName: 'База', name: 'Базовый лагерь' };
     resultsBand = chosenCp.band || 0;
-    const againLabel = resultsBand > 0
-      ? `Ещё раз · ${chosenCp.shortName || chosenCp.name}`
-      : (isK2 ? 'Новый забег на K2' : 'Ещё раз');
+    const againSub = resultsBand > 0 ? `<small>старт: ${esc(chosenCp.shortName || chosenCp.name)}</small>` : '';
     const partner = mapPartner(m);
     const bestAlt = altitudeAt(Math.max(bestLane, run.maxLane), m);
-    const toBest = bestAlt - alt;
     // one fact per run, even if the card re-renders (gift modal, partner sync)
     const fact = run.fact || (run.fact = factFor(biome.id, run.maxLane));
     const loot = [
-      run.tokens ? `<span class="loot-it">${FLAG_TOKEN}<b>+${run.tokens}</b>${plural(run.tokens, 'флажок', 'флажка', 'флажков')}</span>` : '',
-      run.litter ? `<span class="loot-it"><i class="loot-em" aria-hidden="true">🌿</i><b>+${run.litter}</b>чистая гора</span>` : '',
-      ...(run.newBadges || []).map((b) => `<span class="loot-it badge" title="${esc(b.sub || '')}"><i class="loot-em" aria-hidden="true">🏅</i>${esc(b.name)}</span>`),
+      run.tokens ? `<span class="rb-it">${FLAG_TOKEN}<b>+${run.tokens}</b>${plural(run.tokens, 'флажок', 'флажка', 'флажков')}</span>` : '',
+      run.litter ? `<span class="rb-it">${LEAF_ICON}<b>+${run.litter}</b>чистая гора</span>` : '',
+      ...(run.newBadges || []).map((b) => `<span class="rb-it rb-badge" title="${esc(b.sub || '')}">${medal(b.id, 'sm')}<span>${esc(b.name)}</span></span>`),
     ].filter(Boolean).join('');
+    const gc = run.giftCamp;
     root.innerHTML = `
-      <div class="screen results ${isK2 ? 'is-k2' : ''}">
-        <div class="card results-card">
-          <div class="results-map-col">
-            <div class="route">
-              <div class="route-tag">${MTN_ICONS[isK2 ? 'k2' : 'everest']}<span>${isK2 ? 'K2 · Ребро Абруцци' : 'Эверест · Южное седло'}</span></div>
-              <div class="route-slot"></div>
-              <div class="route-bar">
-                <div class="route-legend">
-                  ${legendChip(MAP_COLORS.now, 'Сейчас', alt)}
-                  ${isBest ? '' : legendChip(MAP_COLORS.best, 'Рекорд', bestAlt)}
-                  ${partner ? legendChip(partner.color, partner.name, partner.alt) : ''}
-                </div>
-                <span class="route-drag-hint">${desk ? '↻ Потяни мышкой, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span>
-              </div>
-            </div>
-          </div>
-          <div class="results-info-col">
-            ${stamps ? `<div class="stamps">${stamps}</div>` : ''}
-            <div class="cause">${deathLine(run.cause)}</div>
-            <div class="card-alt">${fmt(alt)}<small>м</small></div>
-            <div class="alt-sub">
-              <span class="place-pill"><i aria-hidden="true"></i>${isK2 ? 'K2 · ' : ''}${esc(biome.name)}</span>
-              ${!isBest && toBest > 0 ? `<span class="to-best">до рекорда <b>${fmt(toBest)}&nbsp;м</b></span>` : ''}
-            </div>
-            ${loot ? `<div class="loot">${loot}</div>` : ''}
-            <div class="fact-note">
-              <span class="fn-stamp" aria-hidden="true">${MTN_ICONS[isK2 ? 'k2' : 'everest']}</span>
-              <p>${esc(fact)}</p>
-            </div>
-            <div class="results-buttons">
-              <button type="button" data-a="again" class="primary again-btn">${againLabel}${desk ? ' <kbd>R</kbd>' : ''}</button>
-              ${run.unlockedK2 ? '<button type="button" data-a="go-k2" class="primary">🏔 Попробовать K2</button>' : ''}
-              ${run.giftCamp ? `<button type="button" data-a="camp-gift" class="results-gift-btn">🎁 Оставить подарок для ${rivalGenitive(save.rival())} · ${esc(run.giftCamp.name)}</button>` : ''}
-              <div class="results-sec">
-                <button type="button" data-a="tent">🧥 Гардероб</button>
-                <button type="button" data-a="home" title="Меню и выбор лагеря">⛺ Меню</button>
-              </div>
-            </div>
-          </div>
+      <div class="screen os results ${isK2 ? 'is-k2' : ''}">
+        ${stageLayers()}
+        <div class="os-layout os-res">
+          <div class="os-frame" aria-hidden="true"><span class="os-hint">${desk ? '↻ Потяни, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span></div>
+          <header class="os-head">
+            <div class="os-alt">${fmt(alt)}<small>м</small></div>
+            <div class="os-where"><span class="os-biome"><i aria-hidden="true"></i>${isK2 ? 'K2 · ' : ''}${esc(biome.name)}</span>${stamps}</div>
+            ${loot ? `<div class="os-ribbon">${loot}</div>` : ''}
+          </header>
+          <aside class="os-fact"><p>${esc(fact)}</p></aside>
+          <nav class="os-dock" aria-label="Что дальше">
+            ${gc ? `<button type="button" data-a="camp-gift" class="os-gift"><span class="og-ic" aria-hidden="true">🎁</span><span class="og-tx"><b>Оставить подарок для ${rivalGenitive(save.rival())}</b><small>${esc(gc.name)}${gc.lane != null ? ` · ${fmt(altitudeAt(gc.lane, m))} м` : ''}</small></span></button>` : ''}
+            ${run.unlockedK2 ? '<button type="button" data-a="go-k2" class="os-k2">🏔 Попробовать K2</button>' : ''}
+            <button type="button" data-a="home" class="os-menu" title="Меню и выбор лагеря">${MENU_ICON}<span>Меню</span></button>
+            <button type="button" data-a="again" class="primary os-again"><span class="oa-tx">Ещё раз${againSub}</span>${desk ? '<kbd>R</kbd>' : ''}</button>
+          </nav>
         </div>
       </div>`;
     root.className = 'on';
-    onRouteMap?.(root.querySelector('.route-slot'), { ...run, mountain: m, partner });
-    root.querySelector('.results').addEventListener('click', (e) => {
+    const scrR = root.querySelector('.results');
+    const pins = [{ id: 'now', label: 'Сейчас', alt, color: MAP_COLORS.now, main: true }];
+    if (!isBest) pins.push({ id: 'best', label: 'Рекорд', alt: bestAlt, color: MAP_COLORS.best });
+    if (partner) pins.push({ id: 'rival', label: partner.name, alt: partner.alt, color: partner.color });
+    onRouteMap?.(scrR.querySelector('.route-slot'), { ...run, mountain: m, partner }, {
+      frameEl: scrR.querySelector('.os-frame'),
+      onProject: pinStage(scrR, pins),
+    });
+    scrR.addEventListener('click', (e) => {
       const a = e.target.closest('button')?.dataset.a;
-      if (a === 'tent') { sfx?.('ui'); tent(); return; }
       if (a === 'home') { sfx?.('ui'); onHome?.(); title(); return; }
       if (a === 'camp-gift' && run.giftCamp) { sfx?.('ui'); onCampGiftFromResults?.(run.giftCamp, run); return; }
       if (a === 'go-k2') { sfx?.('ui'); save.set({ mountain: 'k2' }); onMountain?.('k2'); hide(); onStart({ mountain: 'k2', band: 0 }); return; }
@@ -456,7 +527,7 @@ export function createShell({
       </div>`;
   }
 
-  // ---------- stats: the same rotatable voxel map as results + records, partner, runs, badges ----------
+  // ---------- stats: the same full-bleed rotatable voxel mountain as Results + a frosted records panel ----------
   let statsM = null;
   function stats(viewM) {
     currentScreen = 'stats';
@@ -473,94 +544,123 @@ export function createShell({
     const summitAlt = isK2 ? 8611 : 8848;
     const me = save.profile();
     const myName = me === 'kasym' ? 'Касым' : 'Арайлым';
-    const myColor = me === 'kasym' ? '#5B8FD0' : '#E87A9E';
+    const myTitle = me === 'kasym' ? 'Высоты Касыма' : 'Высоты Арайлым';
     const rival = getRival?.();
     const partner = mapPartner(m);
     const rivAlt = partner ? partner.alt : null;
     const got = d.badges || [];
-    const pct = (alt) => Math.max(3, Math.min(100, ((alt - baseAlt) / (summitAlt - baseAlt)) * 100)).toFixed(1);
 
+    // mountain toggle cards
     const tile = (id) => {
       const k2 = id === 'k2';
       if (k2 && !k2Open) {
-        return `<div class="sm-tile locked" title="Откроется на Южном седле Эвереста (7 950 м)">
-          ${MTN_ICONS.k2}<span class="sm-txt"><small>K2</small><b>🔒</b><small>откроется на 7 950 м</small></span></div>`;
+        return `<div class="sp-mtn locked" title="K2 откроется на Южном седле Эвереста (7 950 м)">
+          ${MTN_ICONS.k2}<span class="sp-mtn-tx"><small>K2</small><b>🔒 7 950 м</b></span></div>`;
       }
       const lane = k2 ? (d.bestK2 || 0) : (d.best || 0);
       const on = id === m;
-      return `<button type="button" class="sm-tile${on ? ' on' : ''}" data-sm="${id}" aria-pressed="${on}" title="Показать на карте">
-        ${MTN_ICONS[id]}<span class="sm-txt"><small>${k2 ? 'K2' : 'Эверест'}</small><b>${fmt(altitudeAt(lane, id))} м</b><small>${esc(biomeAt(lane, id).name)}</small></span></button>`;
+      const played = lane > 0;
+      return `<button type="button" class="sp-mtn${on ? ' on' : ''}" data-sm="${id}" aria-pressed="${on}" title="Показать на горе">
+        ${MTN_ICONS[id]}<span class="sp-mtn-tx"><small>${k2 ? 'K2' : 'Эверест'}${played ? '' : ' · не играли'}</small><b>${fmt(altitudeAt(lane, id))} м</b></span></button>`;
     };
 
-    let diffLine = '';
+    // «Кто выше»: an altitude ruler with two bars + the two climbers, higher one on top, one gap line between them
+    const RH = 164;
+    const yAt = (a) => RH - Math.max(0, Math.min(1, (a - baseAlt) / (summitAlt - baseAlt))) * RH;
+    let ruler = '';
+    for (let a = Math.ceil((baseAlt + 1) / 1000) * 1000; a < summitAlt; a += 1000) ruler += `<i class="sp-tick" style="top:${yAt(a).toFixed(1)}px"><span>${fmt(a)}</span></i>`;
+    const bar = (x, alt, color) => `<u class="sp-bar" style="left:${x}px;height:${(RH - yAt(alt)).toFixed(1)}px;--c:${color}"></u><em class="sp-mk" style="left:${x + 2}px;top:${(yAt(alt) - 8).toFixed(1)}px;--c:${color}"></em>`;
+    if (bestLane > 0) ruler += bar(14, bestAlt, MAP_COLORS.best);
+    if (rivAlt != null) ruler += bar(42, rivAlt, partner.color);
+    const waitId = rival?.id || save.rival();
+    const waitName = rival?.name || (waitId === 'kasym' ? 'Касым' : 'Арайлым');
+    const row = (name, sub, color, altTxt, dim = false) => `<div class="sp-row${dim ? ' dim' : ''}">
+        <span class="sp-av" style="--c:${color}">${esc(name.slice(0, 1))}</span>
+        <span class="sp-row-tx"><small>${esc(sub)}</small><b>${altTxt}</b></span>
+      </div>`;
+    const meRow = row(myName, `${myName} · ты`, MAP_COLORS.best, bestLane > 0 ? `${fmt(bestAlt)} <span>м</span>` : '— <span>пока нет</span>');
+    let rows;
     if (rivAlt != null) {
       const diff = bestAlt - rivAlt;
-      diffLine = diff > 0 ? `Ты впереди на ${fmt(diff)} м` : diff < 0 ? `До рекорда ${rivalGenitive(partner.id || save.rival())} ${fmt(-diff)} м` : 'Вровень';
+      const gap = diff > 0 ? `Ты впереди на ${fmt(diff)} м` : diff < 0 ? `До рекорда ${rivalGenitive(partner.id || save.rival())} ${fmt(-diff)} м` : 'Вровень';
+      const pRow = row(partner.name, partner.name, partner.color, `${fmt(rivAlt)} <span>м</span>`);
+      rows = diff >= 0 ? `${meRow}<div class="sp-gap">${gap}</div>${pRow}` : `${pRow}<div class="sp-gap">${gap}</div>${meRow}`;
+    } else {
+      const note = isK2 ? (waitId === 'arailym' ? 'ещё не была на K2' : 'ещё не был на K2') : 'ждём первый забег';
+      rows = `${row(waitName, waitName, partnerColor(waitId), `— <span>${note}</span>`, true)}<div class="sp-gap empty"></div>${meRow}`;
     }
-    const cmpRow = (name, color, alt) => `<div class="cmp-row">
-        <span class="cmp-nm"><i style="background:${color}"></i>${esc(name)}</span>
-        <span class="cmp-bar"><u style="width:${pct(alt)}%;background:${color}"></u></span>
-        <b>${fmt(alt)} м</b>
-      </div>`;
-    const waitId = rival?.id || save.rival();
-    const cmpRows = [
-      cmpRow(`${myName} (ты)`, MAP_COLORS.best, bestAlt),
-      rivAlt != null ? cmpRow(partner.name, partner.color, rivAlt) : `<div class="cmp-row cmp-wait"><span class="cmp-nm"><i style="background:${partnerColor(waitId)}"></i>${esc(rival?.name || (waitId === 'kasym' ? 'Касым' : 'Арайлым'))}</span><span class="cmp-note">${isK2 ? (waitId === 'arailym' ? 'ещё не была на K2' : 'ещё не был на K2') : 'ждём первый забег'}</span></div>`,
-    ].join('');
+
+    // badges: earned medals, then quiet locked dots that explain how to earn each one
+    const earned = BADGES.filter((b) => got.includes(b.id));
+    const locked = BADGES.filter((b) => !got.includes(b.id));
+    const medals = earned.map((b) => `<span class="sp-medal" title="${esc(b.sub)}">${medal(b.id)}<span>${esc(b.name)}</span></span>`).join('');
+    const dots = locked.map((b) => `<button type="button" class="sp-dot" data-tip="${esc(`${b.name} — ${BADGE_ART[b.id]?.how || b.sub}`)}" title="${esc(`${b.name} — ${BADGE_ART[b.id]?.how || b.sub}`)}" aria-label="${esc(`Закрыт: ${b.name}`)}"></button>`).join('');
+    const lockedLine = locked.length ? `ещё ${locked.length} ${plural(locked.length, 'значок', 'значка', 'значков')} впереди` : 'Все значки собраны!';
+
+    // Summit Postcard keepsake (Everest): unlocked card, or a locked preview with the metres still to climb
+    const evBest = altitudeAt(d.best || 0, 'everest');
+    let postcard;
+    if (got.includes('summit_postcard')) {
+      const date = d.summitPostcardAt ? new Date(d.summitPostcardAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+      postcard = `<div class="sp-post got"><span class="sp-post-ph" aria-hidden="true"><i></i><i></i></span><span class="sp-post-tx"><b>Открытка с вершины · 8 848 м</b><span>Два флага на крыше мира${date ? ` · ${esc(date)}` : ''}</span></span></div>`;
+    } else {
+      const left = Math.max(0, 8848 - evBest);
+      const prog = Math.max(0, Math.min(100, ((evBest - 5364) / (8848 - 5364)) * 100));
+      postcard = `<div class="sp-post"><span class="sp-post-ph locked" aria-hidden="true"></span><span class="sp-post-tx"><b>Открытка с вершины · 8 848 м</b><span>${left > 0 ? `Откроется на вершине. Осталось ${fmt(left)}&nbsp;м.` : 'Вершина пройдена: поставь на ней флаг.'}</span><span class="sp-prog"><i style="width:${prog.toFixed(1)}%"></i></span></span></div>`;
+    }
 
     root.innerHTML = `
-      <div class="screen results stats ${isK2 ? 'is-k2' : ''}">
-        <div class="card results-card stats-card" role="dialog" aria-modal="true" aria-labelledby="st-title">
-          <div class="results-map-col">
-            <div class="route">
-              <div class="route-tag">${MTN_ICONS[m]}<span>${isK2 ? 'K2 · Ребро Абруцци' : 'Эверест · Южное седло'}</span></div>
-              <div class="route-slot"></div>
-              <div class="route-bar">
-                <div class="route-legend">
-                  ${bestLane > 4 ? legendChip(MAP_COLORS.best, 'Рекорд', bestAlt) : ''}
-                  ${partner ? legendChip(partner.color, partner.name, partner.alt) : ''}
-                </div>
-                <span class="route-drag-hint">${desk ? '↻ Потяни мышкой, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span>
-              </div>
+      <div class="screen os stats ${isK2 ? 'is-k2' : ''}">
+        ${stageLayers()}
+        <div class="os-layout os-st">
+          <h1 class="os-title">${myTitle}</h1>
+          <div class="os-frame" aria-hidden="true"><span class="os-hint">${desk ? '↻ Потяни, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span></div>
+          <aside class="st-panel" role="dialog" aria-modal="true" aria-labelledby="sp-title">
+            <div class="sp-head"><h2 id="sp-title">Рекорды</h2><button type="button" data-a="close" class="sp-back">Назад${desk ? '<kbd>Esc</kbd>' : ''}</button></div>
+            <div class="sp-seg">${tile('everest')}${tile('k2')}</div>
+            <section class="sp-sec">
+              <div class="sp-lbl">Кто выше · ${isK2 ? 'K2' : 'Эверест'}</div>
+              <div class="sp-h2h"><div class="sp-ruler" style="height:${RH}px">${ruler}</div><div class="sp-rows">${rows}</div></div>
+            </section>
+            <div class="sp-tallies">
+              <div><b>${fmt(d.runs || 0)}</b><span>${plural(d.runs || 0, 'забег', 'забега', 'забегов')}</span></div>
+              <div><b>${fmt(d.litter || 0)}</b><span>чистая гора</span></div>
+              <div><b>${got.length}<small> / ${BADGES.length}</small></b><span>значков</span></div>
             </div>
-          </div>
-          <div class="results-info-col">
-            <div class="card-top">
-              <h2 class="st-title" id="st-title">Статистика</h2>
-              <span class="st-who"><i style="background:${myColor}"></i>${myName}</span>
-            </div>
-            <div class="sm-tiles">${tile('everest')}${tile('k2')}</div>
-            <div class="st-sec">
-              <div class="st-sec-h"><span>Кто выше · ${isK2 ? 'K2' : 'Эверест'}</span>${diffLine ? `<em>${diffLine}</em>` : ''}</div>
-              ${cmpRows}
-            </div>
-            <div class="card-rows">
-              <div class="card-row"><span>Забеги</span><b>${fmt(d.runs || 0)}</b></div>
-              <div class="card-row"><span>Чистая гора</span><b>${fmt(d.litter || 0)}</b></div>
-              <div class="card-row"><span>Значки</span><b>${got.length} / ${BADGES.length}</b></div>
-            </div>
-            <div class="st-sec">
-              <div class="st-sec-h"><span>Значки</span></div>
-              <div class="st-badges">${BADGES.map((b) => got.includes(b.id)
-                ? `<span class="got" title="${esc(b.sub)}">🏅 ${esc(b.name)}</span>`
-                : `<span title="${esc(b.sub)}">${esc(b.name)}</span>`).join('')}</div>
-            </div>
-            ${postcardBlock(d)}
-            <div class="results-buttons">
-              <button type="button" data-a="close" class="primary again-btn">Назад${desk ? ' <kbd>Esc</kbd>' : ''}</button>
-            </div>
-          </div>
+            <section class="sp-sec">
+              <div class="sp-lbl">Значки</div>
+              ${medals ? `<div class="sp-medals">${medals}</div>` : ''}
+              ${dots ? `<div class="sp-locked">${dots}</div>` : ''}
+              <div class="sp-tip" aria-live="polite">${lockedLine}</div>
+            </section>
+            ${postcard}
+          </aside>
         </div>
       </div>`;
     root.className = 'on';
-    onRouteMap?.(root.querySelector('.route-slot'), { mountain: m, maxLane: bestLane, statsOnly: true, partner });
     const scr = root.querySelector('.stats');
+    const close = () => { sfx?.('ui'); statsM = null; title(); };
+    const pins = [];
+    if (bestLane > 4) pins.push({ id: 'now', label: myName, alt: bestAlt, color: MAP_COLORS.best, main: true });
+    if (partner) pins.push({ id: 'rival', label: partner.name, alt: partner.alt, color: partner.color });
+    onRouteMap?.(scr.querySelector('.route-slot'), { mountain: m, maxLane: bestLane, statsOnly: true, partner }, {
+      frameEl: scr.querySelector('.os-frame'),
+      onProject: pinStage(scr, pins),
+      onTapEmpty: close,
+    });
+    // locked dots: hover, focus or tap shows how to earn the badge on the line below
+    const tip = scr.querySelector('.sp-tip');
+    const showTip = (e) => { const dot = e.target.closest?.('.sp-dot'); if (dot && tip) tip.textContent = `🔒 ${dot.dataset.tip}`; };
+    scr.addEventListener('mouseover', showTip);
+    scr.addEventListener('focusin', showTip);
+    scr.querySelector('.sp-locked')?.addEventListener('mouseleave', () => { if (tip && !scr.querySelector('.sp-dot:focus')) tip.textContent = lockedLine; });
     scr.addEventListener('click', (e) => {
       const smBtn = e.target.closest('button[data-sm]');
       if (smBtn) { e.stopPropagation(); if (smBtn.dataset.sm !== statsM) { sfx?.('ui'); stats(smBtn.dataset.sm); } return; }
+      if (e.target.closest('.sp-dot')) { e.stopPropagation(); showTip(e); return; }
       const a = e.target.closest('button')?.dataset.a;
-      // the close button or a click on the dimmed backdrop returns to the title
-      if (a === 'close' || e.target === scr) { e.stopPropagation(); sfx?.('ui'); statsM = null; title(); }
+      // «Назад» or a click on the open background (outside the panel) returns to the title
+      if (a === 'close' || (!e.target.closest('.st-panel') && !e.target.closest('.route-canvas'))) { e.stopPropagation(); close(); }
     });
   }
 
