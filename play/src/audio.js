@@ -1,5 +1,5 @@
-// Audio: recorded sound effects (Kenney packs, CC0) + music loops (OpenGameArt, CC0) — see assets/audio/CREDITS.md.
-// Procedural Web Audio covers what the packs don't have (wind bed, avalanche rumble, splash, lammergeier,
+// Audio: recorded sound effects (Kenney packs, CC0) + classical music (Musopen, CC0/PD) — see assets/audio/CREDITS.md.
+// Procedural Web Audio covers what the packs don't have (avalanche rumble, splash, lammergeier,
 // dog bark, yak bells) and stands in for any sample until it has loaded.
 // Created/unlocked only after the first user gesture (iOS rule).
 const SFX = {
@@ -7,7 +7,7 @@ const SFX = {
   tea: 1, shield: 1, thud: 1, camp: 1, ui: 1, unlock: 1, summit: 1, egg: 1, record: 1,
 };
 const MUSIC = { menu: 'menu.mp3', trail: 'trail.mp3', heights: 'heights.mp3' };
-const MUSIC_VOL = 0.34;
+const MUSIC_VOL = 0.36;
 
 export function createAudio(base = './assets/audio/') {
   let ctx = null, master = null, sfxBus = null, musicBus = null, enabled = true, noiseBuf = null;
@@ -46,7 +46,10 @@ export function createAudio(base = './assets/audio/') {
     if (!AC) return false;
     ctx = new AC();
     master = ctx.createGain(); master.gain.value = enabled ? 0.8 : 0; master.connect(ctx.destination);
-    sfxBus = ctx.createGain(); sfxBus.connect(master);
+    // Warm lowpass on SFX bus so chimes/glass/footsteps stay soft and never sound shrill
+    const sfxWarm = ctx.createBiquadFilter(); sfxWarm.type = 'lowpass'; sfxWarm.frequency.value = 2600; sfxWarm.Q.value = 0.6;
+    sfxWarm.connect(master);
+    sfxBus = ctx.createGain(); sfxBus.connect(sfxWarm);
     musicBus = ctx.createGain(); musicBus.gain.value = 1; musicBus.connect(master);
     loadSfx();
     if (wantKey) setTimeout(() => setMusic(wantKey, true), 0);
@@ -87,7 +90,7 @@ export function createAudio(base = './assets/audio/') {
     const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + dur + 0.05);
   }
-  const bell = (f = 1320, g = 0.06) => { tone(f, 0.6, { type: 'triangle', gain: g }); tone(f * 2.76, 0.35, { type: 'sine', gain: g * 0.4 }); };
+  const bell = (f = 540, g = 0.045) => { tone(f, 0.55, { type: 'sine', gain: g }); tone(f * 1.5, 0.3, { type: 'sine', gain: g * 0.28 }); };
 
   // music: gapless loop of the decoded buffer (encoder padding trimmed), 1.6 s crossfade between tracks
   function trimmed(buf) {
@@ -129,65 +132,65 @@ export function createAudio(base = './assets/audio/') {
   const synth = {
     step: (ground) => {
       const p = 0.85 + Math.random() * 0.3;
-      if (ground === 'ice' || ground === 'blueice') { noise(0.07, { freq: 3200 * p, q: 2, gain: 0.16 }); tone(1800 * p, 0.05, { type: 'triangle', gain: 0.02 }); }
-      else if (ground === 'moraine' || ground === 'scree' || ground === 'yellowrock') noise(0.08, { freq: 900 * p, q: 1.2, gain: 0.22 });
-      else noise(0.1, { freq: 1500 * p, q: 0.9, gain: 0.22, type: 'bandpass' });
+      if (ground === 'ice' || ground === 'blueice') { noise(0.07, { freq: 1400 * p, q: 1.5, gain: 0.14 }); tone(520 * p, 0.05, { type: 'triangle', gain: 0.02 }); }
+      else if (ground === 'moraine' || ground === 'scree' || ground === 'yellowrock') noise(0.08, { freq: 800 * p, q: 1.2, gain: 0.22 });
+      else noise(0.1, { freq: 1200 * p, q: 0.9, gain: 0.22, type: 'bandpass' });
     },
-    ladder: () => { tone(620, 0.12, { type: 'square', gain: 0.025 }); tone(930, 0.1, { type: 'square', gain: 0.015, delay: 0.02 }); },
+    ladder: () => { tone(310, 0.11, { type: 'triangle', gain: 0.045 }); tone(420, 0.09, { type: 'triangle', gain: 0.03, delay: 0.02 }); },
     bump: () => tone(140, 0.08, { type: 'sine', gain: 0.12, slide: 0.7 }),
-    token: () => { tone(1046, 0.12, { type: 'triangle', gain: 0.07 }); tone(1568, 0.16, { type: 'triangle', gain: 0.06, delay: 0.06 }); },
-    tea: () => { tone(523, 0.3, { type: 'sine', gain: 0.08 }); tone(784, 0.4, { type: 'sine', gain: 0.07, delay: 0.1 }); },
-    litter: () => noise(0.12, { freq: 4000, q: 3, gain: 0.08 }),
-    shield: () => { noise(0.25, { freq: 2400, q: 1, gain: 0.12 }); tone(392, 0.3, { type: 'triangle', gain: 0.08 }); },
-    hit: () => { noise(0.35, { freq: 300, q: 0.7, gain: 0.5, type: 'lowpass' }); tone(110, 0.3, { type: 'sine', gain: 0.25, slide: 0.5 }); },
-    camp: () => { bell(880, 0.05); bell(1320, 0.04); },
-    summit: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, { type: 'triangle', gain: 0.08, delay: i * 0.14 })),
-    ui: () => tone(880, 0.05, { type: 'triangle', gain: 0.05 }),
-    unlock: () => [659, 880, 1175].forEach((f, i) => tone(f, 0.25, { type: 'triangle', gain: 0.07, delay: i * 0.08 })),
-    egg: () => [784, 988, 1175, 1568].forEach((f, i) => { tone(f, 0.3, { type: 'triangle', gain: 0.06, delay: i * 0.07 }); bell(f * 2, 0.012); }),
+    token: () => { tone(523, 0.14, { type: 'triangle', gain: 0.06 }); tone(659, 0.18, { type: 'triangle', gain: 0.05, delay: 0.06 }); },
+    tea: () => { tone(392, 0.3, { type: 'sine', gain: 0.08 }); tone(523, 0.4, { type: 'sine', gain: 0.07, delay: 0.1 }); },
+    litter: () => noise(0.12, { freq: 1400, q: 2, gain: 0.08 }),
+    shield: () => { noise(0.25, { freq: 1400, q: 1, gain: 0.1 }); tone(330, 0.3, { type: 'triangle', gain: 0.08 }); },
+    hit: () => { noise(0.35, { freq: 280, q: 0.7, gain: 0.5, type: 'lowpass' }); tone(110, 0.3, { type: 'sine', gain: 0.25, slide: 0.5 }); },
+    camp: () => { bell(440, 0.045); bell(587, 0.035); },
+    summit: () => [330, 440, 523, 659].forEach((f, i) => tone(f, 0.8, { type: 'triangle', gain: 0.07, delay: i * 0.14 })),
+    ui: () => tone(520, 0.05, { type: 'sine', gain: 0.045 }),
+    unlock: () => [392, 494, 587].forEach((f, i) => tone(f, 0.28, { type: 'triangle', gain: 0.06, delay: i * 0.09 })),
+    egg: () => [392, 494, 587, 784].forEach((f, i) => tone(f, 0.32, { type: 'sine', gain: 0.055, delay: i * 0.08 })),
   };
   const rocky = (g) => g === 'moraine' || g === 'scree' || g === 'yellowrock';
   const sounds = {
-    // recorded first, procedural fallback
+    // recorded first, procedural fallback (subtle lower playbackRate on bright chimes keeps them warm)
     step: (ground) => sample(rocky(ground) ? 'step_rock' : 'step_snow', rocky(ground) ? 0.4 : 0.5, { jitter: 0.08 }) || synth.step(ground),
-    ladder: () => sample('ladder', 0.22, { jitter: 0.1 }) || synth.ladder(),
+    ladder: () => sample('ladder', 0.22, { rate: 0.88, jitter: 0.08 }) || synth.ladder(),
     bump: () => sample('bump', 0.4, { jitter: 0.06 }) || synth.bump(),
-    token: () => sample('token', 0.45, { jitter: 0.04 }) || synth.token(),
-    tea: () => sample('tea', 0.5) || synth.tea(),
-    litter: () => sample('litter', 0.8, { jitter: 0.05 }) || synth.litter(),
-    shield: () => sample('shield', 0.55) || synth.shield(),
+    token: () => sample('token', 0.36, { rate: 0.78, jitter: 0.04 }) || synth.token(),
+    tea: () => sample('tea', 0.45, { rate: 0.86 }) || synth.tea(),
+    litter: () => sample('litter', 0.75, { jitter: 0.05 }) || synth.litter(),
+    shield: () => sample('shield', 0.5, { rate: 0.85 }) || synth.shield(),
     hit: () => sample('hit', 0.55, { jitter: 0.05 }) || synth.hit(),
-    camp: () => sample('camp', 0.5) || synth.camp(),
-    summit: () => { duck(2.4); sample('summit', 0.6) || synth.summit(); },
-    record: () => { duck(1.6); sample('record', 0.5) || synth.unlock(); },
-    ui: () => sample('ui', 0.32) || synth.ui(),
-    unlock: () => { duck(1.2); sample('unlock', 0.5) || synth.unlock(); },
-    egg: () => { duck(1.8); sample('egg', 0.55) || synth.egg(); },
-    // procedural only (nothing fitting in the packs)
-    fall: () => { tone(500, 0.7, { type: 'triangle', gain: 0.1, slide: 0.25 }); noise(0.5, { freq: 700, q: 0.6, gain: 0.12, decay: 0.5 }); sample('thud', 0.45, { delay: 0.5 }); },
-    splash: () => { noise(0.45, { freq: 1800, q: 0.5, gain: 0.3 }); noise(0.25, { freq: 500, q: 0.8, gain: 0.2 }); },
+    camp: () => sample('camp', 0.42, { rate: 0.82 }) || synth.camp(),
+    summit: () => { duck(2.4); sample('summit', 0.52, { rate: 0.85 }) || synth.summit(); },
+    record: () => { duck(1.6); sample('record', 0.44, { rate: 0.85 }) || synth.unlock(); },
+    ui: () => sample('ui', 0.28, { rate: 0.82 }) || synth.ui(),
+    unlock: () => { duck(1.2); sample('unlock', 0.44, { rate: 0.85 }) || synth.unlock(); },
+    egg: () => { duck(1.8); sample('egg', 0.48, { rate: 0.85 }) || synth.egg(); },
+    // procedural only (warm low/mid frequencies — no shrill tones)
+    fall: () => { tone(360, 0.7, { type: 'triangle', gain: 0.1, slide: 0.25 }); noise(0.5, { freq: 600, q: 0.6, gain: 0.12, decay: 0.5 }); sample('thud', 0.45, { delay: 0.5 }); },
+    splash: () => { noise(0.45, { freq: 1200, q: 0.6, gain: 0.28 }); noise(0.25, { freq: 460, q: 0.8, gain: 0.2 }); },
     serac_warn: () => { noise(1.1, { freq: 90, q: 0.5, gain: 0.35, type: 'lowpass', attack: 0.3, decay: 1.1 }); },
     avalanche: () => noise(1.0, { freq: 220, q: 0.4, gain: 0.5, type: 'lowpass', attack: 0.05, decay: 1.0 }),
-    gust: () => noise(0.9, { freq: 600, q: 0.5, gain: 0.25, attack: 0.15, decay: 0.9 }),
-    vulture: () => { tone(1800, 0.25, { type: 'sawtooth', gain: 0.03, slide: 0.6 }); tone(1500, 0.3, { type: 'sawtooth', gain: 0.03, slide: 0.5, delay: 0.25 }); },
-    bark: () => { tone(520, 0.09, { type: 'square', gain: 0.05, slide: 0.6 }); tone(560, 0.1, { type: 'square', gain: 0.05, slide: 0.55, delay: 0.16 }); },
-    yakbell: () => bell(1240 + Math.random() * 200, 0.035),
-    rumble: (k = 1) => { noise(0.95, { freq: 140, q: 0.4, gain: 0.34 * k, type: 'lowpass', attack: 0.25, decay: 0.95 }); noise(0.6, { freq: 420, q: 0.5, gain: 0.08 * k, attack: 0.2, decay: 0.6 }); },
-    slide: () => { noise(0.35, { freq: 3400, q: 2.5, gain: 0.1, attack: 0.03, decay: 0.35 }); tone(1900, 0.3, { type: 'sine', gain: 0.025, slide: 1.3 }); },
-    oxygen: () => { noise(0.28, { freq: 5200, q: 1.2, gain: 0.12, attack: 0.02, decay: 0.28 }); tone(660, 0.18, { type: 'triangle', gain: 0.06, delay: 0.05 }); tone(990, 0.22, { type: 'triangle', gain: 0.05, delay: 0.12 }); },
-    crampons: () => { tone(2093, 0.12, { type: 'square', gain: 0.025 }); tone(2637, 0.14, { type: 'square', gain: 0.02, delay: 0.07 }); sample('unlock', 0.3) || synth.unlock(); },
-    rope: () => { noise(0.2, { freq: 900, q: 1.5, gain: 0.1 }); tone(523, 0.25, { type: 'triangle', gain: 0.06, delay: 0.05 }); tone(784, 0.3, { type: 'triangle', gain: 0.06, delay: 0.14 }); },
-    beep: () => { tone(62, 0.16, { type: 'sine', gain: 0.16, slide: 0.62 }); tone(58, 0.18, { type: 'sine', gain: 0.13, slide: 0.6, delay: 0.22 }); tone(740, 0.14, { type: 'sine', gain: 0.03, delay: 0.02 }); },
-    gasp: () => { noise(0.6, { freq: 1600, q: 0.7, gain: 0.08, attack: 0.1, decay: 0.6 }); tone(330, 0.9, { type: 'sine', gain: 0.06, slide: 0.5, delay: 0.2 }); },
+    gust: () => noise(0.9, { freq: 520, q: 0.5, gain: 0.24, attack: 0.15, decay: 0.9 }),
+    vulture: () => { tone(520, 0.26, { type: 'triangle', gain: 0.045, slide: 0.65 }); tone(440, 0.32, { type: 'triangle', gain: 0.04, slide: 0.6, delay: 0.25 }); noise(0.28, { freq: 420, q: 0.8, gain: 0.07 }); },
+    bark: () => { tone(360, 0.09, { type: 'triangle', gain: 0.07, slide: 0.65 }); tone(390, 0.1, { type: 'triangle', gain: 0.07, slide: 0.6, delay: 0.16 }); },
+    yakbell: () => bell(460 + Math.random() * 80, 0.028),
+    rumble: (k = 1) => { noise(0.95, { freq: 140, q: 0.4, gain: 0.34 * k, type: 'lowpass', attack: 0.25, decay: 0.95 }); noise(0.6, { freq: 380, q: 0.5, gain: 0.08 * k, attack: 0.2, decay: 0.6 }); },
+    slide: () => { noise(0.32, { freq: 950, q: 1.4, gain: 0.09, attack: 0.03, decay: 0.32 }); tone(360, 0.26, { type: 'sine', gain: 0.025, slide: 1.15 }); },
+    oxygen: () => { noise(0.26, { freq: 1300, q: 1.0, gain: 0.1, attack: 0.02, decay: 0.26 }); tone(440, 0.18, { type: 'sine', gain: 0.05, delay: 0.05 }); tone(587, 0.22, { type: 'sine', gain: 0.045, delay: 0.12 }); },
+    crampons: () => { tone(440, 0.12, { type: 'triangle', gain: 0.05 }); tone(554, 0.15, { type: 'triangle', gain: 0.045, delay: 0.07 }); noise(0.1, { freq: 1100, q: 1.5, gain: 0.08 }); },
+    rope: () => { noise(0.2, { freq: 800, q: 1.5, gain: 0.1 }); tone(392, 0.25, { type: 'triangle', gain: 0.06, delay: 0.05 }); tone(523, 0.3, { type: 'triangle', gain: 0.055, delay: 0.14 }); },
+    beep: () => { tone(62, 0.16, { type: 'sine', gain: 0.16, slide: 0.62 }); tone(58, 0.18, { type: 'sine', gain: 0.13, slide: 0.6, delay: 0.22 }); tone(370, 0.14, { type: 'sine', gain: 0.025, delay: 0.02 }); },
+    gasp: () => { noise(0.55, { freq: 950, q: 0.7, gain: 0.08, attack: 0.1, decay: 0.55 }); tone(260, 0.8, { type: 'sine', gain: 0.06, slide: 0.55, delay: 0.2 }); },
     gate: () => { tone(330, 0.4, { type: 'sine', gain: 0.08 }); tone(262, 0.5, { type: 'sine', gain: 0.07, delay: 0.2 }); },
-    anchor: () => { noise(0.08, { freq: 2900, q: 2.4, gain: 0.15 }); tone(1220, 0.09, { type: 'triangle', gain: 0.055, slide: 0.72 }); },
-    radio: () => { noise(0.05, { freq: 2400, q: 1.8, gain: 0.06 }); tone(1046, 0.06, { type: 'sine', gain: 0.035, delay: 0.04 }); tone(1318, 0.07, { type: 'sine', gain: 0.03, delay: 0.11 }); },
-    fork: () => { [523, 659, 784].forEach((f, i) => tone(f, 0.18, { type: 'triangle', gain: 0.055, delay: i * 0.06 })); },
-    crumble_crack: () => { noise(0.045, { freq: 3800, q: 3.0, gain: 0.14 }); tone(2200, 0.06, { type: 'triangle', gain: 0.045, slide: 0.55 }); },
-    crumble_fall: () => { tone(340, 0.42, { type: 'sine', gain: 0.11, slide: 0.28 }); noise(0.35, { freq: 1100, q: 1.0, gain: 0.14, decay: 0.35 }); },
+    anchor: () => { noise(0.08, { freq: 1100, q: 1.6, gain: 0.14 }); tone(420, 0.09, { type: 'triangle', gain: 0.06, slide: 0.65 }); },
+    radio: () => { noise(0.045, { freq: 1100, q: 1.4, gain: 0.05 }); tone(494, 0.06, { type: 'sine', gain: 0.035, delay: 0.04 }); tone(587, 0.07, { type: 'sine', gain: 0.03, delay: 0.11 }); },
+    fork: () => { [392, 494, 587].forEach((f, i) => tone(f, 0.18, { type: 'sine', gain: 0.05, delay: i * 0.06 })); },
+    crumble_crack: () => { noise(0.05, { freq: 950, q: 1.8, gain: 0.14 }); tone(380, 0.07, { type: 'triangle', gain: 0.06, slide: 0.45 }); },
+    crumble_fall: () => { tone(280, 0.42, { type: 'sine', gain: 0.11, slide: 0.28 }); noise(0.35, { freq: 850, q: 1.0, gain: 0.14, decay: 0.35 }); },
     shelter: () => { noise(0.28, { freq: 260, q: 0.7, gain: 0.14, type: 'lowpass', attack: 0.04, decay: 0.28 }); },
-    badge: () => { duck(1.3); [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => { tone(f, 0.32, { type: 'triangle', gain: 0.065, delay: i * 0.08 }); }); bell(1568, 0.035); },
-    prayer_chime: () => { tone(528, 1.3, { type: 'sine', gain: 0.045, attack: 0.02 }); tone(1056, 0.9, { type: 'sine', gain: 0.022, attack: 0.03 }); tone(1584, 0.65, { type: 'sine', gain: 0.012, attack: 0.04 }); },
+    badge: () => { duck(1.3); [392, 494, 587, 784].forEach((f, i) => { tone(f, 0.32, { type: 'sine', gain: 0.055, delay: i * 0.08 }); }); },
+    prayer_chime: () => { tone(396, 1.3, { type: 'sine', gain: 0.042, attack: 0.025 }); tone(594, 0.9, { type: 'sine', gain: 0.02, attack: 0.035 }); },
   };
 
   // Cinematic low timpani pulse for high altitude & avalanche tension (no white noise!)

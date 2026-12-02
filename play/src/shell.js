@@ -39,6 +39,8 @@ export const BADGES = [
   { id: 'wind_shelter', name: 'В тени скалы', sub: 'Укрытие от ветра' },
   { id: 'axe_master', name: 'Мастер ледоруба', sub: 'Самозадержание' },
   { id: 'fork_explorer', name: 'Своя линия', sub: 'Развилка K2' },
+  { id: 'clean_mountain', name: 'Чистая гора', sub: '5 мусора за забег' },
+  { id: 'mountain_keeper', name: 'Хранительница гор', sub: '30 мусора всего' },
 ];
 
 const CHARACTERS = [
@@ -67,16 +69,20 @@ export function createShell({
   const itemLabel = (id) => (id === 'none' ? 'Без' : wardrobe.itemsById.get(id)?.label_ru || id);
 
   // unlock pool: every wardrobe item not in the default/free set + extra animal/Sherpa characters
+  // (eco_parka is exclusive to the «Чистая гора» 25-litter milestone, never sold in the shop)
   function pool() {
     const items = [];
     for (const [slot, ids] of Object.entries(wardrobe.outfits.slots)) {
       if (slot === 'jewelry' || slot === 'hair') continue;
-      for (const id of ids) if (id !== 'none' && !defaults.has(id)) items.push({ id, kind: 'item', slot, name: itemLabel(id) });
+      for (const id of ids) if (id !== 'none' && id !== 'eco_parka' && !defaults.has(id)) items.push({ id, kind: 'item', slot, name: itemLabel(id) });
     }
     for (const c of CHARACTERS) if (c.id !== 'arailym' && c.id !== 'kasym') items.push({ id: c.id, kind: 'char', name: c.name });
     return items;
   }
-  const isUnlocked = (id) => id === 'none' || id === 'arailym' || id === 'kasym' || defaults.has(id) || save.get().unlocked.includes(id);
+  const isUnlocked = (id) => {
+    if (id === 'eco_parka') return (save.get().litter || 0) >= 25 || save.get().unlocked.includes(id);
+    return id === 'none' || id === 'arailym' || id === 'kasym' || defaults.has(id) || save.get().unlocked.includes(id);
+  };
 
   function giftReady() {
     const d = save.get(); const now = Date.now();
@@ -88,8 +94,9 @@ export function createShell({
   // ---------- title ----------
   // No card: the controls float over the live voxel trail. Top: wordmark + mountain picker, theme icons in the corner.
   // Bottom: K2 note, checkpoint pill (opens a camp-map popover), the Play button and a dock of secondary actions.
-  let titleBand = 0;
+  let titleBand = 0, resultsBand = 0;
   const startFromTitle = () => { sfx?.('ui'); hide(); onStart({ band: titleBand }); };
+  const restartFromResults = () => { sfx?.('ui'); hide(); onStart({ band: resultsBand }); };
   const cpWrap = () => root.querySelector('.cp-wrap');
   function setCpOpen(open) {
     const w = cpWrap(); if (!w) return;
@@ -101,10 +108,20 @@ export function createShell({
       if (trail && sel) trail.scrollTop = Math.max(0, sel.offsetTop - trail.clientHeight + sel.offsetHeight + 24);
     }
   }
-  // Space starts the climb from the title (Enter is handled in main.js); Esc closes the camp map.
+  // Space starts the climb from the title or restarts from results (Enter is handled in main.js); Esc closes the camp map.
   // Capture phase + stopPropagation so the same Space press does not also make her hop.
   window.addEventListener('keydown', (e) => {
-    if (currentScreen !== 'title' || !visible()) return;
+    if (!visible()) return;
+    if (currentScreen === 'results') {
+      if (e.code === 'Space' && !e.repeat) {
+        const focused = document.activeElement;
+        if (focused && focused.tagName === 'BUTTON' && root.contains(focused) && focused.dataset.a !== 'again') return;
+        e.preventDefault(); e.stopPropagation();
+        restartFromResults();
+      }
+      return;
+    }
+    if (currentScreen !== 'title') return;
     const open = !!root.querySelector('.cp-wrap.open');
     if (e.code === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setCpOpen(false); return; }
     if (e.code !== 'Space' || e.repeat) return;
@@ -311,6 +328,13 @@ export function createShell({
       run.summited ? `<div class="stamp summit">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</div>` : '',
     ].join('');
 
+    const info = getMenuInfo?.() || { cps: [] };
+    const savedBand = Number(d.startCp?.[m]) || 0;
+    const chosenCp = info.cps.find((c) => c.band === savedBand && c.unlocked) || info.cps[0] || { band: 0, shortName: 'База', name: 'Базовый лагерь' };
+    resultsBand = chosenCp.band || 0;
+    const againLabel = resultsBand > 0
+      ? `Ещё раз · ${chosenCp.shortName || chosenCp.name}`
+      : (isK2 ? 'Новый забег на K2' : 'Ещё раз');
     const rival = getRival?.();
     const rivalLane = rival ? (isK2 ? rival.bestK2 : rival.best) : 0;
     const showRival = !!(rival && rivalLane > 4);
@@ -348,7 +372,7 @@ export function createShell({
             </div>
             <div class="fact"><span class="fact-lb">Заметка с тропы</span>${factFor(biome.id, run.maxLane)}</div>
             <div class="results-buttons">
-              <button type="button" data-a="again" class="primary again-btn">${isK2 ? 'Новый забег на K2' : 'Ещё раз'}${desk ? ' <kbd>↵</kbd>' : ''}</button>
+              <button type="button" data-a="again" class="primary again-btn">${againLabel}${desk ? ' <kbd>↵</kbd>' : ''}</button>
               <div class="results-sec">
                 <button type="button" data-a="tent">🧥 Гардероб</button>
                 <button type="button" data-a="home" title="Меню и выбор лагеря">⛺ Меню</button>
@@ -363,7 +387,7 @@ export function createShell({
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'tent') { sfx?.('ui'); tent(); return; }
       if (a === 'home') { sfx?.('ui'); title(); return; }
-      if (a === 'again') { sfx?.('ui'); hide(); onStart({ band: save.get().startCp?.[m] || 0 }); }
+      if (a === 'again') { restartFromResults(); }
     });
   }
 
@@ -433,7 +457,12 @@ export function createShell({
         ${reveal && reveal.kind === 'char' ? '<button type="button" data-a="play-as">⛰ Играть</button>' : ''}
         <button type="button" data-a="close">Назад</button>
       </div>
-      ${d.tokens < BAG_COST && remaining.length ? `<div class="bag-hint">Собирай флажки на тропе: нужно ещё ${BAG_COST - d.tokens}</div>` : ''}`;
+      ${d.tokens < BAG_COST && remaining.length ? `<div class="bag-hint">Собирай флажки на тропе: нужно ещё ${BAG_COST - d.tokens}</div>` : ''}
+      <div class="karma-bar" title="Карма базового лагеря: награды за 10, 25 (Эко-парка) и 50 мусора">
+        <span>♻ Чистая гора</span>
+        <b>${d.litter || 0}</b>
+        <small>${(d.litter || 0) < 10 ? `до награды лагеря: ${10 - (d.litter || 0)}` : (d.litter || 0) < 25 ? `до Эко-парки: ${25 - (d.litter || 0)}` : (d.litter || 0) < 50 ? `до награды 50: ${50 - (d.litter || 0)}` : 'все награды лагеря получены!'}</small>
+      </div>`;
 
     root.innerHTML = `
       <div class="screen bag">
@@ -531,7 +560,7 @@ export function createShell({
       <label class="toggle"><span>Тряска и вспышки</span><input type="checkbox" data-k="motion" ${s.motion ? 'checked' : ''}></label>
       ${badgesBlock()}
       ${eggsBlock()}
-      <div class="credits">Музыка: cynicmusic, emmama, écrivain (OpenGameArt) · звуки: Kenney · всё CC0</div>
+      <div class="credits">Музыка: Сати, Сметана, Григ (Musopen, CC0/PD) · звуки: Kenney · всё CC0</div>
       <div class="results-buttons"><button data-a="close" class="primary">Готово</button></div></div></div>`;
     root.className = 'on';
     root.querySelectorAll('button[data-prof]').forEach((b) => b.addEventListener('click', (e) => {

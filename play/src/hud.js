@@ -68,8 +68,8 @@ export function createHud({ onPause, onAnchor }) {
     onEvents(events, state, world) {
       const isK2 = world?.mountain === 'k2';
       for (const e of events) {
-        if ((e.type === 'pickup' && e.kind === 'token_flag') || e.type === 'avalanche_end') { const t = $('hud-tokens'); t.textContent = state.tokens; t.parentElement.classList.remove('pop'); void t.offsetWidth; t.parentElement.classList.add('pop'); }
-        if (e.type === 'pickup' && e.kind === 'o2_bottle') { const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp'); }
+        if ((e.type === 'pickup' && (e.kind === 'token_flag' || e.kind === 'litter')) || e.type === 'avalanche_end' || e.type === 'litter_streak') { const t = $('hud-tokens'); t.textContent = state.tokens; t.parentElement.classList.remove('pop'); void t.offsetWidth; t.parentElement.classList.add('pop'); }
+        if ((e.type === 'pickup' && e.kind === 'o2_bottle') || (e.type === 'litter_streak' && e.buff === 'o2')) { const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp'); }
         if (e.type === 'pickup' && e.kind === 'crampons') toast('Кошки', `${CRAMPON_ROWS} рядов: лёд не скользит, ветер не сдувает`, 2000);
         if (e.type === 'crampons_off') toast('Кошки затупились', '', 1200);
         if (e.type === 'pickup' && e.kind === 'sherpa_rope') toast('Верёвка шерпа', 'вытащит из одной трещины или ручья', 2000);
@@ -88,7 +88,13 @@ export function createHud({ onPause, onAnchor }) {
         else if (e.type === 'weather' && e.phase === 'clear') toast('Окно погоды!', 'флажки ×2, пока светит солнце', 1600);
         if (e.type === 'pickup' && e.kind === 'token_flag' && e.bonus > 1) { const t = $('hud-tokens').parentElement; t.classList.add('gold'); setTimeout(() => t.classList.remove('gold'), 400); }
         if (e.type === 'pickup' && e.kind === 'tea_thermos') toast('Горячий чай', 'второе дыхание: один удар не страшен');
-        if (e.type === 'pickup' && e.kind === 'litter') toast('Чистая гора', `мусор собран: ${state.litter}`, 1400);
+        if (e.type === 'pickup' && e.kind === 'litter') {
+          if (state.litter % 3 !== 0) toast('Чистая гора · +1 флажок', `собрано за забег: ${state.litter}`, 1400);
+        }
+        if (e.type === 'litter_streak') {
+          const perk = e.buff === 'o2' ? '+22% кислорода' : 'защита от порывов ветра на 12 с';
+          toast(`♻ Чистая гора ×${e.count} · +${e.bonus} флажков`, perk, 2200);
+        }
         if (e.type === 'shield') toast('Чай спас!', 'второе дыхание потрачено', 1500);
         if (e.type === 'gate') toast('Южное седло · 7 950 м', 'выше откроется 31 декабря — вместе с экспедицией', 3200);
         if (e.type === 'summit') toast(isK2 ? 'Вершина K2!' : 'Вершина Эвереста!', isK2 ? '8 611 м · Дикая гора покорена' : '8 848 м · ты на крыше мира', 3600);

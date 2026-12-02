@@ -11,6 +11,7 @@ const DEFAULTS = {
   bestDaily: {},           // date → best lane on «Маршрут дня»
   tokens: 0,               // prayer-flag tokens in the bank
   litter: 0,               // «Чистая гора» total
+  litterMilestones: [],    // triggered Base Camp karma milestones (10, 25, 50)
   runs: 0,
   unlocked: [],            // wardrobe item ids / character ids unlocked beyond defaults
   outfit: null,            // selection overrides

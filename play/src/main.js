@@ -152,6 +152,19 @@ async function boot() {
 
   // camps only: menu camp-map unlocks camps as you reach them (no death-point resume checkpoints)
   let runSeed = null, runCps = [], runCampsNotified = new Set();
+  const lastChosenBand = { everest: 0, k2: 0 };
+
+  function chosenStartBand(m = world?.mountain || (save.get().mountain === 'k2' ? 'k2' : 'everest')) {
+    const d = save.get();
+    const raw = Number(d.startCp?.[m] ?? lastChosenBand[m]) || 0;
+    if (raw <= 0) return 0;
+    const isK2 = m === 'k2';
+    const best = isK2 ? (d.bestK2 || 0) : (d.best || 0);
+    const cp = runCps.find((c) => c.band === raw);
+    if (!cp) return raw; // preserve band if world hasn't switched mountain yet
+    const gated = !isK2 && !world.summitOpen && cp.lane > GATE_LANE;
+    return (!gated && best >= cp.at) ? raw : 0;
+  }
 
   function getMenuInfo() {
     const d = save.get();
@@ -282,8 +295,11 @@ async function boot() {
 
   function startPlay(opts = {}) {
     if (mode !== 'play') {
-      const needFresh = mode === 'results' || opts.band > 0 || world?.mountain === 'k2';
-      if (needFresh) newRun({ ...opts, ignoreUrlLane: mode === 'results' || opts.band > 0 });
+      const m = opts.mountain || world?.mountain || (save.get().mountain === 'k2' ? 'k2' : 'everest');
+      const band = opts.band !== undefined ? (Number(opts.band) || 0) : chosenStartBand(m);
+      lastChosenBand[m] = band;
+      const needFresh = mode === 'results' || band > 0 || world?.mountain === 'k2' || (sim?.state?.lane || 0) !== 0;
+      if (needFresh) newRun({ ...opts, mountain: m, band, ignoreUrlLane: mode === 'results' || band > 0 });
       mode = 'play';
       document.body.classList.add('playing');
       if (world.mountain === 'k2') {
@@ -341,7 +357,7 @@ async function boot() {
   createInput(canvas, (dir) => {
     audio.unlock();
     if (game.paused || shell.visible()) return;
-    if (mode === 'title') { shell.hide(); startPlay({ band: save.get().startCp?.[world.mountain] || 0 }); }
+    if (mode === 'title') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
     if (mode !== 'play') return;
     sim.input(dir);
     // Easter egg: left-right-left-right-left-right within 3 s = a little dance
@@ -357,8 +373,8 @@ async function boot() {
     },
     onConfirm: () => {
       audio.unlock();
-      if (shell.screen() === 'title') { shell.hide(); startPlay({ band: save.get().startCp?.[world.mountain] || 0 }); }
-      else if (shell.screen() === 'results') { shell.hide(); startPlay({ band: save.get().startCp?.[world.mountain] || 0 }); }
+      if (shell.screen() === 'title') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
+      else if (shell.screen() === 'results') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
     },
   });
 
@@ -407,6 +423,33 @@ async function boot() {
       if (e.type === 'wind_shelter') awardBadge('wind_shelter');
       if (e.type === 'axe_save') awardBadge('axe_master');
       if (e.type === 'fork_choice') awardBadge('fork_explorer');
+      if (e.type === 'pickup' && e.kind === 'litter') {
+        if (s.litter >= 5) awardBadge('clean_mountain');
+        const dNow = save.get();
+        const totalLitter = (dNow.litter || 0) + s.litter;
+        if (totalLitter >= 30) awardBadge('mountain_keeper');
+        const doneMs = dNow.litterMilestones || [];
+        const MILESTONES = [
+          { n: 10, bonus: 10, msg: 'Базовый лагерь благодарит за 10 собранного мусора! +10 флажков.' },
+          { n: 25, bonus: 20, eco: true, msg: '25 мусора собрано! Базовый лагерь дарит Эко-парку в гардероб и +20 флажков.' },
+          { n: 50, bonus: 40, msg: '50 мусора! Гора сияет — базовый лагерь выслал +40 флажков.' },
+        ];
+        for (const ms of MILESTONES) {
+          if (totalLitter >= ms.n && !doneMs.includes(ms.n)) {
+            const cur = save.get();
+            const patch = {
+              litterMilestones: [...(cur.litterMilestones || []), ms.n],
+              tokens: (cur.tokens || 0) + ms.bonus,
+            };
+            if (ms.eco && !(cur.unlocked || []).includes('eco_parka')) {
+              patch.unlocked = [...(cur.unlocked || []), 'eco_parka'];
+            }
+            save.set(patch);
+            audio.play('radio');
+            hud.radio(ms.msg, 4600);
+          }
+        }
+      }
       if (!isK2) {
         if (e.type === 'bump' && e.dir === 'right' && s.lane === 3 && s.x === COLS) hit('dog');
         if (e.type === 'bump' && e.prop === 'snowman') hit('snowman');
@@ -451,6 +494,7 @@ async function boot() {
       if (e.type === 'slide') audio.play('slide');
       if (e.type === 'avalanche_warn') audio.play('serac_warn');
       if (e.type === 'avalanche_end') audio.play('unlock');
+      if (e.type === 'litter_streak') audio.play('unlock');
       if (e.type === 'o2_low') audio.play('beep');
       if (e.type === 'weather' && e.phase === 'clear' && e.from) audio.play('prayer_chime');
       if (e.type === 'progress' && e.lane === world.o2From) setTimeout(() => hud.toast('Кислород', 'баллон тает — новые лежат на тропе', 2400), 1900);

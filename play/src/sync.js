@@ -82,6 +82,8 @@ export function mergeSaveWithCloud(local, cloud) {
     if (uBad.length > (local.badges?.length || 0)) { patch.badges = uBad; changed = true; }
     const uEgg = union(local.eggs, bk.eggs);
     if (uEgg.length > (local.eggs?.length || 0)) { patch.eggs = uEgg; changed = true; }
+    const uLm = union(local.litterMilestones, bk.litterMilestones);
+    if (uLm.length > (local.litterMilestones?.length || 0)) { patch.litterMilestones = uLm; changed = true; }
   }
   // Keep ghost trace for the best run (or adopt cloud ghost if local doesn't have one)
   const gE = (cloudBest > (local.best || 0) && cloudGhostE) ? cloudGhostE : (local.ghost?.everest || cloudGhostE || null);

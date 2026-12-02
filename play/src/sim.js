@@ -30,7 +30,7 @@ export function createSim(world, opts = {}) {
     riding: null, rideOffset: 0, alive: true, cause: null, maxLane: 0, tokens: 0, litter: 0,
     shield: 0, invuln: 0, idle: 0, queue: null, events: [], windGust: new Map(), vultureWarned: false,
     started: false, collected: new Set(), deathT: 0, summited: false,
-    sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false,
+    sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false, coldBuf: 0,
     anchor: 0, anchorCd: 0, anchorHeld: false, // active K2 ice-axe anchor (Shift/E)
     chase: null,          // { phase: 'warn' | 'run' | 'done', front (lane float), t0, start }
     chasesDone: new Set(),
@@ -162,7 +162,21 @@ export function createSim(world, opts = {}) {
       const bonus = pk === 'token_flag' ? Math.max(wxBonus, forkBonus) : 1;
       if (pk === 'token_flag') s.tokens += bonus;
       if (pk === 'tea_thermos') s.shield = 1;
-      if (pk === 'litter') s.litter++;
+      if (pk === 'litter') {
+        s.litter++;
+        s.tokens += 1; // +1 flag for every piece of litter picked up
+        if (s.litter % 3 === 0) {
+          s.tokens += 5; // +5 flag streak bonus every 3 pieces in a run
+          let buff = 'warmth';
+          if (s.lane >= o2From && !s.summited) {
+            s.o2 = Math.min(1, s.o2 + 0.22);
+            buff = 'o2';
+          } else {
+            s.coldBuf = Math.max(s.coldBuf, 12);
+          }
+          emit('litter_streak', { count: s.litter, bonus: 5, buff, lane: s.lane, x: s.x });
+        }
+      }
       if (pk === 'o2_bottle') s.o2 = Math.min(1, s.o2 + O2_BOTTLE);
       if (pk === 'crampons') s.crampons = CRAMPON_ROWS;
       if (pk === 'sherpa_rope') s.rope = 1;
@@ -239,6 +253,7 @@ export function createSim(world, opts = {}) {
     if (!s.alive) return;
     if (s.summited && s.t - s.summitT > 3.5) { s.alive = false; s.cause = 'summit'; s.deathT = s.t; emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) }); return; }
     if (s.invuln > 0) s.invuln -= dt;
+    if (s.coldBuf > 0) s.coldBuf = Math.max(0, s.coldBuf - dt);
     if (s.started) s.idle += dt;
 
     // Active ice-axe anchor timer & cooldown (K2)
@@ -311,8 +326,8 @@ export function createSim(world, opts = {}) {
       if (s.o2 <= 0) { s.o2 = 0; die('oxygen'); return; }
     }
 
-    // Wind gusts push you one column (Death Zone & K2 ridges). Crampons, active anchor, or standing leeward of a boulder shields you!
-    if (lane.type === 'wind' && s.hop < 0 && !(s.crampons > 0)) {
+    // Wind gusts push you one column (Death Zone & K2 ridges). Crampons, cold buffer, active anchor, or standing leeward of a boulder shields you!
+    if (lane.type === 'wind' && s.hop < 0 && !(s.crampons > 0) && !(s.coldBuf > 0)) {
       const w = windState(lane, s.t);
       const gustId = Math.floor((s.t + lane.phase) / lane.period);
       if (w.blowing && s.windGust.get(curLane) !== gustId) {

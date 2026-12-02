@@ -110,8 +110,9 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     return [ids.filter(isUnlocked).length, ids.length];
   }
   // Owned pieces on top; locked ones grouped in a recessed "not yet earned" tray below.
+  const ECO_ID = 'eco_parka', ECO_REQ = 25;
   const card = (o) => `<button data-opt="${o.id}" class="${o.on ? 'on' : ''} ${o.locked ? 'locked' : ''}">
-            <span class="th">${o.thumb ? `<img src="${o.thumb}" alt="">` : '<span class="none">⌀</span>'}${o.locked ? `<i class="lk">🔒</i><i class="pr"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i>${ITEM_COST}</i>` : ''}</span>
+            <span class="th">${o.thumb ? `<img src="${o.thumb}" alt="">` : '<span class="none">⌀</span>'}${o.locked ? `<i class="lk">🔒</i><i class="pr">${o.id === ECO_ID ? `♻ ${Math.min(ECO_REQ, save.get().litter || 0)}/${ECO_REQ}` : `<i class="flag"><b></b><b></b><b></b><b></b><b></b></i>${ITEM_COST}`}</i>` : ''}</span>
             <span class="nm">${o.name}</span></button>`;
   function gridsHtml(options) {
     const mine = options.filter((o) => !o.locked), shut = options.filter((o) => o.locked);
@@ -141,6 +142,7 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     lastCat = c.id;
     const d = save.get();
     const pv = previewing;
+    const pvIsEco = pv?.id === ECO_ID;
     const pvName = pv ? (pv.kind === 'char' ? CHARACTERS.find((x) => x.id === pv.id)?.name : wardrobe.itemsById.get(pv.id)?.label_ru) : '';
     el.innerHTML = `
       <div class="wd-top">
@@ -151,15 +153,16 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
       <div class="wd-stage" data-a="stage"></div>
       <div class="wd-sheet">
         ${pv ? `<div class="wd-preview">
-            <div class="wd-pv-text"><small>Примерка</small><b>🔒 ${pvName}</b></div>
-            <button data-a="buy" class="primary" ${d.tokens < ITEM_COST ? 'disabled' : ''}>Купить · ${ITEM_COST}</button>
-            <button data-a="bag">⛺ Лавка</button>
+            <div class="wd-pv-text"><small>${pvIsEco ? 'Чистая гора' : 'Примерка'}</small><b>🔒 ${pvName}</b></div>
+            ${pvIsEco
+              ? `<span class="wd-eco-tag">♻ ${Math.min(ECO_REQ, d.litter || 0)} / ${ECO_REQ} мусора</span>`
+              : `<button data-a="buy" class="primary" ${d.tokens < ITEM_COST ? 'disabled' : ''}>Купить · ${ITEM_COST}</button><button data-a="bag">⛺ Лавка</button>`}
             <button data-a="cancel" class="wd-x" aria-label="Снять">✕</button>
           </div>` : ''}
         <div class="wd-cats">${cats.map((x) => { const [o, n] = owned(x); return `<button data-cat="${x.id}" class="${x.id === c.id ? 'on' : ''} ${!isHumanChar(char) && x.id !== 'char' ? 'off' : ''}"><span class="ic">${x.icon}</span><span class="lb">${x.label}</span><span class="ct">${o}/${n}</span></button>`; }).join('')}</div>
         <div class="wd-head"><b>${c.icon} ${c.label}</b>${shutN && !clothesOff ? `<span>${owned(c)[0]} из ${owned(c)[1]} открыто</span><button class="wd-jump" data-a="jump" aria-label="К закрытым вещам">🔒 ${shutN} ↓</button>` : `<span>${options.length} ${options.length === 1 ? 'вариант' : options.length < 5 ? 'варианта' : 'вариантов'}</span>`}</div>
         ${clothesOff ? '<div class="wd-note">Одежда — для Арайлым и Касыма. Выбери персонажа во вкладке «Персонаж».</div>' : gridsHtml(options)}
-        ${pv && d.tokens < ITEM_COST ? `<div class="wd-hint">Ещё ${ITEM_COST - d.tokens} флажков — собирай их на тропе, или загляни в лавку шерпы за 25 (случайная вещь)</div>` : ''}
+        ${pv && pvIsEco ? `<div class="wd-hint">Собирай мусор «Чистая гора» на тропе: нужно ещё ${Math.max(0, ECO_REQ - (d.litter || 0))} (не продаётся за флажки)</div>` : pv && d.tokens < ITEM_COST ? `<div class="wd-hint">Ещё ${ITEM_COST - d.tokens} флажков — собирай их на тропе, или загляни в лавку шерпы за 25 (случайная вещь)</div>` : ''}
       </div>`;
     const sc = el.querySelector('.wd-scroll'); if (sc) sc.scrollTop = keepTop;
     const catsEl = el.querySelector('.wd-cats'); const onBtn = catsEl.querySelector('.on');
@@ -174,6 +177,7 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     if (b.dataset.a === 'cancel') { sfx?.('ui'); previewing = null; applyLook(); render(); faceFront(); return; }
     if (b.dataset.a === 'bag') { sfx?.('ui'); close(); onBag?.(); return; }
     if (b.dataset.a === 'buy' && previewing) {
+      if (previewing.id === ECO_ID) return;
       const d = save.get(); if (d.tokens < ITEM_COST) return;
       save.set({ tokens: d.tokens - ITEM_COST, unlocked: [...d.unlocked, previewing.id] });
       sfx?.('unlock');
