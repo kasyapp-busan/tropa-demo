@@ -100,10 +100,13 @@ export function rollCampCards(state, world, rand = Math.random) {
     return true;
   };
 
-  // Slot 1: Safety / Recovery (favor spare_rope if player already carries tea shield without rope)
-  const s1 = (state.shield > 0 && !state.rope)
-    ? CARD_BY_ID.get('spare_rope')
-    : pickOne(safetyPool);
+  // Slot 1: Safety / Recovery (favor campfire_rest in void-free segments; favor spare_rope only when voids lie ahead)
+  const hasVoid = world?.segmentHasVoid ? world.segmentHasVoid(state.lane || 0) : true;
+  const s1 = !hasVoid
+    ? CARD_BY_ID.get('campfire_rest')
+    : (state.shield > 0 && !state.rope)
+      ? CARD_BY_ID.get('spare_rope')
+      : pickOne(safetyPool);
   push(s1);
 
   // Slot 2: Automatic Tool / Companion (or second recovery card if at 3-twist cap)
