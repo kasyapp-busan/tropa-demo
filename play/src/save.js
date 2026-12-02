@@ -76,10 +76,19 @@ export const save = {
   get: () => data,
   profile: () => activeProfile,
   rival: () => (activeProfile === 'kasym' ? 'arailym' : 'kasym'),
+  hasChosenProfile() {
+    try {
+      const stored = localStorage.getItem(PROFILE_KEY);
+      if (VALID_PROFILES.includes(stored)) return true;
+      if (localStorage.getItem('tropa.v1') || localStorage.getItem('tropa.v1.kasym')) return true;
+    } catch { /* ignore */ }
+    return false;
+  },
   setProfile(p) {
-    if (!VALID_PROFILES.includes(p) || p === activeProfile) return activeProfile;
-    activeProfile = p;
+    if (!VALID_PROFILES.includes(p)) return activeProfile;
     try { localStorage.setItem(PROFILE_KEY, p); } catch { /* ignore */ }
+    if (p === activeProfile) return activeProfile;
+    activeProfile = p;
     data = loadProfile(activeProfile);
     return activeProfile;
   },

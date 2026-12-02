@@ -190,6 +190,12 @@ export function createShell({
       (d.badges?.length || 0) > 0 ? `<span>Значки <b>${d.badges.length}/${BADGES.length}</b></span>` : '',
     ].filter(Boolean).join('<i class="dot" aria-hidden="true"></i>');
 
+    const me = save.profile();
+    const profSwitch = `<div class="t-prof t-ui" role="radiogroup" aria-label="Кто играет">
+      <button type="button" data-prof="arailym" class="tp-btn${me === 'arailym' ? ' on' : ''}" role="radio" aria-checked="${me === 'arailym'}"><i class="tp-dot" style="background:#E87A9E"></i>Арайлым</button>
+      <button type="button" data-prof="kasym" class="tp-btn${me === 'kasym' ? ' on' : ''}" role="radio" aria-checked="${me === 'kasym'}"><i class="tp-dot" style="background:#5B8FD0"></i>Касым</button>
+    </div>`;
+
     root.innerHTML = `
       <div class="screen title ${isK2 ? 'is-k2' : ''}">
         <div class="t-fade top" aria-hidden="true"></div>
@@ -207,7 +213,10 @@ export function createShell({
           </div>
           <div class="mtn-lock-note t-ui" id="mtn-lock-note" aria-live="polite"></div>
           <div class="stats-inline t-ui">${stats}</div>
-          <div class="t-themes t-ui" role="radiogroup" aria-label="Тема оформления">${themeBtns}</div>
+          <div class="t-corner">
+            ${profSwitch}
+            <div class="t-themes t-ui" role="radiogroup" aria-label="Тема оформления">${themeBtns}</div>
+          </div>
         </header>
 
         <footer class="t-bottom">
@@ -245,6 +254,14 @@ export function createShell({
       </div>`;
     root.className = 'on';
     root.querySelector('.title').addEventListener('click', (e) => {
+      const pBtn = e.target.closest('button[data-prof]');
+      if (pBtn) {
+        e.stopPropagation();
+        const nextP = pBtn.dataset.prof;
+        if (nextP !== save.profile()) { sfx?.('ui'); onProfile?.(nextP); }
+        title();
+        return;
+      }
       const thBtn = e.target.closest('button[data-theme]');
       if (thBtn) {
         e.stopPropagation(); sfx?.('ui');
@@ -730,8 +747,41 @@ export function createShell({
     });
   }
 
+  // ---------- First-visit player chooser (one shared link for both players) ----------
+  function chooseProfile({ onChoose }) {
+    currentScreen = 'choose_profile';
+    const aThumb = getThumb?.('char', 'arailym') || '';
+    const kThumb = getThumb?.('char', 'kasym') || '';
+    root.innerHTML = `
+      <div class="screen camp-modal">
+        <div class="prof-sheet" role="dialog" aria-modal="true" aria-labelledby="ps-title">
+          <h2 id="ps-title">Кто сегодня в пути?</h2>
+          <p>У каждого свой прогресс, гардероб и подарки у палаток. Переключиться можно в любой момент в меню.</p>
+          <div class="prof-cards">
+            <button type="button" class="prof-card p-arailym" data-pick="arailym">
+              <span class="pc-ava">${aThumb ? `<img src="${aThumb}" alt="Арайлым">` : '🏔'}</span>
+              <b>Арайлым</b>
+            </button>
+            <button type="button" class="prof-card p-kasym" data-pick="kasym">
+              <span class="pc-ava">${kThumb ? `<img src="${kThumb}" alt="Касым">` : '⛰'}</span>
+              <b>Касым</b>
+            </button>
+          </div>
+        </div>
+      </div>`;
+    root.className = 'on';
+    root.querySelector('.camp-modal').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-pick]');
+      if (!b) return;
+      e.stopPropagation();
+      sfx?.('ui');
+      hide();
+      onChoose?.(b.dataset.pick);
+    });
+  }
+
   function hide() { root.className = ''; root.innerHTML = ''; currentScreen = null; }
   const visible = () => root.classList.contains('on');
   const screen = () => currentScreen;
-  return { title, results, tent, bag, settings, campChoice, campGift, hide, visible, screen, isUnlocked };
+  return { title, results, tent, bag, settings, campChoice, campGift, chooseProfile, hide, visible, screen, isUnlocked };
 }

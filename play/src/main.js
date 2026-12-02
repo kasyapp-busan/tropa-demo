@@ -413,7 +413,7 @@ async function boot() {
       audio.play('gift');
     },
   });
-  sync.syncNow({ force: true });
+  if (save.hasChosenProfile() || QA_MODE || params.get('me')) sync.syncNow({ force: true });
 
   const wardrobe = createWardrobe({
     renderer, assetBase: './assets/voxel/', wardrobe: player.wardrobe, isUnlocked: shell.isUnlocked,
@@ -499,7 +499,25 @@ async function boot() {
     save.set({ best: Math.max(d.best, 230), bestK2: Math.max(d.bestK2 || 0, 220) });
   }
   newRun();
-  if (SKIP_TITLE) startPlay(); else shell.title();
+  if (SKIP_TITLE) {
+    startPlay();
+  } else if (!QA_MODE && !params.get('screen') && !params.get('me') && !save.hasChosenProfile()) {
+    shell.chooseProfile({
+      onChoose: (p) => {
+        save.setProfile(p);
+        const d = save.get();
+        if (d.mountain === 'k2' && !isK2Unlocked(d)) save.set({ mountain: 'everest' }, { silent: true });
+        player.setOutfit(d.outfit);
+        player.setCharacter(d.character);
+        applyTheme(d.theme || 'alpine');
+        newRun({ ignoreUrlLane: true });
+        sync?.reloadProfile();
+        shell.title();
+      },
+    });
+  } else {
+    shell.title();
+  }
   // screenshot/debug hooks for shell screens
   const scr = params.get('screen');
   if (scr === 'results') {
