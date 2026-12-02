@@ -19,7 +19,7 @@ import { rollCampCards } from './campcards.js';
 import { createEggs } from './eggs.js';
 import { createWardrobe } from './wardrobe.js';
 import { createRouteCard } from './routecard.js';
-import { botAltitude, laneForAltitude, KASYM_BEST_LANE } from './personal.js';
+import { KASYM_BEST_LANE, MAP_COLORS, partnerColor } from './personal.js';
 
 const fmtAlt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const params = new URLSearchParams(location.search);
@@ -112,14 +112,11 @@ async function boot() {
     const d = save.get(); const list = [];
     const isK2 = world?.mountain === 'k2';
     const best = isK2 ? (d.bestK2 || 0) : (d.best || 0);
-    if (best > 4) list.push({ lane: best, label: 'Твой рекорд', color: '#C84664', side: -1 });
+    if (best > 4) list.push({ lane: best, label: 'Твой рекорд', color: MAP_COLORS.best, side: -1 });
     const rival = sync?.getRival();
     const rivalLane = rival ? (isK2 ? rival.bestK2 : rival.best) : (!isK2 ? KASYM_BEST_LANE : 0);
     if (rivalLane > 4) {
-      list.push({ lane: rivalLane, label: rival?.name || 'Касым', color: rival?.color || '#5B8FD0', side: 1 });
-    }
-    if (!isK2) {
-      const ba = botAltitude(); if (ba) list.push({ lane: laneForAltitude(ba), label: 'Экспедиция сегодня', color: '#F2C872', side: -1 });
+      list.push({ lane: rivalLane, label: rival?.name || 'Касым', color: partnerColor(rival?.id), side: 1 });
     }
     return list;
   };
@@ -344,15 +341,15 @@ async function boot() {
       const m = run.mountain || world.mountain;
       const d = save.get();
       const bestL = m === 'k2' ? (d.bestK2 || 0) : (d.best || 0);
-      const riv = sync?.getRival();
-      const rivLane = riv ? (m === 'k2' ? riv.bestK2 : riv.best) : (m === 'everest' ? KASYM_BEST_LANE : 0);
+      // the shell passes the partner it shows in the legend, so flag and chip always agree
+      const p = run.partner;
       routeCard.show(slot, {
         mountain: m,
         theme: activeTheme,
-        run: altitudeAt(run.maxLane, m),
-        best: altitudeAt(Math.max(bestL, run.maxLane), m),
-        rival: rivLane > 4 ? { alt: altitudeAt(rivLane, m), color: riv?.color || '#5B8FD0' } : null,
-        expedition: m === 'everest' ? botAltitude() : null,
+        run: run.statsOnly ? null : altitudeAt(run.maxLane, m),
+        best: altitudeAt(Math.max(bestL, run.maxLane || 0), m),
+        rival: p ? { alt: p.alt, color: p.color || partnerColor(p.id) } : null,
+        expedition: null,
       });
     },
     getRival: () => sync?.getRival(),
@@ -389,9 +386,11 @@ async function boot() {
       if (mode === 'title' && sim && !sim.state.started) moveTitleToBand(chosenStartBand());
       if (shell.screen() === 'title') shell.title();
       else if (shell.screen() === 'settings') shell.settings();
+      else if (shell.screen() === 'stats') shell.stats();
     },
     onRivalUpdate: (riv) => {
       if (shell.screen() === 'settings') shell.settings();
+      else if (shell.screen() === 'stats') shell.stats();
       if (world && sim && !sim.state.started) {
         const isK2 = world.mountain === 'k2';
         runRivalLane = riv ? (isK2 ? (riv.bestK2 || 0) : (riv.best || 0)) : runRivalLane;
@@ -523,10 +522,11 @@ async function boot() {
   if (scr === 'results') {
     mode = 'results';
     const m = world.mountain;
-    shell.results({ mountain: m, biome: world.biomeAt(231), maxLane: 231, cause: m === 'k2' ? 'hit:chute_boulder' : 'hit:yak', tokens: 7, litter: 2, newBest: true, summited: false, newBadges: m === 'k2' ? [BADGES[2], BADGES[7]] : [] });
+    shell.results({ mountain: m, biome: world.biomeAt(231), maxLane: 231, cause: m === 'k2' ? 'hit:chute_boulder' : 'hit:yak', tokens: 7, litter: 2, newBest: 231 > ((m === 'k2' ? save.get().bestK2 : save.get().best) || 0), summited: false, newBadges: m === 'k2' ? [BADGES[2], BADGES[7]] : [] });
   }
   if (scr === 'tent') shell.tent(params.get('cat') || 'outer');
   if (scr === 'settings') shell.settings();
+  if (scr === 'stats') shell.stats();
   if (params.get('egg')) setTimeout(() => { eggs.found(params.get('egg')); view.egg(params.get('egg')); }, 600);
   if (scr === 'bag') { save.set({ tokens: Math.max(save.get().tokens, 40) }); shell.bag(); }
   if (CAMP_CARD_DEMO) {
@@ -582,7 +582,7 @@ async function boot() {
       if (shell.screen() === 'camp_choice') { if (isEsc) { shell.hide(); sim.chooseCampCard(null); } return; }
       if (shell.screen() === 'camp_gift') { if (isEsc) { shell.hide(); closeCampGiftReturn(giftModalReturn); } return; }
       if (mode === 'play' && !shell.visible()) togglePause();
-      else if (isEsc && shell.visible() && ['bag', 'settings', 'gift'].includes(shell.screen())) shell.title();
+      else if (isEsc && shell.visible() && ['bag', 'settings', 'gift', 'stats'].includes(shell.screen())) shell.title();
     },
     onConfirm: () => {
       audio.unlock();

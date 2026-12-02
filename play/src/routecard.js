@@ -1,5 +1,5 @@
-// Results-card progress map: the voxel Everest with the South Col route. Walked part pink (this run) and gold
-// (best), flags for the record, Касым and today's expedition, a bobbing marker where this run ended.
+// Results-card progress map: the voxel Everest with the South Col route. Walked part crimson (this run) and gold
+// (best), flags for the record and the partner, a beacon where this run ended (gold on the record in Stats).
 // One small persistent canvas + renderer, moved into whichever card shows it; the loop runs only while visible.
 import * as THREE from '../vendor/three.module.min.js';
 import { createRouteMap } from './everest3d.js';

@@ -333,17 +333,21 @@ export function createView(scene, world, sim, opts = {}) {
       }
     }
 
-    // K2 vertical rockfall chutes (warning reticle + growing shadow + falling granite boulder)
+    // K2 vertical rockfall chutes (warning reticle + crater rubble + growing shadow + falling granite boulder)
     if (lane.type === 'chute' && lane.chutes) {
       view.extras.chutes = [];
       for (const ch of lane.chutes) {
-        const ringMat = new THREE.MeshBasicMaterial({ color: '#E87A4A', transparent: true, opacity: 0.25 });
+        const ringMat = new THREE.MeshBasicMaterial({ color: '#E87A4A', transparent: true, opacity: 0.36 });
         const ring = new THREE.Group();
         const r1 = new THREE.Mesh(sgeo(0.86, 0.02, 0.08), ringMat); r1.position.set(0, 0.015, -0.4);
         const r2 = new THREE.Mesh(sgeo(0.86, 0.02, 0.08), ringMat); r2.position.set(0, 0.015, 0.4);
         const r3 = new THREE.Mesh(sgeo(0.08, 0.02, 0.86), ringMat); r3.position.set(-0.4, 0.015, 0);
         const r4 = new THREE.Mesh(sgeo(0.08, 0.02, 0.86), ringMat); r4.position.set(0.4, 0.015, 0);
-        ring.add(r1, r2, r3, r4);
+        // Subtle impact scree pebbles so drop tiles read as rockfall chutes even between drops
+        const p1 = new THREE.Mesh(sgeo(0.14, 0.06, 0.12), smat('#555E75')); p1.position.set(-0.22, 0.03, -0.18);
+        const p2 = new THREE.Mesh(sgeo(0.11, 0.05, 0.13), smat('#3B4254')); p2.position.set(0.24, 0.025, 0.2);
+        const p3 = new THREE.Mesh(sgeo(0.10, 0.04, 0.10), smat('#6E7588')); p3.position.set(0.16, 0.02, -0.22);
+        ring.add(r1, r2, r3, r4, p1, p2, p3);
         ring.position.set(ch.col, 0, 0);
         g.add(ring);
         const shMat = new THREE.MeshBasicMaterial({ color: '#182744', transparent: true, opacity: 0 });
@@ -386,9 +390,18 @@ export function createView(scene, world, sim, opts = {}) {
     }
     if (lane.type === 'wind') {
       const streaks = [];
-      const streakMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0 }); view.extras.streakMat = streakMat;
-      for (let k = 0; k < 14; k++) { const s = new THREE.Mesh(sgeo(0.5, 0.03, 0.03), streakMat); s.position.set((k / 14) * 17 - 8.5, 0.2 + (k % 4) * 0.25, (k % 3 - 1) * 0.3); g.add(s); streaks.push(s); }
+      const streakMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.22 }); view.extras.streakMat = streakMat;
+      for (let k = 0; k < 14; k++) { const s = new THREE.Mesh(sgeo(0.55, 0.032, 0.032), streakMat); s.position.set((k / 14) * 17 - 8.5, 0.2 + (k % 4) * 0.25, (k % 3 - 1) * 0.3); g.add(s); streaks.push(s); }
       view.extras.streaks = streaks;
+      // Edge wind pennants fluttering in the gust direction so wind strips are unmistakably readable at a glance
+      const mkSock = (x) => {
+        const pole = new THREE.Group();
+        const p = new THREE.Mesh(sgeo(0.05, 0.95, 0.05), smat('#8C6A4A')); p.position.y = 0.475;
+        const cloth = new THREE.Mesh(sgeo(0.36, 0.14, 0.025), smat('#5B8FD0')); cloth.position.set(lane.dir * 0.19, 0.86, 0);
+        pole.add(p, cloth); pole.position.set(x, 0, -0.32); g.add(pole);
+        return cloth;
+      };
+      view.extras.windSocks = [mkSock(-COLS - 0.65), mkSock(COLS + 0.65)];
     }
 
     // ---- static scenery: everything that doesn't move goes into ONE merged mesh per lane ----
@@ -1052,7 +1065,7 @@ export function createView(scene, world, sim, opts = {}) {
               co.rock.rotation.z = st.progress * 4;
             }
           } else {
-            co.ringMat.color.set('#E87A4A'); co.ringMat.opacity = 0.16;
+            co.ringMat.color.set('#E87A4A'); co.ringMat.opacity = 0.34;
             co.shMat.opacity = 0;
             if (co.rock) co.rock.visible = false;
           }
@@ -1069,9 +1082,14 @@ export function createView(scene, world, sim, opts = {}) {
       if (lane.type === 'wind') {
         const w = windState(lane, t);
         for (const [i, st] of v.extras.streaks.entries()) {
-          if (i === 0) { const on = w.warning ? 0.35 : w.blowing ? 0.85 : 0; const sm = v.extras.streakMat; sm.opacity += (on - sm.opacity) * 0.2; }
-          st.position.x += w.dir * dt * (w.blowing ? 14 : 5) * (0.7 + (i % 3) * 0.2);
+          if (i === 0) { const on = w.blowing ? 0.90 : w.warning ? 0.52 : 0.22; const sm = v.extras.streakMat; sm.opacity += (on - sm.opacity) * 0.2; }
+          st.position.x += w.dir * dt * (w.blowing ? 14 : w.warning ? 7 : 3.2) * (0.7 + (i % 3) * 0.2);
           if (st.position.x > 9) st.position.x = -9; if (st.position.x < -9) st.position.x = 9;
+        }
+        if (v.extras.windSocks) {
+          const amp = w.blowing ? 0.55 : w.warning ? 0.32 : 0.14;
+          const freq = w.blowing ? 28 : w.warning ? 16 : 7;
+          for (const sock of v.extras.windSocks) sock.rotation.y = Math.sin(t * freq + v.n) * amp;
         }
       }
       if (v.extras.shine) v.extras.shine.position.x = Math.sin(t * 0.8 + v.n) * 0.6;

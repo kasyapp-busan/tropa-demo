@@ -17,6 +17,12 @@ export function botAltitude(date = new Date()) {
 }
 export const laneForAltitude = (alt) => Math.round((alt - BASE_ALT) / M_PER_LANE);
 
+// Route-map colours, shared by the 3D map, its legend chips and the Stats bars so they always match.
+// Now = crimson, record = gold, partner = violet (Арайлым) or sky blue (Касым).
+export const MAP_COLORS = { now: '#E04368', best: '#E8B23A' };
+const PARTNER_COLORS = { arailym: '#9B6BE8', kasym: '#4A90E2' };
+export const partnerColor = (id) => PARTNER_COLORS[id] || PARTNER_COLORS.kasym;
+
 export const GIFT_EVERY_MS = 4 * 60 * 60 * 1000;
 export const GIFT_TOKENS = 15;
 export const MORNING_TOKENS = 25;

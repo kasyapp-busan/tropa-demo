@@ -12,10 +12,10 @@ export const M_PER_LANE = (SUMMIT_ALT - BASE_ALT) / SUMMIT_LANE; // ≈ 5.8 m
 export const FLAG_6650_LANE = Math.round((6650 - BASE_ALT) / M_PER_LANE); // 222
 export const SUMMIT_OPEN = new Date(2026, 11, 31); // 31 Dec 2026 (local)
 
-export const K2_BASE_ALT = 5150;
+export const K2_BASE_ALT = 3600;
 export const K2_SUMMIT_ALT = 8611;
 export const K2_SUMMIT_LANE = 520;
-export const K2_M_PER_LANE = (K2_SUMMIT_ALT - K2_BASE_ALT) / K2_SUMMIT_LANE; // ≈ 6.65 m
+export const K2_M_PER_LANE = (K2_SUMMIT_ALT - K2_BASE_ALT) / K2_SUMMIT_LANE; // ≈ 9.64 m
 export const K2_O2_FROM = 400;
 export const K2_QUEUE_LANES = new Set([496, 498, 500]);
 const K2_QUEUE_GAPS = new Set([495, 497, 499, 501]);
@@ -54,16 +54,13 @@ export const CHECKPOINTS = [
 ];
 
 // K2 (Chogori — Abruzzi Spur): higher-difficulty mountain with randomized mid-biomes, events & varying camps.
+// Mid-route camps are injected dynamically at each rolled checkpointSpec (no phantom static camp bands).
 export const K2_BASE_BIOMES = [
   { id: 'k2_base', name: 'Базовый лагерь K2', from: -8, to: 36, sky: 'k2_day', ground: 'moraine' },
-  { id: 'abruzzi', name: 'Ребро Абруцци', from: 37, to: 115, sky: 'k2_day', ground: 'obsidian' },
-  { id: 'k2_camp', name: 'Лагерь I', from: 116, to: 119, sky: 'k2_day', ground: 'snow', camp: true },
-  { id: 'house_chimney', name: 'Дымоход Хауса', from: 120, to: 195, sky: 'dawn', ground: 'granite' },
-  { id: 'k2_camp', name: 'Лагерь II', from: 196, to: 199, sky: 'k2_day', ground: 'moraine', camp: true },
-  { id: 'black_pyramid', name: 'Чёрная пирамида', from: 200, to: 305, sky: 'ridge', ground: 'obsidian' },
-  { id: 'k2_camp', name: 'Лагерь III', from: 306, to: 309, sky: 'k2_dusk', ground: 'snow', camp: true },
-  { id: 'serac_field', name: 'Плечо K2', from: 310, to: 395, sky: 'k2_dusk', ground: 'blueice' },
-  { id: 'k2_camp', name: 'Лагерь IV · Плечо', from: 396, to: 400, sky: 'k2_dusk', ground: 'scree', camp: true },
+  { id: 'abruzzi', name: 'Ребро Абруцци', from: 37, to: 119, sky: 'k2_day', ground: 'obsidian' },
+  { id: 'house_chimney', name: 'Дымоход Хауса', from: 120, to: 199, sky: 'dawn', ground: 'granite' },
+  { id: 'black_pyramid', name: 'Чёрная пирамида', from: 200, to: 309, sky: 'ridge', ground: 'obsidian' },
+  { id: 'serac_field', name: 'Плечо K2', from: 310, to: 400, sky: 'k2_dusk', ground: 'blueice' },
   { id: 'bottleneck', name: 'Бутылочное горлышко', from: 401, to: 519, sky: 'night', ground: 'deepice' },
   { id: 'k2_summit', name: 'Вершина K2', from: 520, to: 560, sky: 'sunrise', ground: 'snow', camp: true },
 ];
@@ -159,18 +156,20 @@ const RECIPES = {
   lhotse: [['rope', 3], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1], ['slide', 1]],
   yellow_band: [['rope', 2], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
   death_zone: [['safe', 3], ['headlamps', 2], ['serac', 2], ['wind', 2], ['rope', 3]],
-  // K2 & randomized Karakoram biomes
-  k2_base: [['safe', 3], ['porters', 2], ['yaks', 2], ['stream', 2], ['chute', 2]],
-  abruzzi: [['rope', 3], ['chute', 3], ['falling_rock', 2], ['climbers', 2], ['safe_rock', 2], ['wind', 2]],
-  house_chimney: [['safe_rock', 3], ['chute', 3], ['crevasse', 2], ['climbers', 2], ['falling_rock', 2], ['rope', 2]],
-  black_pyramid: [['safe_rock', 3], ['chute', 3], ['wind', 3], ['falling_rock', 2], ['serac', 2], ['rope', 2]],
-  blue_glacier: [['safe_ice', 2], ['slide', 3], ['crevasse', 3], ['snowballs', 3], ['falling_ice', 2], ['serac', 1]],
-  karakoram_ridge: [['rope', 3], ['wind', 3], ['chute', 3], ['snowballs', 2], ['safe_rock', 2], ['climbers', 2]],
-  prayer_pass: [['safe', 3], ['yaks', 2], ['sherpas', 3], ['porters', 2], ['snowballs', 2], ['stream', 1]],
-  serac_field: [['safe_ice', 3], ['serac', 3], ['slide', 2], ['crevasse_wide', 3], ['snowballs', 2], ['falling_ice', 2]],
-  bottleneck: [['safe_ice', 2], ['chute', 3], ['serac', 3], ['wind', 3], ['headlamps', 2], ['rope', 3]],
+  // K2 & randomized Karakoram biomes (lively moving-enemy pacing; chutes/wind/seracs act as crisp accents)
+  k2_base: [['safe', 2], ['porters', 3], ['yaks', 3], ['stream', 2], ['snowballs', 2], ['chute', 1]],
+  abruzzi: [['rope', 2], ['falling_rock', 3], ['climbers', 3], ['snowballs', 2], ['safe_rock', 1], ['chute', 1], ['wind', 1]],
+  house_chimney: [['safe_rock', 2], ['climbers', 3], ['falling_rock', 3], ['crevasse', 2], ['snowballs', 2], ['chute', 1], ['rope', 1]],
+  black_pyramid: [['safe_rock', 1], ['falling_rock', 3], ['snowballs', 3], ['climbers', 2], ['wind', 2], ['chute', 1], ['serac', 1], ['rope', 1]],
+  blue_glacier: [['safe_ice', 1], ['slide', 2], ['crevasse', 3], ['snowballs', 3], ['falling_ice', 3], ['serac', 1]],
+  karakoram_ridge: [['rope', 1], ['falling_rock', 3], ['snowballs', 3], ['climbers', 3], ['wind', 2], ['chute', 1], ['safe_rock', 1]],
+  prayer_pass: [['safe', 2], ['yaks', 3], ['sherpas', 3], ['porters', 3], ['snowballs', 2], ['stream', 1]],
+  serac_field: [['safe_ice', 1], ['falling_ice', 3], ['snowballs', 3], ['crevasse_wide', 3], ['slide', 2], ['serac', 2]],
+  bottleneck: [['safe_ice', 1], ['headlamps', 3], ['falling_ice', 3], ['snowballs', 2], ['chute', 1], ['serac', 2], ['wind', 1], ['rope', 1]],
 };
 const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'snowballs', 'chute', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind', 'queue']);
+const MOVING_TYPES = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'snowballs', 'stream', 'crevasse', 'crevasse_wide', 'queue']);
+const PASSIVE_HAZARDS = new Set(['chute', 'wind', 'serac']);
 const CALM_SAFE = new Set(['safe', 'safe_ice', 'safe_rock', 'rope']);
 const PLATFORM = new Set(['stream', 'crevasse', 'crevasse_wide']);
 export const isPlatformLane = (t) => PLATFORM.has(t);
@@ -222,68 +221,85 @@ function buildK2Layout(baseSeed) {
     if (!overrides.some((o) => o.from < 200)) overrides.push({ ...r.pick(s0.choices), from: s0.from, to: s0.to });
     if (!overrides.some((o) => o.from >= 200)) overrides.push({ ...r.pick(s1.choices), from: s1.from, to: s1.to });
   }
-  function worldBiomeAt(lane) {
-    for (const o of overrides) if (lane >= o.from && lane <= o.to) return o;
-    return biomeAt(lane, 'k2');
-  }
-  // Varying checkpoints: roll variant + lane offset per altitude band
+  // Varying checkpoints: roll variant + lane offset per altitude band; each owns a 3-lane camp (no phantom bands)
   const checkpointSpecs = K2_CHECKPOINT_BANDS.map((b) => {
     const v = r.pick(b.variants);
     const at = Math.max(20, Math.min(K2_SUMMIT_LANE - 24, b.at + r.int(b.jitter[0], b.jitter[1])));
     return { band: b.band, at, name: v.name, style: v.style };
   });
-  const cpForced = new Set(checkpointSpecs.map((c) => c.at));
+  const cpForced = new Set();
+  const cpZone = new Map();
+  for (const c of checkpointSpecs) {
+    const baseB = biomeAt(c.at, 'k2');
+    const campBiome = { id: 'k2_camp', name: c.name, sky: baseB.sky, ground: c.band % 2 ? 'snow' : 'moraine', camp: true, band: c.band };
+    for (let k = 0; k < 3; k++) {
+      cpForced.add(c.at + k);
+      cpZone.set(c.at + k, campBiome);
+    }
+  }
+  function worldBiomeAt(lane) {
+    if (cpZone.has(lane)) return cpZone.get(lane);
+    for (const o of overrides) if (lane >= o.from && lane <= o.to) return o;
+    return biomeAt(lane, 'k2');
+  }
 
-  // Randomized events: 1–2 avalanche zones + 2 weather squall pockets + 3 supply caches
-  const av1 = r.int(78, 152);
-  const av2 = r.chance(0.75) ? r.int(242, 355) : -1;
+  // Live Route Forks: twice per K2 run the trail physically splits left vs right, cleanly between camps
+  const forks = [
+    {
+      idx: 0, lane: 130, len: 50, chosen: null,
+      left:  { id: 'blue_glacier', name: 'Синий ледник', sky: 'glacier', ground: 'deepice', tag: '← Синий ледник · ×2 флажки', flagBonus: 2 },
+      right: { id: 'karakoram_ridge', name: 'Нож Каракорума', sky: 'ridge', ground: 'obsidian', tag: 'Нож Каракорума · без трещин →', flagBonus: 1 },
+    },
+    {
+      idx: 1, lane: 242, len: 46, chosen: null,
+      left:  { id: 'serac_field', name: 'Лабиринт сераков', sky: 'glacier', ground: 'ice', tag: '← Сераки · снаряжение', flagBonus: 1, bonusGear: true },
+      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'Алый перевал · ×2 флажки →', flagBonus: 2 },
+    },
+  ];
+  const forkLanes = new Set(forks.map((f) => f.lane));
+  const avoidSpecial = (ln) => {
+    let x = ln;
+    while (cpForced.has(x) || forkLanes.has(x) || cpForced.has(x + 1)) x++;
+    return x;
+  };
+
+  // Randomized events: 1–2 avalanche zones + 2 weather squall pockets + 3 supply caches (never colliding with camps/forks)
+  const av1 = avoidSpecial(r.int(72, 102));
+  const av2 = r.chance(0.75) ? avoidSpecial(r.int(215, 280)) : -1;
   const avalancheLanes = av2 > 0 ? [av1, av2] : [av1];
   const st1From = r.int(140, 235), st2From = r.int(330, 425);
   const storms = [
     { from: st1From, to: st1From + r.int(26, 38), phase: r.range(0, WEATHER_PERIOD) },
     { from: st2From, to: st2From + r.int(28, 42), phase: r.range(0, WEATHER_PERIOD) },
   ];
-  const cacheLanes = new Set([r.int(50, 108), r.int(170, 270), r.int(315, 390)]);
+  const cacheLanes = new Set([avoidSpecial(r.int(50, 102)), avoidSpecial(r.int(160, 230)), avoidSpecial(r.int(320, 380))]);
 
-  // Per-run enemy & lane recipe perturbation
+  // Per-run enemy & lane recipe perturbation (boost active movers, never flood passive empty strips)
   const recipes = {};
   const extraPools = {
     k2_base: ['snowballs', 'sherpas'],
-    abruzzi: ['snowballs', 'serac'],
-    house_chimney: ['wind', 'snowballs'],
+    abruzzi: ['snowballs', 'falling_ice'],
+    house_chimney: ['snowballs', 'sherpas'],
     black_pyramid: ['snowballs', 'crevasse'],
-    blue_glacier: ['wind', 'chute'],
-    karakoram_ridge: ['serac', 'falling_rock'],
-    prayer_pass: ['chute', 'wind'],
-    serac_field: ['chute', 'wind'],
-    bottleneck: ['snowballs', 'slide'],
+    blue_glacier: ['falling_rock', 'climbers'],
+    karakoram_ridge: ['falling_ice', 'sherpas'],
+    prayer_pass: ['climbers', 'falling_rock'],
+    serac_field: ['climbers', 'falling_rock'],
+    bottleneck: ['snowballs', 'falling_rock'],
   };
   for (const [id, list] of Object.entries(RECIPES)) {
-    const mod = list.map(([t, w]) => [t, Math.max(1, Math.round(w * r.range(0.55, 1.85)))]);
-    if (extraPools[id] && r.chance(0.65)) mod.push([r.pick(extraPools[id]), r.int(1, 3)]);
+    const mod = list.map(([t, w]) => [t, Math.max(1, Math.round(w * r.range(0.65, 1.55)))]);
+    if (extraPools[id] && r.chance(0.65)) mod.push([r.pick(extraPools[id]), r.int(1, 2)]);
     recipes[id] = mod;
   }
   const speedMul = r.range(0.95, 1.08);
-  // Live Route Forks: twice per K2 run the trail physically splits left vs right; stepping left/right reshapes the next 58 lanes!
-  const forks = [
-    {
-      idx: 0, lane: 130, len: 56, chosen: null,
-      left:  { id: 'blue_glacier', name: 'Синий ледник', sky: 'glacier', ground: 'deepice', tag: '← Синий ледник · ×2 флажки', flagBonus: 2 },
-      right: { id: 'karakoram_ridge', name: 'Нож Каракорума', sky: 'ridge', ground: 'obsidian', tag: 'Нож Каракорума · без трещин →', flagBonus: 1 },
-    },
-    {
-      idx: 1, lane: 258, len: 56, chosen: null,
-      left:  { id: 'serac_field', name: 'Лабиринт сераков', sky: 'glacier', ground: 'ice', tag: '← Сераки · снаряжение', flagBonus: 1, bonusGear: true },
-      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'Алый перевал · ×2 флажки →', flagBonus: 2 },
-    },
-  ];
   // Tasteful high-altitude memorials / resting silhouettes (non-scary voxel landmarks off the playable edge)
   const landmarks = new Map([
     [342, 'memorial_cairn'],
     [426, 'resting_climber'],
     [474, 'memorial_cairn'],
   ]);
-  return { worldBiomeAt, overrides, checkpointSpecs, cpForced, avalancheLanes, storms, cacheLanes, recipes, speedMul, forks, landmarks };
+  return { worldBiomeAt, overrides, checkpointSpecs, cpForced, cpZone, avalancheLanes, storms, cacheLanes, recipes, speedMul, forks, landmarks };
 }
 
 // ---------- lane generation ----------
@@ -358,8 +374,16 @@ export function createWorld(seed, opts = {}) {
     const safeMul = Math.max(0.06, (1 - altFrac) * (1 - altFrac));
     const scaledRecipe = safeMul < 0.99 ? recipe.map(([t, w, p]) => [t, CALM_SAFE.has(t) ? w * safeMul : w, p]) : recipe;
     let [type] = weightedPick(rng, scaledRecipe);
-    // Runs of the same moving type read like real traffic ("roads").
-    if (DEADLY.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
+    // Runs of the same moving type read like real traffic ("roads"); never chain passive empty-looking hazards (chute/wind/serac).
+    if (MOVING_TYPES.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
+    // K2 anti-empty-strip pacing: never place passive hazards back-to-back, and guarantee a moving-enemy lane after 2 non-mover rows.
+    if (isK2) {
+      const movingChoices = recipe.filter(([t]) => MOVING_TYPES.has(t));
+      const pickMover = () => (movingChoices.length ? weightedPick(rng, movingChoices)[0] : 'falling_rock');
+      if (PASSIVE_HAZARDS.has(type) && PASSIVE_HAZARDS.has(prev1)) type = pickMover();
+      const prevNoMover = !MOVING_TYPES.has(prev1) && prev1 !== 'camp' && !MOVING_TYPES.has(prev2) && prev2 !== 'camp';
+      if (prevNoMover && !MOVING_TYPES.has(type) && type !== 'slide') type = pickMover();
+    }
     // ice fields: always 2–3 glassy rows in a row (never leave a 1-row orphan right before a forced lane like 6 650 m or a camp)
     const nextForced = worldBiomeAt(lane + 1).camp || (!isK2 && (lane + 1 === FLAG_6650_LANE || lane + 1 === BALCONY_LANE)) || (!summitOpen && lane + 1 > GATE_LANE)
       || avalancheLanes.includes(lane + 1) || queueLanes.has(lane + 1) || queueGaps.has(lane + 1)
@@ -572,6 +596,16 @@ export function createWorld(seed, opts = {}) {
           lane.obstacles.set(c, kind);
         }
       }
+      // On K2, never leave a non-start calm/camp strip completely bare (guarantee at least 2 props off the path)
+      if (isK2 && n > 2 && type !== 'slide' && lane.obstacles.size < 2) {
+        const cands = [];
+        for (let c = -COLS; c <= COLS; c++) if (c !== path && !lane.obstacles.has(c)) cands.push(c);
+        while (lane.obstacles.size < 2 && cands.length) {
+          const col = cands.splice(rng.int(0, cands.length - 1), 1)[0];
+          const kind = rng.pick(staticKinds);
+          if (kind !== 'tent_mess') lane.obstacles.set(col, kind);
+        }
+      }
     }
     // K2 tactical wind shelter: place 2 granite rocks on wind lanes so standing leeward blocks gusts
     if (isK2 && type === 'wind' && n > 3) {
@@ -613,8 +647,8 @@ export function createWorld(seed, opts = {}) {
       lane.campName = campMeta.name;
       lane.campEntry = true;
       applyCampGift(lane, campMeta);
-    } else if (!isK2 && biome.camp) {
-      const bandIdx = { camp1: 1, camp2: 2, camp3: 3, south_col: 4 }[biome.id];
+    } else if (biome.camp) {
+      const bandIdx = isK2 ? biome.band : { camp1: 1, camp2: 2, camp3: 3, south_col: 4 }[biome.id];
       if (bandIdx) {
         const cm = camps[bandIdx - 1];
         if (cm) { lane.campBand = cm.band; lane.campKey = cm.key; lane.campName = cm.name; }
@@ -684,7 +718,7 @@ export function createWorld(seed, opts = {}) {
   let signs = null;
   if (isK2) {
     signs = new Map([
-      [1, { text: 'K2 BASE CAMP · 5 150 м', side: 1, color: '#182744', big: true }],
+      [1, { text: 'K2 · 3 600 м', side: 1, color: '#182744', big: true }],
       [37, { text: 'Ребро Абруцци', side: -1, color: '#5E6690' }],
       [120, { text: 'Дымоход Хауса', side: 1, color: '#5E6690' }],
       [200, { text: 'Чёрная пирамида', side: -1, color: '#3B4254' }],

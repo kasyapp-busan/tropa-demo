@@ -147,13 +147,13 @@ export const ROUTE = [
 ];
 
 export const K2_ROUTE = [
-  { alt: 5150, u: 0.46, v: 0.94, name: 'Базовый лагерь K2' },
-  { alt: 5650, u: 0.66, v: 0.80 },
-  { alt: 6070, u: 0.72, v: 0.72, name: 'Лагерь I', camp: true },
-  { alt: 6600, u: 0.69, v: 0.62, name: 'Лагерь II', camp: true },
-  { alt: 7280, u: 0.64, v: 0.53, name: 'Лагерь III', camp: true },
-  { alt: 7800, u: 0.59, v: 0.47, name: 'Лагерь IV', camp: true },
-  { alt: 8250, u: 0.54, v: 0.42 },
+  { alt: 3600, u: 0.46, v: 0.94, name: 'Базовый лагерь K2' },
+  { alt: 4200, u: 0.66, v: 0.80 },
+  { alt: 4720, u: 0.72, v: 0.72, name: 'Лагерь I', camp: true },
+  { alt: 5490, u: 0.69, v: 0.62, name: 'Лагерь II', camp: true },
+  { alt: 6550, u: 0.64, v: 0.53, name: 'Лагерь III', camp: true },
+  { alt: 7420, u: 0.59, v: 0.47, name: 'Лагерь IV', camp: true },
+  { alt: 8050, u: 0.54, v: 0.42 },
   { alt: 8611, u: 0.50, v: 0.38, name: 'Вершина K2' },
 ];
 
@@ -753,16 +753,42 @@ export function createRouteMap() {
   const markers = new Map();
   let plume = null, currentMountain = null, lanternSprites = [], climberAgents = [];
 
-  // "you are here": glowing vertical beacon + bobbing rose diamond
+  // "you are here" beacon: a light beam rising from the trail, a white stem, a big faceted gem with a white rim
+  // and halo floating above the flags, plus pulse rings spreading on the trail. Crimson for a run, gold on Stats.
+  const MARK_NOW = '#E04368', MARK_BEST = '#E8B23A';
+  const GEM_Y = 10.5;
   const you = new THREE.Group();
-  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(2.15), new THREE.MeshLambertMaterial({ color: '#E8578A', emissive: '#9B1D4A' }));
-  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.38, 5.2, 0.38), new THREE.MeshBasicMaterial({ color: '#FFFBF5' }));
-  stem.position.y = -2.9;
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softParticleTex(), color: '#FF8AB8', transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false }));
-  halo.scale.set(9, 9, 1);
-  you.add(gem, stem, halo);
+  const beamMat = new THREE.MeshBasicMaterial({ color: MARK_NOW, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.35, GEM_Y + 6, 14, 1, true), beamMat);
+  beam.position.y = (GEM_Y + 6) / 2;
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.34, GEM_Y - 2.4, 0.34), new THREE.MeshBasicMaterial({ color: '#FFFFFF' }));
+  stem.position.y = (GEM_Y - 2.4) / 2;
+  const gemMat = new THREE.MeshLambertMaterial({ color: MARK_NOW, emissive: MARK_NOW, emissiveIntensity: 0.6 });
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(2.7), gemMat);
+  gem.scale.set(1, 1.3, 1);
+  gem.position.y = GEM_Y;
+  const rimGem = new THREE.Mesh(new THREE.OctahedronGeometry(3.15), new THREE.MeshBasicMaterial({ color: '#FFFFFF', side: THREE.BackSide }));
+  gem.add(rimGem);
+  const haloMat = new THREE.SpriteMaterial({ map: softParticleTex(), color: MARK_NOW, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
+  const halo = new THREE.Sprite(haloMat);
+  halo.scale.set(13, 13, 1); halo.position.y = GEM_Y; halo.renderOrder = 4;
+  const ringGeo = new THREE.RingGeometry(1.3, 1.95, 40).rotateX(-Math.PI / 2);
+  const rings = [0, 0.5].map((phase) => {
+    const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: MARK_NOW, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, side: THREE.DoubleSide }));
+    r.position.y = 0.35; r.renderOrder = 5; r.userData.phase = phase;
+    return r;
+  });
+  const dot = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.5, 20), new THREE.MeshBasicMaterial({ color: '#FFFFFF' }));
+  dot.position.y = 0.2;
+  you.add(beam, stem, gem, halo, dot, ...rings);
   root.add(you);
   let youBase = new THREE.Vector3();
+  function tintBeacon(color, dark) {
+    gemMat.color.set(color); gemMat.emissive.set(color).multiplyScalar(0.55);
+    haloMat.opacity = dark ? 0.6 : 0.38; // additive glow washes out on a light sky
+    beamMat.color.set(color); haloMat.color.set(color);
+    for (const r of rings) r.material.color.set(color);
+  }
 
   function clearGroup(grp) {
     while (grp.children.length) {
@@ -789,8 +815,9 @@ export function createRouteMap() {
   function setMarker(id, alt, color, mountain, h = 6.2) {
     let mk = markers.get(id);
     if (alt == null) { if (mk) mk.visible = false; return; }
-    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.28); markers.set(id, mk); root.add(mk); }
-    else if (mk.userData?.cloth?.material) mk.userData.cloth.material.color.set(color);
+    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.34); markers.set(id, mk); root.add(mk); }
+    const cm = mk.userData?.cloth?.material;
+    if (cm) { cm.color.set(color); cm.emissive?.set(color); cm.emissiveIntensity = 0.35; }
     const [u, v] = routeUV(alt, mountain);
     mk.position.copy(surfacePoint(u, v, 0.7, mountain));
     mk.visible = true;
@@ -887,13 +914,15 @@ export function createRouteMap() {
     }
   }
 
-  function set({ mountain = 'everest', theme = 'alpine', run, best, rival, kasym, expedition }) {
+  function set({ mountain = 'everest', theme = 'alpine', run, best, rival, kasym }) {
     if (currentMountain !== mountain) rebuildMountain(mountain);
     applyTheme(theme);
     clearGroup(trailGrp);
     const route = mountain === 'k2' ? K2_ROUTE : ROUTE;
     const minAlt = route[0].alt, maxAlt = route[route.length - 1].alt;
-    const clampedRun = Math.max(minAlt, Math.min(maxAlt, run));
+    // run == null: stats view (no current run), the bobbing marker sits on the personal best and no pink ribbon is drawn
+    const statsOnly = run == null;
+    const clampedRun = statsOnly ? Math.max(minAlt, Math.min(maxAlt, best || minAlt)) : Math.max(minAlt, Math.min(maxAlt, run));
     const clampedBest = Math.max(clampedRun, Math.min(maxAlt, best || clampedRun));
 
     const dark = theme === 'after_dark' || theme === 'aurora';
@@ -903,22 +932,23 @@ export function createRouteMap() {
     if (fullBase) trailGrp.add(fullBase);
 
     if (clampedBest > minAlt + 25) {
-      const bestRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedBest, 2.25, 72), 0.66, '#F2C872');
+      const bestRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedBest, 2.25, 72), 0.66, MARK_BEST);
       if (bestRibbon) trailGrp.add(bestRibbon);
     }
-    if (clampedRun > minAlt + 20) {
-      const runRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedRun, 2.45, 64), 0.78, '#E8578A');
+    if (!statsOnly && clampedRun > minAlt + 20) {
+      const runRibbon = makeRibbon(samplePoints(mountain, minAlt, clampedRun, 2.45, 64), 0.78, MARK_NOW);
       if (runRibbon) trailGrp.add(runRibbon);
     }
 
-    setMarker('best', clampedBest > minAlt + 20 ? clampedBest : null, '#C84664', mountain, 6.2);
+    // on Stats the gold beacon itself marks the record, so the record flag steps aside
+    setMarker('best', !statsOnly && clampedBest > minAlt + 20 ? clampedBest : null, MARK_BEST, mountain, 6.2);
     const rivAlt = rival ? rival.alt : (mountain === 'everest' ? kasym : null);
-    const rivCol = rival?.color || '#5B8FD0';
+    const rivCol = rival?.color || '#4A90E2';
     setMarker('rival', rivAlt != null ? Math.max(minAlt, Math.min(maxAlt, rivAlt)) : null, rivCol, mountain, 5.5);
-    setMarker('exp', mountain === 'everest' ? expedition : null, '#F2C872', mountain, 6.6);
 
+    tintBeacon(statsOnly ? MARK_BEST : MARK_NOW, dark);
     const [u, v] = routeUV(clampedRun, mountain);
-    youBase = surfacePoint(u, v, 5.0, mountain);
+    youBase = surfacePoint(u, v, 2.3, mountain);
     you.position.copy(youBase);
   }
 
@@ -937,8 +967,18 @@ export function createRouteMap() {
     const dist = 132;
     camera.position.set(Math.sin(a) * dist, elev, Math.cos(a) * dist);
     camera.lookAt(2, 20, 0);
-    you.position.y = youBase.y + Math.sin(t * 3.2) * 0.8;
-    gem.rotation.y = t * 1.8;
+    // beacon: gem bobs and spins, halo breathes, rings spread out along the trail and fade
+    gem.position.y = GEM_Y + Math.sin(t * 3.2) * 0.7;
+    halo.position.y = gem.position.y;
+    gem.rotation.y = t * 1.6;
+    const breathe = 1 + 0.14 * Math.sin(t * 3.2);
+    halo.scale.set(13 * breathe, 13 * breathe, 1);
+    beamMat.opacity = 0.26 + 0.1 * Math.sin(t * 3.2);
+    for (const r of rings) {
+      const k = ((t * 0.62) + r.userData.phase) % 1;
+      r.scale.setScalar(1 + k * 3.2);
+      r.material.opacity = 0.9 * (1 - k);
+    }
     for (const mk of markers.values()) mk.userData.cloth.rotation.y = Math.sin(t * 3 + mk.position.x) * 0.3;
     // Twinkling warm camp lanterns
     for (const l of lanternSprites) {

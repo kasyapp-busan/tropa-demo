@@ -4,12 +4,17 @@ import { EGGS, EGG_REWARD } from './eggs.js';
 import { altitudeAt, biomeAt } from './world.js';
 import { factFor, deathLine } from './facts.js';
 import { save } from './save.js';
-import { botAltitude, GIFT_EVERY_MS, GIFT_TOKENS, MORNING_TOKENS, BAG_COST, todayStr } from './personal.js';
+import { GIFT_EVERY_MS, GIFT_TOKENS, MORNING_TOKENS, BAG_COST, todayStr, KASYM_BEST_LANE, MAP_COLORS, partnerColor } from './personal.js';
 import { giftNotePresets } from './campcards.js';
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rivalGenitive = (id) => (id === 'kasym' ? 'Касыма' : 'Арайлым');
+const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
+// legend chip under the 3D map: coloured pin + name + altitude
+const legendChip = (color, name, alt) => `<span class="lg-chip" style="--c:${color}"><i aria-hidden="true"></i>${esc(name)}<b>${fmt(alt)}&nbsp;м</b></span>`;
+// five-colour prayer-flag token, drawn small for the run rewards
+const FLAG_TOKEN = '<svg class="loot-ic" viewBox="0 0 15 12" aria-hidden="true"><path d="M0 1h15" stroke="#8C6A4A" stroke-width="1.2"/><rect x=".5" y="2" width="2.4" height="6" fill="#4A7FC8"/><rect x="3.4" y="2" width="2.4" height="6" fill="#F4F1EA" stroke="#D8CFC0" stroke-width=".5"/><rect x="6.3" y="2" width="2.4" height="6" fill="#D4574E"/><rect x="9.2" y="2" width="2.4" height="6" fill="#6BA368"/><rect x="12.1" y="2" width="2.4" height="6" fill="#E9C24F"/></svg>';
 const isDesktop = () => window.innerWidth >= 820 && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
 export const THEMES = [
@@ -26,6 +31,8 @@ const THEME_ICONS = {
   alpenglow: '<svg class="th-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.4 13.4a5.6 5.6 0 0 1 11.2 0z" fill="currentColor"/><path d="M1.8 16.4h16.4M10 2.6v2.2M3.9 6.3l1.5 1.5M16.1 6.3l-1.5 1.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>',
   aurora: '<svg class="th-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M1.8 11.6c2.6-5.2 5.4 1.6 8-2.8s5.6-3.6 8.4-1.8M1.8 16c2.6-4 5.4 1.2 8-2.2s5.6-2.8 8.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="5" cy="4" r="1.1" fill="currentColor"/><circle cx="14.6" cy="2.8" r=".9" fill="currentColor"/></svg>',
 };
+const CUP_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.4h10v4.4a5 5 0 0 1-10 0z" fill="currentColor"/><path d="M5.2 4.2H2.7v1.5a3.3 3.3 0 0 0 3.1 3.3M14.8 4.2h2.5v1.5a3.3 3.3 0 0 1-3.1 3.3" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/><path d="M8.5 11.3h3v3.2h-3zM5.8 15.2h8.4v2.4H5.8z" fill="currentColor"/></svg>';
+const BARS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="8.5" width="3.2" height="6" rx="1" fill="currentColor"/><rect x="6.4" y="5" width="3.2" height="9.5" rx="1" fill="currentColor"/><rect x="11.3" y="1.5" width="3.2" height="13" rx="1" fill="currentColor"/></svg>';
 const MTN_ICONS = {
   everest: '<svg class="mtn-ic" viewBox="0 0 40 24" aria-hidden="true"><path class="rk" d="M0 24v-4h4v-4h4v-2h4v-4h4V6h4V3h4v4h3v4h4v3h4v4h5v6z"/><path class="sn" d="M16 10V6h4V3h4v4h3v4h-3V9h-4v3h-2v-2z"/></svg>',
   k2: '<svg class="mtn-ic" viewBox="0 0 40 24" aria-hidden="true"><path class="rk" d="M4 24v-3h4v-4h4v-4h3V9h3V4h2V1h2v3h2v5h3v4h3v4h3v4h3v3z"/><path class="sn" d="M15 13V9h3V4h2V1h2v3h2v5h3v4h-3v-2h-3v3h-3v-2z"/></svg>',
@@ -145,7 +152,6 @@ export function createShell({
     const m = d.mountain === 'k2' && k2Open ? 'k2' : 'everest';
     const isK2 = m === 'k2';
     const bestLane = isK2 ? (d.bestK2 || 0) : (d.best || 0);
-    const bot = !isK2 ? botAltitude() : null;
     const g = giftReady();
     const desk = isDesktop();
     const info = getMenuInfo?.() || { cps: [], forecast: '' };
@@ -183,12 +189,13 @@ export function createShell({
         <span class="k2-axe">⛏ ${desk ? '<kbd>Shift</kbd>/<kbd>E</kbd>' : 'кнопка'} — ледоруб</span>
       </div>` : '';
 
-    const stats = [
-      `<span class="st-route">${isK2 ? 'Ребро Абруцци' : 'Южное седло'}</span>`,
-      `<span>Рекорд <b>${fmt(altitudeAt(bestLane, m))} м</b></span>`,
-      bot ? `<span>Экспедиция <b>${fmt(bot)} м</b></span>` : '',
-      (d.badges?.length || 0) > 0 ? `<span>Значки <b>${d.badges.length}/${BADGES.length}</b></span>` : '',
-    ].filter(Boolean).join('<i class="dot" aria-hidden="true"></i>');
+    // one crisp record pill; the full journal (map, partner, badges) lives in the Stats modal
+    const bestAlt = fmt(altitudeAt(bestLane, m));
+    const recPill = `<button type="button" data-a="stats" class="rec-pill t-ui" aria-label="Рекорд ${bestAlt} м · открыть статистику" title="Рекорды, связка и значки">
+        <span class="rec-cup" aria-hidden="true">${CUP_ICON}</span>
+        <span class="rec-num">${bestAlt}<small>м</small></span>
+        <span class="rec-more">${BARS_ICON}<span class="rec-lb">Статистика</span></span>
+      </button>`;
 
     const me = save.profile();
     const profSwitch = `<div class="t-prof t-ui" role="radiogroup" aria-label="Кто играет">
@@ -212,7 +219,7 @@ export function createShell({
             </button>
           </div>
           <div class="mtn-lock-note t-ui" id="mtn-lock-note" aria-live="polite"></div>
-          <div class="stats-inline t-ui">${stats}</div>
+          ${recPill}
           <div class="t-corner">
             ${profSwitch}
             <div class="t-themes t-ui" role="radiogroup" aria-label="Тема оформления">${themeBtns}</div>
@@ -326,6 +333,7 @@ export function createShell({
         if (a === 'bag') bag();
         if (a === 'gift') gift();
         if (a === 'settings') settings();
+        if (a === 'stats') stats(m);
         if (a === 'mode') { save.set({ mode: save.get().mode === 'daily' ? 'free' : 'daily' }); onMountain?.(m); title(); }
         return;
       }
@@ -345,8 +353,6 @@ export function createShell({
     const isBest = run.newBest;
     const biome = run.biome || biomeAt(run.maxLane, m);
     const desk = isDesktop();
-    const newBadgesHtml = run.newBadges?.length
-      ? `<div class="new-badges">${run.newBadges.map((b) => `<span title="${b.sub || ''}"><i aria-hidden="true">🏅</i>${b.name}</span>`).join('')}</div>` : '';
     const stamps = [
       isBest ? '<div class="stamp">Новый рекорд!</div>' : '',
       run.unlockedK2 ? '<div class="stamp summit">K2 открыта!</div>' : '',
@@ -360,9 +366,16 @@ export function createShell({
     const againLabel = resultsBand > 0
       ? `Ещё раз · ${chosenCp.shortName || chosenCp.name}`
       : (isK2 ? 'Новый забег на K2' : 'Ещё раз');
-    const rival = getRival?.();
-    const rivalLane = rival ? (isK2 ? rival.bestK2 : rival.best) : 0;
-    const showRival = !!(rival && rivalLane > 4);
+    const partner = mapPartner(m);
+    const bestAlt = altitudeAt(Math.max(bestLane, run.maxLane), m);
+    const toBest = bestAlt - alt;
+    // one fact per run, even if the card re-renders (gift modal, partner sync)
+    const fact = run.fact || (run.fact = factFor(biome.id, run.maxLane));
+    const loot = [
+      run.tokens ? `<span class="loot-it">${FLAG_TOKEN}<b>+${run.tokens}</b>${plural(run.tokens, 'флажок', 'флажка', 'флажков')}</span>` : '',
+      run.litter ? `<span class="loot-it"><i class="loot-em" aria-hidden="true">🌿</i><b>+${run.litter}</b>чистая гора</span>` : '',
+      ...(run.newBadges || []).map((b) => `<span class="loot-it badge" title="${esc(b.sub || '')}"><i class="loot-em" aria-hidden="true">🏅</i>${esc(b.name)}</span>`),
+    ].filter(Boolean).join('');
     root.innerHTML = `
       <div class="screen results ${isK2 ? 'is-k2' : ''}">
         <div class="card results-card">
@@ -372,30 +385,27 @@ export function createShell({
               <div class="route-slot"></div>
               <div class="route-bar">
                 <div class="route-legend">
-                  <span><i style="background:#E8578A"></i>Сейчас</span>
-                  <span><i style="background:#F2C872"></i>Рекорд</span>
-                  ${showRival ? `<span><i style="background:${rival.color}"></i>${rival.name}</span>` : ''}
-                  ${!isK2 && botAltitude() ? '<span><i style="background:#E9C24F"></i>Экспедиция</span>' : ''}
+                  ${legendChip(MAP_COLORS.now, 'Сейчас', alt)}
+                  ${isBest ? '' : legendChip(MAP_COLORS.best, 'Рекорд', bestAlt)}
+                  ${partner ? legendChip(partner.color, partner.name, partner.alt) : ''}
                 </div>
                 <span class="route-drag-hint">${desk ? '↻ Потяни мышкой, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span>
               </div>
             </div>
           </div>
           <div class="results-info-col">
-            <div class="card-top">
-              <div class="journal-label">Журнал экспедиции</div>
-              ${stamps ? `<div class="stamps">${stamps}</div>` : ''}
-            </div>
+            ${stamps ? `<div class="stamps">${stamps}</div>` : ''}
             <div class="cause">${deathLine(run.cause)}</div>
             <div class="card-alt">${fmt(alt)}<small>м</small></div>
-            <div class="card-place"><i aria-hidden="true">📍</i>${isK2 ? 'K2 · ' : ''}${biome.name}</div>
-            ${newBadgesHtml}
-            <div class="card-rows">
-              <div class="card-row"><span>Рекорд · ${isK2 ? 'K2' : 'Эверест'}</span><b>${fmt(altitudeAt(bestLane, m))} м</b></div>
-              <div class="card-row"><span>Флажки</span><b>+${run.tokens}</b></div>
-              ${run.litter ? `<div class="card-row"><span>Чистая гора</span><b>+${run.litter}</b></div>` : ''}
+            <div class="alt-sub">
+              <span class="place-pill"><i aria-hidden="true"></i>${isK2 ? 'K2 · ' : ''}${esc(biome.name)}</span>
+              ${!isBest && toBest > 0 ? `<span class="to-best">до рекорда <b>${fmt(toBest)}&nbsp;м</b></span>` : ''}
             </div>
-            <div class="fact"><span class="fact-lb">Заметка с тропы</span>${factFor(biome.id, run.maxLane)}</div>
+            ${loot ? `<div class="loot">${loot}</div>` : ''}
+            <div class="fact-note">
+              <span class="fn-stamp" aria-hidden="true">${MTN_ICONS[isK2 ? 'k2' : 'everest']}</span>
+              <p>${esc(fact)}</p>
+            </div>
             <div class="results-buttons">
               <button type="button" data-a="again" class="primary again-btn">${againLabel}${desk ? ' <kbd>R</kbd>' : ''}</button>
               ${run.unlockedK2 ? '<button type="button" data-a="go-k2" class="primary">🏔 Попробовать K2</button>' : ''}
@@ -409,7 +419,7 @@ export function createShell({
         </div>
       </div>`;
     root.className = 'on';
-    onRouteMap?.(root.querySelector('.route-slot'), { ...run, mountain: m });
+    onRouteMap?.(root.querySelector('.route-slot'), { ...run, mountain: m, partner });
     root.querySelector('.results').addEventListener('click', (e) => {
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'tent') { sfx?.('ui'); tent(); return; }
@@ -417,6 +427,140 @@ export function createShell({
       if (a === 'camp-gift' && run.giftCamp) { sfx?.('ui'); onCampGiftFromResults?.(run.giftCamp, run); return; }
       if (a === 'go-k2') { sfx?.('ui'); save.set({ mountain: 'k2' }); onMountain?.('k2'); hide(); onStart({ mountain: 'k2', band: 0 }); return; }
       if (a === 'again') { restartFromResults(); }
+    });
+  }
+
+  // Partner flag on the 3D map: synced best, else Касым's hand-set Everest flag (shown to Арайлым only)
+  function mapPartner(m) {
+    const isK2 = m === 'k2';
+    const rival = getRival?.();
+    if (rival) {
+      const lane = (isK2 ? rival.bestK2 : rival.best) || 0;
+      return lane > 4 ? { id: rival.id, name: rival.name, color: partnerColor(rival.id), alt: altitudeAt(lane, m) } : null;
+    }
+    if (!isK2 && save.profile() !== 'kasym' && KASYM_BEST_LANE > 4) return { id: 'kasym', name: 'Касым', color: partnerColor('kasym'), alt: altitudeAt(KASYM_BEST_LANE, m) };
+    return null;
+  }
+
+  // Summit Postcard keepsake (shop shelf + Stats modal)
+  function postcardBlock(d) {
+    if (!(d.badges || []).includes('summit_postcard')) return '';
+    const date = d.summitPostcardAt ? new Date(d.summitPostcardAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    return `
+      <div class="postcard-keepsake">
+        <div class="pk-flags" aria-hidden="true"><span></span><span></span></div>
+        <div class="pk-txt">
+          <b>Открытка с вершины · 8 848 м</b>
+          <span>Два флага на крыше мира${date ? ` · ${esc(date)}` : ''}</span>
+        </div>
+      </div>`;
+  }
+
+  // ---------- stats: the same rotatable voxel map as results + records, partner, runs, badges ----------
+  let statsM = null;
+  function stats(viewM) {
+    currentScreen = 'stats';
+    const d = save.get();
+    const k2Open = k2Unlocked ? !!k2Unlocked() : false;
+    let m = viewM || statsM || (d.mountain === 'k2' ? 'k2' : 'everest');
+    if (m === 'k2' && !k2Open) m = 'everest';
+    statsM = m;
+    const isK2 = m === 'k2';
+    const desk = isDesktop();
+    const bestLane = isK2 ? (d.bestK2 || 0) : (d.best || 0);
+    const bestAlt = altitudeAt(bestLane, m);
+    const baseAlt = altitudeAt(0, m);
+    const summitAlt = isK2 ? 8611 : 8848;
+    const me = save.profile();
+    const myName = me === 'kasym' ? 'Касым' : 'Арайлым';
+    const myColor = me === 'kasym' ? '#5B8FD0' : '#E87A9E';
+    const rival = getRival?.();
+    const partner = mapPartner(m);
+    const rivAlt = partner ? partner.alt : null;
+    const got = d.badges || [];
+    const pct = (alt) => Math.max(3, Math.min(100, ((alt - baseAlt) / (summitAlt - baseAlt)) * 100)).toFixed(1);
+
+    const tile = (id) => {
+      const k2 = id === 'k2';
+      if (k2 && !k2Open) {
+        return `<div class="sm-tile locked" title="Откроется на Южном седле Эвереста (7 950 м)">
+          ${MTN_ICONS.k2}<span class="sm-txt"><small>K2</small><b>🔒</b><small>откроется на 7 950 м</small></span></div>`;
+      }
+      const lane = k2 ? (d.bestK2 || 0) : (d.best || 0);
+      const on = id === m;
+      return `<button type="button" class="sm-tile${on ? ' on' : ''}" data-sm="${id}" aria-pressed="${on}" title="Показать на карте">
+        ${MTN_ICONS[id]}<span class="sm-txt"><small>${k2 ? 'K2' : 'Эверест'}</small><b>${fmt(altitudeAt(lane, id))} м</b><small>${esc(biomeAt(lane, id).name)}</small></span></button>`;
+    };
+
+    let diffLine = '';
+    if (rivAlt != null) {
+      const diff = bestAlt - rivAlt;
+      diffLine = diff > 0 ? `Ты впереди на ${fmt(diff)} м` : diff < 0 ? `До рекорда ${rivalGenitive(partner.id || save.rival())} ${fmt(-diff)} м` : 'Вровень';
+    }
+    const cmpRow = (name, color, alt) => `<div class="cmp-row">
+        <span class="cmp-nm"><i style="background:${color}"></i>${esc(name)}</span>
+        <span class="cmp-bar"><u style="width:${pct(alt)}%;background:${color}"></u></span>
+        <b>${fmt(alt)} м</b>
+      </div>`;
+    const waitId = rival?.id || save.rival();
+    const cmpRows = [
+      cmpRow(`${myName} (ты)`, MAP_COLORS.best, bestAlt),
+      rivAlt != null ? cmpRow(partner.name, partner.color, rivAlt) : `<div class="cmp-row cmp-wait"><span class="cmp-nm"><i style="background:${partnerColor(waitId)}"></i>${esc(rival?.name || (waitId === 'kasym' ? 'Касым' : 'Арайлым'))}</span><span class="cmp-note">${isK2 ? (waitId === 'arailym' ? 'ещё не была на K2' : 'ещё не был на K2') : 'ждём первый забег'}</span></div>`,
+    ].join('');
+
+    root.innerHTML = `
+      <div class="screen results stats ${isK2 ? 'is-k2' : ''}">
+        <div class="card results-card stats-card" role="dialog" aria-modal="true" aria-labelledby="st-title">
+          <div class="results-map-col">
+            <div class="route">
+              <div class="route-tag">${MTN_ICONS[m]}<span>${isK2 ? 'K2 · Ребро Абруцци' : 'Эверест · Южное седло'}</span></div>
+              <div class="route-slot"></div>
+              <div class="route-bar">
+                <div class="route-legend">
+                  ${bestLane > 4 ? legendChip(MAP_COLORS.best, 'Рекорд', bestAlt) : ''}
+                  ${partner ? legendChip(partner.color, partner.name, partner.alt) : ''}
+                </div>
+                <span class="route-drag-hint">${desk ? '↻ Потяни мышкой, чтобы покрутить гору' : '↻ Проведи пальцем по горе'}</span>
+              </div>
+            </div>
+          </div>
+          <div class="results-info-col">
+            <div class="card-top">
+              <h2 class="st-title" id="st-title">Статистика</h2>
+              <span class="st-who"><i style="background:${myColor}"></i>${myName}</span>
+            </div>
+            <div class="sm-tiles">${tile('everest')}${tile('k2')}</div>
+            <div class="st-sec">
+              <div class="st-sec-h"><span>Кто выше · ${isK2 ? 'K2' : 'Эверест'}</span>${diffLine ? `<em>${diffLine}</em>` : ''}</div>
+              ${cmpRows}
+            </div>
+            <div class="card-rows">
+              <div class="card-row"><span>Забеги</span><b>${fmt(d.runs || 0)}</b></div>
+              <div class="card-row"><span>Чистая гора</span><b>${fmt(d.litter || 0)}</b></div>
+              <div class="card-row"><span>Значки</span><b>${got.length} / ${BADGES.length}</b></div>
+            </div>
+            <div class="st-sec">
+              <div class="st-sec-h"><span>Значки</span></div>
+              <div class="st-badges">${BADGES.map((b) => got.includes(b.id)
+                ? `<span class="got" title="${esc(b.sub)}">🏅 ${esc(b.name)}</span>`
+                : `<span title="${esc(b.sub)}">${esc(b.name)}</span>`).join('')}</div>
+            </div>
+            ${postcardBlock(d)}
+            <div class="results-buttons">
+              <button type="button" data-a="close" class="primary again-btn">Назад${desk ? ' <kbd>Esc</kbd>' : ''}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    root.className = 'on';
+    onRouteMap?.(root.querySelector('.route-slot'), { mountain: m, maxLane: bestLane, statsOnly: true, partner });
+    const scr = root.querySelector('.stats');
+    scr.addEventListener('click', (e) => {
+      const smBtn = e.target.closest('button[data-sm]');
+      if (smBtn) { e.stopPropagation(); if (smBtn.dataset.sm !== statsM) { sfx?.('ui'); stats(smBtn.dataset.sm); } return; }
+      const a = e.target.closest('button')?.dataset.a;
+      // the close button or a click on the dimmed backdrop returns to the title
+      if (a === 'close' || e.target === scr) { e.stopPropagation(); sfx?.('ui'); statsM = null; title(); }
     });
   }
 
@@ -442,19 +586,8 @@ export function createShell({
     const selEgg = isShelf ? (EGGS.find((e) => e.id === inspectId) || EGGS.find((e) => gotEggs.includes(e.id)) || null) : null;
     const selGot = selEgg ? gotEggs.includes(selEgg.id) : false;
 
-    const hasPostcard = (d.badges || []).includes('summit_postcard');
-    const postcardDate = d.summitPostcardAt ? new Date(d.summitPostcardAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
-    const postcardHtml = hasPostcard ? `
-      <div class="postcard-keepsake">
-        <div class="pk-flags" aria-hidden="true"><span></span><span></span></div>
-        <div class="pk-txt">
-          <b>Открытка с вершины · 8 848 м</b>
-          <span>Два флага на крыше мира${postcardDate ? ` · ${esc(postcardDate)}` : ''}</span>
-        </div>
-      </div>` : '';
-
     const shelfHtml = `
-      ${postcardHtml}
+      ${postcardBlock(d)}
       <div class="shelf-grid">
         ${EGGS.map((e) => {
           const has = gotEggs.includes(e.id);
@@ -566,7 +699,7 @@ export function createShell({
 
   function badgesBlock() {
     const got = save.get().badges || [];
-    return `<div class="eggs badges-box"><div class="eggs-head">Значки экспедиции <b>${got.length} / ${BADGES.length}</b></div>
+    return `<div class="eggs badges-box"><div class="eggs-head">Значки <b>${got.length} / ${BADGES.length}</b></div>
       <div class="eggs-list">${BADGES.map((b) => got.includes(b.id) ? `<span class="got" title="${b.sub}">🏅 ${b.name}</span>` : `<span title="${b.sub}">${b.name}</span>`).join('')}</div></div>`;
   }
 
@@ -783,5 +916,5 @@ export function createShell({
   function hide() { root.className = ''; root.innerHTML = ''; currentScreen = null; }
   const visible = () => root.classList.contains('on');
   const screen = () => currentScreen;
-  return { title, results, tent, bag, settings, campChoice, campGift, chooseProfile, hide, visible, screen, isUnlocked };
+  return { title, results, stats, tent, bag, settings, campChoice, campGift, chooseProfile, hide, visible, screen, isUnlocked };
 }
