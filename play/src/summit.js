@@ -6,6 +6,18 @@ import { SUMMIT_POIS } from './world.js';
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const SUMMIT_POI_COUNT = SUMMIT_POIS.length;
+export const K2_SUMMIT_LANE = 1200;
+export const K2_SUMMIT_TOP = 1208;
+export const K2_SUMMIT_POIS = [
+  { id: 'k2_axe_flags', lane: 1202, col: 0, label: 'Ледоруб и флажки K2' },
+  { id: 'k2_panorama',  lane: 1204, col: -3, label: 'Панорама Каракорума' },
+  { id: 'k2_logbook',   lane: 1204, col: 3, label: 'Книга вершины Чогори' },
+  { id: 'k2_beacon',    lane: 1206, col: 0, label: 'Маяк рассвета' },
+];
+export const K2_SUMMIT_POI_COUNT = K2_SUMMIT_POIS.length;
+export const K2_SUMMIT_NOTE = 'Арайлым, ты прошла и Дикую гору.\nОт ледника Балторо до рассвета на 8 611 м — я знал, что ты дойдёшь.\nВстретимся на вершине с горячим чаем.';
+export const K2_SUMMIT_NOTE_SIGN = '— Касым ♥';
+export const getSummitPois = (mountain = 'everest') => (mountain === 'k2' ? K2_SUMMIT_POIS : SUMMIT_POIS);
 export const fmtDate = (ts) => new Date(ts || Date.now()).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 
 const CSS = `
@@ -111,13 +123,15 @@ export function createSummitUI({ sfx } = {}) {
     clearTimeout(cardT); cardT = setTimeout(() => cardEl.classList.remove('on'), ms);
   }
   function hideCard() { clearTimeout(cardT); cardEl.classList.remove('on'); }
-  function setExplore(on, found = [], { desk = true } = {}) {
+  function setExplore(on, found = [], { desk = true, mountain = 'everest' } = {}) {
     exploreEl.classList.toggle('on', !!on);
     actionsEl.classList.toggle('on', !!on);
     if (!on) return;
-    const n = found.length;
-    const dots = SUMMIT_POIS.map((p) => `<i class="${found.includes(p.id) ? 'on' : ''}"></i>`).join('');
-    const html = `<span>✦ Секреты вершины</span><span class="sm-dots">${dots}</span><small>${n >= SUMMIT_POIS.length ? 'все найдены' : 'толкни искорку'}</small>`;
+    const pois = getSummitPois(mountain);
+    const n = found.filter((id) => pois.some((p) => p.id === id)).length;
+    const dots = pois.map((p) => `<i class="${found.includes(p.id) ? 'on' : ''}"></i>`).join('');
+    const title = mountain === 'k2' ? '✦ Вершина K2 · 8 611 м' : '✦ Секреты вершины';
+    const html = `<span>${title}</span><span class="sm-dots">${dots}</span><small>${n >= pois.length ? 'все найдены' : 'толкни искорку'}</small>`;
     if (exploreEl._html !== html) { exploreEl.innerHTML = html; exploreEl._html = html; }
     const act = `<button type="button" data-a="photo">📷 Фото${desk ? '<kbd>F</kbd>' : ''}</button><button type="button" data-a="finish" class="gold">🏁 Завершить восхождение${desk ? '<kbd>Enter</kbd>' : ''}</button>`;
     if (actionsEl._html !== act) { actionsEl.innerHTML = act; actionsEl._html = act; }
@@ -137,7 +151,21 @@ export function createSummitUI({ sfx } = {}) {
   }
   const isOpen = () => modalEl.classList.contains('on');
 
-  function plaque({ name, fem, date }) {
+  function plaque({ name, fem, date, mountain = 'everest' }) {
+    if (mountain === 'k2') {
+      open(`
+        <div class="sm-kick">Дикая гора Каракорума</div>
+        <h2>Вершина K2 · Чогори</h2>
+        <div class="sm-alt">8 611 м</div>
+        <p style="opacity:.75;margin:0">Чогори · Годвин-Остен · вторая вершина планеты</p>
+        <div class="sm-facts">
+          <div><span>⛏</span><span>31 июля 1954 — первыми сюда поднялись Акилле Компаньони и Лино Лачеделли</span></div>
+          <div><span>❄</span><span>16 января 2021 — десять непальских альпинистов совершили первое зимнее восхождение</span></div>
+          <div class="me"><span>♥</span><span>${esc(date)} — ${esc(name)}. Каракорум лежит у твоих ног в лучах рассвета.</span></div>
+        </div>
+        <div class="sm-btns"><button type="button" class="gold" data-a="close">Полюбоваться рассветом</button></div>`, 'sm-plaque');
+      return;
+    }
     open(`
       <div class="sm-kick">Высшая точка Земли</div>
       <h2>Вершина Эвереста</h2>
@@ -150,7 +178,28 @@ export function createSummitUI({ sfx } = {}) {
       </div>
       <div class="sm-btns"><button type="button" class="gold" data-a="close">Постоять ещё минутку</button></div>`, 'sm-plaque');
   }
-  function logbook({ name, date, runs, note, sign, onCertificate }) {
+  function logbook({ name, date, runs, note, sign, onCertificate, mountain = 'everest' }) {
+    if (mountain === 'k2') {
+      const k2Note = note ?? (name === 'Касым'
+        ? 'Касым, Чогори пройдена от первого шага на Балторо до золотого рассвета на 8 611 м.\nВместе с Арайлым эта гора теперь в вашей книге.'
+        : K2_SUMMIT_NOTE);
+      const k2Sign = sign ?? (name === 'Касым' ? '— Арайлым ♥' : K2_SUMMIT_NOTE_SIGN);
+      open(`
+        <div class="sm-kick">Книга вершины Чогори · 8 611 м</div>
+        <h2>Кто здесь был</h2>
+        <ul class="sm-entries">
+          <li><b>31.07.1954</b><span>Акилле Компаньони, Лино Лачеделли</span></li>
+          <li><b>16.01.2021</b><span>Команда десяти непальских альпинистов (зима)</span></li>
+          <li><b>…</b><span>всего несколько сотен восходителей за всю историю</span></li>
+          <li class="me"><b>${esc(date)}</b><span>${esc(name)}${runs ? ` · попытка №${fmt(runs)}` : ''}</span></li>
+        </ul>
+        ${k2Note ? `<div class="sm-note">${esc(k2Note)}<span class="sm-sign">${esc(k2Sign || '')}</span></div>` : ''}
+        <div class="sm-btns">
+          <button type="button" data-a="cert">📜 Сертификат K2</button>
+          <button type="button" class="gold" data-a="close">Закрыть книгу</button>
+        </div>`, 'sm-book', { cert: () => onCertificate?.() });
+      return;
+    }
     open(`
       <div class="sm-kick">Книга вершины</div>
       <h2>Кто здесь был</h2>
@@ -166,7 +215,20 @@ export function createSummitUI({ sfx } = {}) {
         <button type="button" class="gold" data-a="close">Закрыть книгу</button>
       </div>`, 'sm-book', { cert: () => onCertificate?.() });
   }
-  function welcome({ name, fem, date, onGo, onLater }) {
+  function welcome({ name, fem, date, onGo, onLater, mountain = 'everest' }) {
+    if (mountain === 'k2') {
+      open(`
+        <div class="sm-mtn">⛰</div>
+        <div class="sm-kick">K2 · 8 611 м · ${esc(date)}</div>
+        <h2>${esc(name)}, ты ${fem ? 'покорила' : 'покорил'} K2</h2>
+        <p>На гребне Чогори уже встал рассвет. Там можно гулять и открыть четыре памятные точки вершины.</p>
+        <div class="sm-chips"><span>⛏ Ледоруб и флажки</span><span>🔭 Панорама Каракорума</span><span>📖 Книга Чогори</span><span>✦ Маяк рассвета</span></div>
+        <div class="sm-btns"><button type="button" data-a="later">Позже</button><button type="button" class="gold" data-a="go">На вершину K2</button></div>`, 'sm-welcome', {
+        go: () => { modalClose = null; modalEl.classList.remove('on'); modalEl.innerHTML = ''; onGo?.(); },
+        later: () => { close(); onLater?.(); },
+      });
+      return;
+    }
     open(`
       <div class="sm-mtn">🏔</div>
       <div class="sm-kick">8 848 м · ${esc(date)}</div>
@@ -216,23 +278,30 @@ export function composePhoto(glCanvas, sky, { title, sub }) {
 }
 
 // Climb certificate (the game's own expedition paper, not an official document).
-export function drawCertificate({ name, fem, date, runs, tokens, litter, eggs, badges, signer = 'Касым' }) {
+export function drawCertificate({ name, fem, date, runs, tokens, litter, eggs, badges, signer = 'Касым', mountain = 'everest' }) {
+  const isK2 = mountain === 'k2';
   const W = 1600, H = 1130;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const c = cv.getContext('2d');
-  const bg = c.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#FFFBF1'); bg.addColorStop(1, '#F6EAD3');
+  const bg = c.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#FFFBF1'); bg.addColorStop(1, isK2 ? '#F4E6D1' : '#F6EAD3');
   c.fillStyle = bg; c.fillRect(0, 0, W, H);
   // faint mountain watermark
-  c.fillStyle = 'rgba(122,35,56,0.05)';
-  c.beginPath(); c.moveTo(250, 1000); c.lineTo(620, 470); c.lineTo(760, 620); c.lineTo(980, 300); c.lineTo(1380, 1000); c.closePath(); c.fill();
+  c.fillStyle = isK2 ? 'rgba(40,59,107,0.06)' : 'rgba(122,35,56,0.05)';
+  c.beginPath();
+  if (isK2) {
+    c.moveTo(260, 1000); c.lineTo(660, 440); c.lineTo(800, 260); c.lineTo(960, 480); c.lineTo(1360, 1000);
+  } else {
+    c.moveTo(250, 1000); c.lineTo(620, 470); c.lineTo(760, 620); c.lineTo(980, 300); c.lineTo(1380, 1000);
+  }
+  c.closePath(); c.fill();
   // double gold border + prayer-flag ribbon
   c.strokeStyle = '#C9A04A'; c.lineWidth = 10; c.strokeRect(40, 40, W - 80, H - 80);
   c.lineWidth = 3; c.strokeRect(62, 62, W - 124, H - 124);
   const flags = ['#4A7FC8', '#F4F1EA', '#D4574E', '#6BA368', '#E9C24F'];
   for (let i = 0; i < 25; i++) { c.fillStyle = flags[i % 5]; c.fillRect(W / 2 - 375 + i * 30, 92 + Math.sin((i / 24) * Math.PI) * 16, 24, 34); }
   c.textAlign = 'center';
-  c.fillStyle = '#7A2338'; c.font = '800 26px "Segoe UI", sans-serif';
-  c.fillText('ЭКСПЕДИЦИЯ «ТРОПА» · ЭВЕРЕСТ', W / 2, 190);
+  c.fillStyle = isK2 ? '#283B6B' : '#7A2338'; c.font = '800 26px "Segoe UI", sans-serif';
+  c.fillText(isK2 ? 'ЭКСПЕДИЦИЯ «ТРОПА» · K2 (ЧОГОРИ)' : 'ЭКСПЕДИЦИЯ «ТРОПА» · ЭВЕРЕСТ', W / 2, 190);
   c.fillStyle = '#182744'; c.font = '700 74px "PT Serif", Georgia, serif';
   c.fillText('Сертификат восхождения', W / 2, 280);
   c.font = '400 30px "PT Serif", Georgia, serif'; c.fillStyle = '#3A3A55';
@@ -241,24 +310,29 @@ export function drawCertificate({ name, fem, date, runs, tokens, litter, eggs, b
   c.fillText(name, W / 2, 480);
   c.strokeStyle = 'rgba(200,70,100,.35)'; c.lineWidth = 2; c.beginPath(); c.moveTo(W / 2 - 360, 505); c.lineTo(W / 2 + 360, 505); c.stroke();
   c.fillStyle = '#3A3A55'; c.font = '400 32px "PT Serif", Georgia, serif';
-  c.fillText(`${fem ? 'поднялась' : 'поднялся'} на вершину Эвереста — Джомолунгмы, Сагарматхи —`, W / 2, 570);
+  c.fillText(
+    isK2
+      ? `${fem ? 'поднялась' : 'поднялся'} на вершину K2 — Чогори, Дикую гору Каракорума —`
+      : `${fem ? 'поднялась' : 'поднялся'} на вершину Эвереста — Джомолунгмы, Сагарматхи —`,
+    W / 2, 570
+  );
   c.fillStyle = '#182744'; c.font = '700 120px "PT Serif", Georgia, serif';
-  c.fillText('8 848 м', W / 2, 700);
+  c.fillText(isK2 ? '8 611 м' : '8 848 м', W / 2, 700);
   c.fillStyle = '#3A3A55'; c.font = '600 32px "Segoe UI", sans-serif';
   c.fillText(date, W / 2, 760);
   // stats row
   const stats = [[runs ? fmt(runs) : '—', 'попыток до вершины'], [fmt(tokens || 0), 'флажков в копилке'], [fmt(litter || 0), 'мусора унесено с горы'], [`${eggs || 0}`, 'пасхалок найдено'], [`${badges || 0}`, 'значков']];
   const colW = 250, x0 = W / 2 - (colW * stats.length) / 2 + colW / 2;
   stats.forEach(([v, l], i) => {
-    c.fillStyle = '#7A2338'; c.font = '700 46px "PT Serif", Georgia, serif'; c.fillText(v, x0 + i * colW, 830);
+    c.fillStyle = isK2 ? '#283B6B' : '#7A2338'; c.font = '700 46px "PT Serif", Georgia, serif'; c.fillText(v, x0 + i * colW, 830);
     c.fillStyle = '#5E6690'; c.font = '600 19px "Segoe UI", sans-serif'; c.fillText(l, x0 + i * colW, 862);
   });
   // seal
   const sx = 1330, sy = 978;
   c.save(); c.translate(sx, sy); c.rotate(-0.18);
-  c.fillStyle = 'rgba(200,70,100,0.88)'; c.beginPath(); c.arc(0, 0, 80, 0, Math.PI * 2); c.fill();
+  c.fillStyle = isK2 ? 'rgba(40,59,107,0.9)' : 'rgba(200,70,100,0.88)'; c.beginPath(); c.arc(0, 0, 80, 0, Math.PI * 2); c.fill();
   c.strokeStyle = '#FFF4E8'; c.lineWidth = 4; c.beginPath(); c.arc(0, 0, 67, 0, Math.PI * 2); c.stroke();
-  c.fillStyle = '#FFF4E8'; c.font = '800 40px "Segoe UI", sans-serif'; c.fillText('8848', 0, 10);
+  c.fillStyle = '#FFF4E8'; c.font = '800 40px "Segoe UI", sans-serif'; c.fillText(isK2 ? '8611' : '8848', 0, 10);
   c.font = '700 16px "Segoe UI", sans-serif'; c.fillText('ВЕРШИНА', 0, 36); c.fillText('ТРОПА', 0, -26);
   c.restore();
   // signature

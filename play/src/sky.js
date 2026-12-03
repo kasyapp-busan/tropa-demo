@@ -10,14 +10,42 @@ const SKY = {
   glacier: { top: '#5AA2D8', mid: '#A8D8F0', hor: '#E2F3FB', snow: '#F7FCFF', snowB: '#C7E5F5', rock: '#5E8AB5', shadow: '#3B6390', far: '#85B6D9' },
   ridge:   { top: '#4A5B82', mid: '#9299B5', hor: '#E6D6DE', snow: '#F4F3F8', snowB: '#B8BFD4', rock: '#4B526E', shadow: '#2B324C', far: '#6B7391' },
   golden:  { top: '#5D87C2', mid: '#D4B6CE', hor: '#FCE2CC', snow: '#FFF9F0', snowB: '#E8D4CC', rock: '#8C7A8E', shadow: '#544B6E', far: '#A996A8' },
-  k2_day:  { top: '#4E7BB5', mid: '#9AC0E5', hor: '#E7E4F2', snow: '#F8FBFF', snowB: '#CBDCEF', rock: '#4E5B78', shadow: '#2B3A5C', far: '#7C93B8' },
-  k2_dusk: { top: '#263864', mid: '#6E6698', hor: '#DFB6C9', snow: '#F5ECF2', snowB: '#B2B5D1', rock: '#3B4263', shadow: '#1B2444', far: '#4C537D' },
+  k2_day:     { top: '#4E7BB5', mid: '#9AC0E5', hor: '#E7E4F2', snow: '#F8FBFF', snowB: '#CBDCEF', rock: '#4E5B78', shadow: '#2B3A5C', far: '#7C93B8' },
+  k2_dusk:    { top: '#263864', mid: '#6E6698', hor: '#DFB6C9', snow: '#F5ECF2', snowB: '#B2B5D1', rock: '#3B4263', shadow: '#1B2444', far: '#4C537D' },
+  k2_sunrise: { top: '#283B6B', mid: '#D98E7E', hor: '#FFD7A8', snow: '#FFF8EE', snowB: '#ECC6BA', rock: '#7E677D', shadow: '#37335C', far: '#756482' },
   // Theme override palettes
   after_dark: { top: '#070E1F', mid: '#122245', hor: '#273963', snow: '#CFDDF5', snowB: '#738BB8', rock: '#223359', shadow: '#0E1A36', far: '#142345' },
   alpenglow:  { top: '#3B3063', mid: '#A85C7E', hor: '#F5B59B', snow: '#FFF0E6', snowB: '#E6B9BF', rock: '#6B4E75', shadow: '#35264F', far: '#7D577E' },
   aurora:     { top: '#050C22', mid: '#13284F', hor: '#253F6E', snow: '#DDEBF7', snowB: '#7A93C4', rock: '#1E2E57', shadow: '#0B1533', far: '#18294F' },
 };
 export const SKY_COLORS = SKY;
+
+function lerpHex(hexA, hexB, t) {
+  const k = Math.max(0, Math.min(1, t));
+  const a = parseInt(hexA.slice(1), 16);
+  const b = parseInt(hexB.slice(1), 16);
+  const r = Math.round(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * k);
+  const g = Math.round(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * k);
+  const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * k);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1).toUpperCase()}`;
+}
+
+const K2_PREDAWN = SKY.night;
+const K2_FIRST_LIGHT = { top: '#223360', mid: '#875F8A', hor: '#E5A39B', snow: '#F7EAF0', snowB: '#C3B2CC', rock: '#555276', shadow: '#262C52', far: '#4C527A' };
+
+// Pure K2 Golden Sunrise Break gradient (t = 0 at lane 1175 pre-dawn indigo → t = 1 at lane 1200 Karakoram golden dawn).
+export function k2SunriseColors(t) {
+  const u = Math.max(0, Math.min(1, Number(t) || 0));
+  const from = u < 0.45 ? K2_PREDAWN : K2_FIRST_LIGHT;
+  const to = u < 0.45 ? K2_FIRST_LIGHT : SKY.k2_sunrise;
+  const local = u < 0.45 ? u / 0.45 : (u - 0.45) / 0.55;
+  const out = {};
+  for (const field of ['top', 'mid', 'hor', 'snow', 'snowB', 'rock', 'shadow', 'far']) {
+    out[field] = lerpHex(from[field], to[field], local);
+  }
+  out.sunGlow = u;
+  return out;
+}
 
 // K2 (Chogori) from Godwin-Austen glacier: steep unmistakable triangular granite pyramid + Abruzzi Spur (right) + Shoulder.
 function k2MassifSVG(c) {
@@ -77,26 +105,55 @@ export function createSky() {
   let starHtml = '';
   for (let i = 0; i < 85; i++) starHtml += `<i style="left:${(i * 53.7) % 100}%;top:${(i * 29.3) % 34}%;opacity:${0.45 + (i % 5) / 8}"></i>`;
   stars.innerHTML = starHtml;
-  let key = null, mountain = 'everest', theme = 'alpine';
+  let key = null, mountain = 'everest', theme = 'alpine', k2SunriseK = -1;
   function resolvePalette(k) {
     if (theme === 'after_dark') return SKY.after_dark;
     if (theme === 'aurora') return SKY.aurora;
     if (theme === 'alpenglow') return k === 'night' ? SKY.dusk : SKY.alpenglow;
+    if (mountain === 'k2' && k2SunriseK >= 0) return k2SunriseColors(k2SunriseK);
+    if (mountain === 'k2' && k === 'sunrise') return SKY.k2_sunrise;
     return SKY[k] || SKY.day;
+  }
+  function applyPalette(c, k, sunGlow = 0) {
+    const glow = sunGlow > 0.04
+      ? `radial-gradient(ellipse 68% 28% at 50% 25%, rgba(255,214,148,${(0.46 * sunGlow).toFixed(3)}) 0%, rgba(255,182,130,${(0.18 * sunGlow).toFixed(3)}) 45%, rgba(255,182,130,0) 78%), `
+      : '';
+    grad.style.background = `${glow}linear-gradient(180deg, ${c.top} 0%, ${c.mid} 14%, ${c.hor} 26%, ${c.hor} 100%)`;
+    massif.innerHTML = mountain === 'k2' ? k2MassifSVG(c) : massifSVG(c);
+    const showStars = theme === 'after_dark' || theme === 'aurora' || (k === 'night' && sunGlow < 0.08);
+    if (mountain === 'k2' && k2SunriseK >= 0 && theme === 'alpine') {
+      stars.style.opacity = Math.max(0, 1 - k2SunriseK * 1.45).toFixed(3);
+    } else {
+      stars.style.opacity = showStars ? 1 : (theme === 'alpenglow' || k === 'dusk' || k === 'k2_dusk') ? 0.45 : 0;
+    }
+    aurora.classList.toggle('on', theme === 'aurora');
+    document.body.style.background = c.hor;
   }
   function set(k, force = false) {
     if (!force && k === key) return; key = k;
+    if (mountain !== 'k2' || (k !== 'sunrise' && k !== 'k2_sunrise' && k !== 'night')) k2SunriseK = -1;
     const c = resolvePalette(k);
-    grad.style.background = `linear-gradient(180deg, ${c.top} 0%, ${c.mid} 14%, ${c.hor} 26%, ${c.hor} 100%)`;
-    massif.innerHTML = mountain === 'k2' ? k2MassifSVG(c) : massifSVG(c);
-    const showStars = theme === 'after_dark' || theme === 'aurora' || k === 'night';
-    stars.style.opacity = showStars ? 1 : (theme === 'alpenglow' || k === 'dusk' || k === 'k2_dusk') ? 0.45 : 0;
-    aurora.classList.toggle('on', theme === 'aurora');
-    document.body.style.background = c.hor;
+    const glow = (mountain === 'k2' && theme === 'alpine')
+      ? (k2SunriseK >= 0 ? k2SunriseK : (k === 'sunrise' || k === 'k2_sunrise' ? 1 : 0))
+      : 0;
+    applyPalette(c, k, glow);
+  }
+  function setK2Sunrise(t) {
+    if (mountain !== 'k2') return;
+    if (t == null || t < 0) {
+      if (k2SunriseK >= 0) { k2SunriseK = -1; if (key) set(key, true); }
+      return;
+    }
+    const q = Math.round(Math.max(0, Math.min(1, t)) * 50) / 50;
+    if (q === k2SunriseK) return;
+    k2SunriseK = q;
+    const c = resolvePalette(key || 'k2_sunrise');
+    applyPalette(c, key || 'k2_sunrise', theme === 'alpine' ? q : 0);
   }
   function setMountain(m) {
     if (m === mountain) return;
     mountain = m;
+    if (m !== 'k2') k2SunriseK = -1;
     if (key) set(key, true);
   }
   function setTheme(t) {
@@ -111,5 +168,5 @@ export function createSky() {
     const s = 1 + p * 0.55;
     massif.style.transform = `translateX(-50%) scale(${s.toFixed(3)})`;
   }
-  return { set, setMountain, setTheme, progress, colors: (k) => resolvePalette(k) };
+  return { set, setMountain, setTheme, setK2Sunrise, progress, colors: (k) => resolvePalette(k) };
 }

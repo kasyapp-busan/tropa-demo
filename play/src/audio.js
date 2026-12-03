@@ -313,6 +313,55 @@ export function createAudio(base = './assets/audio/') {
     golden_yak: () => { bell(523, 0.055); bell(659, 0.05); tone(784, 0.45, { type: 'triangle', gain: 0.06, delay: 0.12 }); },
     gift: () => { [440, 554.37, 659.25, 880].forEach((f, i) => tone(f, 0.36, { type: 'sine', gain: 0.055, delay: i * 0.075 })); },
     campfire: () => { noise(0.18, { freq: 520, q: 1.1, gain: 0.1, attack: 0.02, decay: 0.18 }); tone(392, 0.28, { type: 'sine', gain: 0.05 }); tone(494, 0.32, { type: 'sine', gain: 0.045, delay: 0.09 }); },
+    // K2 Phase 3 procedural SFX (warm low/mid WebAudio, zero AI audio)
+    crate_bump: () => {
+      noise(0.10, { freq: 420, q: 1.2, gain: 0.18, attack: 0.004, decay: 0.10 });
+      tone(138, 0.11, { type: 'triangle', gain: 0.12, slide: 0.62 });
+      tone(285, 0.06, { type: 'sine', gain: 0.045, slide: 0.78 });
+    },
+    crate_smash: (isCache = false) => {
+      noise(0.24, { freq: 1650, q: 1.1, gain: 0.22, attack: 0.003, decay: 0.24 });
+      noise(0.14, { freq: 480, q: 0.9, gain: 0.20, attack: 0.004, decay: 0.14 });
+      tone(620, 0.12, { type: 'triangle', gain: 0.07, slide: 0.62 });
+      tone(860, 0.14, { type: 'sine', gain: 0.055, slide: 0.72, delay: 0.025 });
+      if (isCache) {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, 0.38, { type: 'sine', gain: 0.052, delay: 0.04 + i * 0.055 }));
+      }
+    },
+    pick_vault: () => {
+      tone(780, 0.08, { type: 'triangle', gain: 0.068, slide: 1.15 });
+      tone(1170, 0.11, { type: 'sine', gain: 0.042, delay: 0.022 });
+      noise(0.18, { freq: 920, q: 0.9, gain: 0.12, attack: 0.02, decay: 0.18 });
+    },
+    platform_hook: () => {
+      tone(660, 0.09, { type: 'triangle', gain: 0.07, slide: 1.22 });
+      tone(990, 0.13, { type: 'sine', gain: 0.046, delay: 0.028 });
+      noise(0.16, { freq: 1180, q: 1.1, gain: 0.11, attack: 0.015, decay: 0.16 });
+    },
+    alpine_flow_on: () => {
+      [440, 554.37, 659.25, 880].forEach((f, i) => tone(f, 0.42, { type: 'sine', gain: 0.042, attack: 0.018, delay: i * 0.055 }));
+    },
+    boulder_shatter: () => {
+      noise(0.32, { freq: 240, q: 0.65, type: 'lowpass', gain: 0.36, attack: 0.005, decay: 0.32 });
+      tone(126, 0.22, { type: 'sine', gain: 0.18, slide: 0.48 });
+      noise(0.22, { freq: 1550, q: 1.2, gain: 0.15, attack: 0.01, decay: 0.22 });
+      tone(540, 0.10, { type: 'triangle', gain: 0.05, slide: 0.65, delay: 0.04 });
+    },
+    snow_shelf_clear: () => {
+      noise(0.42, { freq: 1050, q: 0.75, gain: 0.22, attack: 0.04, decay: 0.42 });
+      noise(0.30, { freq: 520, q: 0.8, gain: 0.12, attack: 0.02, decay: 0.30 });
+      tone(440, 0.22, { type: 'sine', gain: 0.035, slide: 1.25, delay: 0.04 });
+    },
+    piton_save: () => {
+      tone(840, 0.075, { type: 'triangle', gain: 0.072, slide: 0.85 });
+      tone(520, 0.19, { type: 'sine', gain: 0.068, slide: 1.35, delay: 0.035 });
+      noise(0.13, { freq: 1120, q: 1.3, gain: 0.14, attack: 0.005, decay: 0.13 });
+    },
+    k2_sunrise: () => {
+      duck(1.6);
+      [293.66, 369.99, 440, 587.33].forEach((f, i) => tone(f, 2.1, { type: 'sine', gain: 0.044, attack: 0.32, delay: i * 0.14 }));
+    },
+    sunrise_break: () => sounds.k2_sunrise(),
   };
 
   // Cinematic low timpani pulse for high altitude & avalanche tension (no white noise!)
@@ -358,9 +407,19 @@ export function createAudio(base = './assets/audio/') {
     }
   }
 
+  const play = (name, arg) => { if (!enabled || !ctx) return; sounds[name]?.(arg); };
   return {
     unlock: ensure,
-    play(name, arg) { if (!enabled || !ctx) return; sounds[name]?.(arg); },
+    play,
+    crateBump: () => play('crate_bump'),
+    crateSmash: (isCache = false) => play('crate_smash', isCache),
+    pickVault: () => play('pick_vault'),
+    platformHook: () => play('platform_hook'),
+    alpineFlowOn: () => play('alpine_flow_on'),
+    boulderShatter: () => play('boulder_shatter'),
+    snowShelfClear: () => play('snow_shelf_clear'),
+    pitonSave: () => play('piton_save'),
+    k2Sunrise: () => play('k2_sunrise'),
     setEnabled(on) { enabled = on; if (master) master.gain.value = on ? 0.8 : 0; if (on && wantTier && !deathPaused) setMusic(wantTier, true); if (!on) stopMusic(); },
     setMusicEnabled(on) { musicOn = on; if (!on) stopMusic(); else if (wantTier && !deathPaused) setMusic(wantTier, true); },
     music: (key) => setMusic(key),
