@@ -95,7 +95,7 @@ export const CHASE_LEN = 12;
 // Death Zone: an oxygen tank that runs down; bottles on the trodden route refill it.
 export const O2_FROM = GATE_LANE + 1;
 export const O2_BOTTLE = 0.45;                     // a bottle refills a bit under half the tank
-export const o2TankSeconds = (lane) => 38 - 12 * Math.max(0, Math.min(1, (lane - O2_FROM) / (SUMMIT_LANE - O2_FROM)));
+export const o2TankSeconds = (lane) => 50 - 8 * Math.max(0, Math.min(1, (lane - O2_FROM) / (SUMMIT_LANE - O2_FROM)));
 // Hillary Step: three stop-and-go queues of climbers on the fixed rope, a calm rope lane between each.
 export const QUEUE_LANES = new Set([588, 590, 592]);
 const QUEUE_GAPS = new Set([587, 589, 591, 593]);
@@ -155,7 +155,8 @@ const RECIPES = {
   cwm: [['safe', 3], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1], ['slide', 1]],
   lhotse: [['rope', 3], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1], ['slide', 1]],
   yellow_band: [['rope', 2], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
-  death_zone: [['rope', 1], ['safe', 1], ['headlamps', 2], ['falling_ice', 4], ['falling_rock', 3], ['snowballs', 3], ['chute', 2], ['serac', 3], ['wind', 2]],
+  // Death Zone: as hard as the Yellow Band (bot-measured), but with its own hazards: headlamp queues, chutes, wind, oxygen.
+  death_zone: [['rope', 2], ['safe', 2], ['headlamps', 4], ['falling_ice', 1], ['snowballs', 1], ['wind', 1], ['chute', 3], ['serac', 1]],
   // K2 & randomized Karakoram biomes (lively moving-enemy pacing; chutes/wind/seracs act as crisp accents)
   k2_base: [['safe', 2], ['porters', 3], ['yaks', 3], ['stream', 2], ['snowballs', 2], ['chute', 1]],
   abruzzi: [['rope', 2], ['falling_rock', 3], ['climbers', 3], ['snowballs', 2], ['safe_rock', 1], ['chute', 1], ['wind', 1]],
@@ -377,8 +378,8 @@ export function createWorld(seed, opts = {}) {
     let [type] = weightedPick(rng, scaledRecipe);
     // Runs of the same moving type read like real traffic ("roads"); never chain passive empty-looking hazards (chute/wind/serac).
     if (MOVING_TYPES.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
-    // K2 & Everest Death Zone anti-empty-strip pacing: never place passive hazards back-to-back, and guarantee a moving-enemy lane after 2 non-mover rows.
-    if (isK2 || biome.id === 'death_zone') {
+    // K2 anti-empty-strip pacing: never place passive hazards back-to-back, and guarantee a moving-enemy lane after 2 non-mover rows.
+    if (isK2) {
       const movingChoices = recipe.filter(([t]) => MOVING_TYPES.has(t));
       const pickMover = () => (movingChoices.length ? weightedPick(rng, movingChoices)[0] : 'falling_rock');
       if (PASSIVE_HAZARDS.has(type) && PASSIVE_HAZARDS.has(prev1)) type = pickMover();
@@ -423,7 +424,7 @@ export function createWorld(seed, opts = {}) {
       trekkers:    { kinds: ['trekker_a', 'trekker_b', 'trekker_c'], len: 0.6, gap: [0.25, 0.4], speed: [0.65, 0.95], group: [3, 5], queue: true },
       sherpas:     { kinds: ['sherpa'], len: 0.7, gap: [4, 8], speed: [2.2, 3.2], group: [1, 1] },
       climbers:    { kinds: ['trekker_a', 'trekker_b', 'trekker_c', 'sherpa'], len: 0.6, gap: [0.3, 0.5], speed: [0.6, 0.95], group: [2, 4], queue: true },
-      headlamps:   { kinds: ['climber_night'], len: 0.6, gap: [0.3, 0.5], speed: (!isK2 && lane >= O2_FROM) ? [0.95, 1.4] : [0.55, 0.85], group: [2, 4], queue: true },
+      headlamps:   { kinds: ['climber_night'], len: 0.6, gap: [0.3, 0.5], speed: [0.55, 0.85], group: [2, 4], queue: true },
       falling_ice: { kinds: ['ice_chunk'], len: 0.8, gap: [3.5, 7], speed: [2.6, 4.0], group: [1, 2] },
       falling_rock:{ kinds: ['rock_chunk'], len: 0.7, gap: [3.5, 7], speed: [2.4, 3.6], group: [1, 2] },
       snowballs:   { kinds: ['snowball'], len: 0.85, gap: [3.2, 6.2], speed: [2.1, 3.3], group: [1, 2] },
@@ -432,8 +433,7 @@ export function createWorld(seed, opts = {}) {
       crevasse_wide:{ kinds: ['ladder'], len: 3.0, gap: [1.8, 3.0], speed: [0.65, 1.0], group: [1, 1], platform: true },
     }[type];
     if (!spec) return null;
-    const dzFrac = (!isK2 && lane >= O2_FROM) ? Math.min(1, (lane - O2_FROM) / (SUMMIT_LANE - O2_FROM)) : 0;
-    const spMul = isK2 ? k2.speedMul : (lane >= O2_FROM ? 1.18 + 0.16 * dzFrac : 1);
+    const spMul = isK2 ? k2.speedMul : 1;
     const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d) * (spec.platform ? 1 : spMul); // keep platforms fair
     if (spec.platform) {
       // Even spacing so a ladder/floe always comes by soon (fairness)
@@ -460,10 +460,9 @@ export function createWorld(seed, opts = {}) {
         placed.push(len);
         x += len + (spec.queue ? rng.range(spec.gap[0], spec.gap[1]) : 0.25);
       }
-      const dzTight = (!isK2 && lane >= O2_FROM) ? 0.84 : 1;
       x += spec.queue
-        ? Math.max(2.4, rng.range(2.8, 4.4) * (1.2 - 0.25 * d) * dzTight)
-        : Math.max(2.2, rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d) * dzTight);
+        ? Math.max(2.4, rng.range(2.8, 4.4) * (1.2 - 0.25 * d))
+        : Math.max(2.2, rng.range(spec.gap[0], spec.gap[1]) * (1.3 - 0.5 * d));
       const used = x - movers[0].x0;
       if (used > WRAP - 3) break;
     }
@@ -552,7 +551,7 @@ export function createWorld(seed, opts = {}) {
     }
     // Death Zone / Bottleneck: one oxygen bottle on the trodden route per block, on a random calm lane of the block
     if (calm && n >= o2From && n < summitLane) {
-      const o2Step = isK2 ? 10 : 13;
+      const o2Step = 10;
       const b0 = o2From + Math.floor((n - o2From) / o2Step) * o2Step;
       const from = b0 + makeRng(pickSeed ^ Math.imul(b0 + 3, 40503)).int(0, Math.min(5, o2Step - 2));
       let earlier = false; for (let m = from; m < n; m++) if (!DEADLY.has(getLane(m).type)) { earlier = true; break; }
@@ -576,19 +575,17 @@ export function createWorld(seed, opts = {}) {
 
     if (type === 'serac') {
       // A serac collapse sweeps the lane fast; telegraphed by a warning flag + rumble.
-      const dz = !isK2 && biome.id === 'death_zone';
-      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d) * (dz ? 0.78 : 1);
+      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d);
       lane.phase = rng.range(0, lane.period);
-      lane.warn = dz ? 1.0 : 1.25; // seconds of warning before the sweep
-      lane.sweepSpeed = dz ? 16.5 : 14; // cells/s
+      lane.warn = 1.25; // seconds of warning before the sweep
+      lane.sweepSpeed = 14; // cells/s
       lane.dir = rng.chance(0.5) ? 1 : -1;
     }
     if (type === 'wind') {
-      const dz = !isK2 && biome.id === 'death_zone';
-      lane.period = dz ? rng.range(2.6, 4.0) : rng.range(3.5, 5.5);
+      lane.period = rng.range(3.5, 5.5);
       lane.phase = rng.range(0, lane.period);
       lane.gust = 1.1;           // seconds a gust blows
-      lane.warn = dz ? 0.72 : 0.9;
+      lane.warn = 0.9;
       lane.dir = rng.chance(0.5) ? 1 : -1;
     }
     if (type === 'chute') {
