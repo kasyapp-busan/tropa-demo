@@ -211,7 +211,7 @@ async function boot() {
     } else if (id === 'book') {
       summitUI.logbook({
         name: meName(), date: summitDate(), runs: d.summitRuns || 0,
-        note: save.profile() === 'arailym' ? SUMMIT_NOTE : '', sign: SUMMIT_NOTE_SIGN, onCertificate: saveCertificate,
+        note: SUMMIT_NOTE, sign: SUMMIT_NOTE_SIGN, onCertificate: saveCertificate,
       });
     } else if (id === 'scope') {
       panoT = 9; view.setPanorama(true); audio.play('radio');

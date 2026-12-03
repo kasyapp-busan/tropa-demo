@@ -23,9 +23,9 @@ export const MAP_COLORS = { now: '#E04368', best: '#E8B23A' };
 const PARTNER_COLORS = { arailym: '#9B6BE8', kasym: '#4A90E2' };
 export const partnerColor = (id) => PARTNER_COLORS[id] || PARTNER_COLORS.kasym;
 
-// The note tucked into the summit book (shown to Арайлым only). Kasym: edit freely, line breaks are kept.
-export const SUMMIT_NOTE = 'Ты дошла.\nЧерез лавины, ветер, лёд и всех бородачей — до самого верха.\nЯ горжусь тобой больше, чем помещается в эту книгу.';
-export const SUMMIT_NOTE_SIGN = '— К. ♥';
+// The note tucked into the summit book (shown to everyone). Line breaks are kept.
+export const SUMMIT_NOTE = 'Поздравляю, ты стоишь на моей крыше.\nЕсли что, лавины сегодня — это я чихнул.\nНа спуске не топай, у меня дневной сон.';
+export const SUMMIT_NOTE_SIGN = '— Йети, сосед снизу 🐾';
 
 export const GIFT_EVERY_MS = 4 * 60 * 60 * 1000;
 export const GIFT_TOKENS = 15;
