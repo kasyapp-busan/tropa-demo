@@ -1,6 +1,6 @@
 // Visual layer: lanes, movers, props, player animation, effects, sky. Reads world + sim; never mutates them.
 import * as THREE from '../vendor/three.module.min.js';
-import { COLS, DECO, WRAP, moverX, seracState, windState, chuteState, isPlatformLane, isDeadlyType, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving } from './world.js';
+import { COLS, DECO, WRAP, moverX, seracState, windState, chuteState, isPlatformLane, isDeadlyType, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving, SUMMIT_TOP, SUMMIT_POIS } from './world.js';
 import { HOP_TIME, CRUMBLE_TIME } from './sim.js';
 import { makePropMesh, getPropGeometry, FACES_PLUS_X, propMaterial } from './props.js';
 import { createBatch, placeMatrix } from './batch.js';
@@ -78,6 +78,7 @@ const warmGlowMatFn = () => _warmGlowMat || (_warmGlowMat = new THREE.SpriteMate
 const DROP_BIOMES = new Set(['lhotse', 'yellow_band', 'south_col', 'death_zone', 'abruzzi', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck']);
 const ICE_CLIFF_BIOMES = new Set(['icefall', 'blue_glacier', 'serac_field', 'lhotse']);
 function isDropCell(lane, x) {
+  if (lane.summitVoid) return true; // past the top of Everest: only sky and the sea of clouds
   if (lane.movers || lane.type === 'serac') return false; // keep solid snow under cross-moving climbers & seracs
   if ((lane.ridge || lane.biome === 'summit' || lane.biome === 'k2_summit') && Math.abs(x) > COLS + 1) return true; // open sky/cloud drop-offs on BOTH sides at the ridge & summit!
   if (DROP_BIOMES.has(lane.biome) && x > COLS + 1) return true; // sheer right abyss
@@ -357,6 +358,203 @@ export function createView(scene, world, sim, opts = {}) {
     a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
   }
 
+  // ---------- Everest summit: five things to find, a sea of clouds, distant 8-thousanders, the mountain's shadow ----------
+  const hasDoc = typeof document.createElement === 'function';
+  function labelSprite(text, { bg = 'rgba(24,39,68,0.62)', fg = '#FFFBF5', h = 0.32, font = 700 } = {}) {
+    const w0 = Math.max(160, Math.min(600, text.length * 17 + 48));
+    const cv = document.createElement('canvas'); cv.width = w0 * 2; cv.height = 112;
+    const cx = cv.getContext('2d'); cx.scale(2, 2);
+    cx.fillStyle = bg; cx.beginPath(); cx.roundRect(2, 6, w0 - 4, 44, 14); cx.fill();
+    cx.fillStyle = fg; cx.font = `${font} 23px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, w0 / 2, 29);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false, depthWrite: false })); sp.userData.ownTex = true;
+    sp.scale.set((cv.width / cv.height) * h, h, 1);
+    return sp;
+  }
+  const poiFound = (id) => !!opts.summitFound?.()?.includes(id);
+  function buildSummitLane(g, batch, lane, n, view) {
+    const B = (x, y, z, w, h, d, c, sh) => batch.addBox(x, y, z, w, h, d, c, sh);
+    const flagLine = (x0, y0, z0, x1, y1, z1, N = 11) => {
+      for (let k = 0; k <= N; k++) {
+        const u = k / N, x = x0 + (x1 - x0) * u, z = z0 + (z1 - z0) * u, y = y0 + (y1 - y0) * u - Math.sin(u * Math.PI) * 0.18;
+        B(x - 0.02, y - 0.01, z - 0.02, 0.04, 0.02, 0.04, '#8C6A4A', false);
+        if (k > 0 && k < N) B(x - 0.07, y - 0.15, z - 0.005, 0.14, 0.13, 0.012, PALETTE.prayerFlags[k % 5], false);
+      }
+    };
+    view.extras.sparkles = new Map();
+    for (const [x, kind] of lane.obstacles) {
+      if (!kind.startsWith('summit_')) continue;
+      const id = kind.slice(7);
+      if (id === 'book') {
+        B(x - 0.42, 0, -0.32, 0.84, 0.34, 0.62, '#7C8597'); B(x - 0.36, 0.34, -0.27, 0.72, 0.035, 0.52, '#FFFFFF');
+        B(x - 0.28, 0.375, -0.17, 0.56, 0.03, 0.38, '#8F263F');
+        B(x - 0.26, 0.405, -0.15, 0.25, 0.025, 0.34, '#FFFBF0', false); B(x + 0.01, 0.405, -0.15, 0.25, 0.025, 0.34, '#FFF4E2', false);
+        for (let k = 0; k < 4; k++) { B(x - 0.22, 0.432, -0.1 + k * 0.07, 0.18, 0.004, 0.012, '#9AA7C0', false); B(x + 0.05, 0.432, -0.1 + k * 0.07, 0.16, 0.004, 0.012, '#9AA7C0', false); }
+        B(x + 0.14, 0.44, 0.02, 0.025, 0.02, 0.2, '#2E3D67');
+        B(x - 0.3, 0.12, 0.3, 0.2, 0.08, 0.012, '#E9C24F', false); // brass plate on the rock
+      } else if (id === 'scope') {
+        for (const [lx, lz] of [[-0.2, -0.1], [0.17, -0.1], [-0.02, 0.18]]) B(x + lx, 0, lz, 0.045, 0.78, 0.045, '#3B4254');
+        B(x - 0.2, 0.76, -0.12, 0.42, 0.06, 0.26, '#5E667A');
+        B(x - 0.19, 0.82, -0.26, 0.14, 0.14, 0.44, '#2B3347'); B(x + 0.06, 0.82, -0.26, 0.14, 0.14, 0.44, '#2B3347');
+        B(x - 0.2, 0.81, -0.29, 0.16, 0.16, 0.04, '#E9C24F'); B(x + 0.05, 0.81, -0.29, 0.16, 0.16, 0.04, '#E9C24F');
+        B(x - 0.1, 0.96, -0.08, 0.2, 0.03, 0.12, '#C84664');
+      } else if (id === 'tripod') {
+        const e = getPropGeometry('summit_tripod');
+        if (e) batch.addGeometry(e.geometry, placeMatrix(x, 0, 0, 0, 1.55));
+        B(x - 0.5, 0, -0.42, 1.0, 0.12, 0.84, '#F7F9FC'); // little wind-packed hump the tripod stands on
+        for (const [ax, az] of [[-2.7, -0.35], [2.7, -0.35], [-1.7, 0.48], [1.7, 0.48], [-0.6, -1.6], [0.7, 1.4]]) flagLine(x, 1.75, 0, x + ax, 0.06, az);
+        for (let k = 0; k < 5; k++) B(x - 0.34 + k * 0.15, 0.16 + (k % 2) * 0.05, 0.28, 0.1, 0.32 - (k % 3) * 0.06, 0.02, k % 2 ? '#FFFFFF' : '#FFF6E0', false); // khatas
+      } else if (id === 'lungta') {
+        B(x - 0.3, 0, -0.25, 0.6, 0.2, 0.5, '#8C8279'); B(x - 0.22, 0.2, -0.18, 0.44, 0.16, 0.36, '#9C948C'); B(x - 0.14, 0.36, -0.12, 0.28, 0.12, 0.24, '#7A7068');
+        for (let k = 0; k < 5; k++) B(x - 0.1 + (k % 2) * 0.02, 0.48 + k * 0.026, -0.08, 0.2, 0.024, 0.16, PALETTE.prayerFlags[k], false);
+        B(x + 0.2, 0, 0.12, 0.03, 0.9, 0.03, '#8C6A4A'); B(x + 0.23, 0.68, 0.12, 0.22, 0.16, 0.012, '#5B8FD0', false);
+      } else if (id === 'partner' && hasDoc) {
+        const fig = opts.makePartner?.();
+        if (fig) {
+          const holder = new THREE.Group(); holder.add(fig.mesh); holder.position.set(x, 0, 0); holder.rotation.y = 0.35;
+          const lb = labelSprite(`${fig.name} ♥`, { bg: 'rgba(200,70,100,0.85)', h: 0.28 }); lb.position.set(0, 1.62, 0); holder.add(lb);
+          g.add(holder); view.extras.partner = holder;
+        }
+      }
+      if (hasDoc) {
+        const sp = new THREE.Group();
+        const glow = new THREE.Sprite(glowMatFn()); glow.scale.set(1.0, 1.0, 1); sp.add(glow);
+        const gem = new THREE.Mesh(sgeo(0.16, 0.16, 0.16), smat('#F2C872')); gem.rotation.set(Math.PI / 4, 0, Math.PI / 4); sp.add(gem);
+        sp.position.set(x, id === 'tripod' ? 2.35 : id === 'partner' ? 1.95 : 1.25, 0);
+        sp.userData.gem = gem; sp.visible = !poiFound(id);
+        g.add(sp); view.extras.sparkles.set(id, sp);
+      }
+    }
+    // the flags she planted on an earlier summit are still here
+    if (n === SUMMIT_LANE && hasDoc) {
+      const old = opts.oldSummitFlags?.();
+      if (old) {
+        const e = getPropGeometry('summit_flags');
+        if (e) batch.addGeometry(e.geometry, placeMatrix(-1.4, 0, 0, 0.25, 1));
+        const lb = labelSprite(old, { bg: 'rgba(250,246,240,0.9)', fg: '#7A2338', h: 0.24 }); lb.position.set(-1.0, 1.55, 0); g.add(lb);
+      }
+    }
+  }
+
+  // Scenery that only exists up here: a sea of clouds below the summit, three 8-thousanders poking out of it,
+  // and the famous triangular shadow Everest throws west onto the clouds at sunrise.
+  const summitScene = new THREE.Group(); summitScene.visible = false; root.add(summitScene);
+  // the sea of clouds: one big soft painted layer far below (hard-edged boxes read as buildings in this view)
+  const SEA_W = 70, SEA_D = 64;
+  let sea = null, seaTex = null;
+  if (hasDoc) {
+    const paint = (w, h, fn) => { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); return c; };
+    const puff = (ctx, x, y, r, col, a) => {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(0.55, `rgba(${col},${a * 0.75})`); g.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    };
+    const cloudCanvas = paint(1024, 1024, (ctx, w, h) => {
+      ctx.fillStyle = 'rgba(255,250,248,0.55)'; ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 70; i++) { // clusters, drawn three times so the layer tiles left-right
+        const cx = hash2(i, 41) * w, cy = hash2(43, i) * h, R = 50 + hash2(i, 47) * 70;
+        for (const ox of [-w, 0, w]) {
+          puff(ctx, cx + ox, cy + R * 0.35, R * 1.25, '206,198,232', 0.45); // lavender belly
+          for (let k = 0; k < 6; k++) puff(ctx, cx + ox + (hash2(i * 7, k) - 0.5) * R * 1.6, cy + (hash2(k, i * 7) - 0.5) * R * 0.7, R * (0.45 + hash2(i, k * 3) * 0.45), '255,255,255', 0.95);
+          puff(ctx, cx + ox - R * 0.25, cy - R * 0.25, R * 0.5, '255,236,226', 0.5); // sun-warmed top
+        }
+      }
+    });
+    const fadeCanvas = paint(256, 256, (ctx, w, h) => { // fade the layer's edges into the sky
+      const g = ctx.createRadialGradient(w / 2, h / 2, w * 0.28, w / 2, h / 2, w * 0.5);
+      g.addColorStop(0, '#FFFFFF'); g.addColorStop(1, '#000000'); ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    });
+    seaTex = new THREE.CanvasTexture(cloudCanvas); seaTex.wrapS = seaTex.wrapT = THREE.RepeatWrapping; seaTex.repeat.set(1.6, 1.4); seaTex.colorSpace = THREE.SRGBColorSpace;
+    const fadeTex = new THREE.CanvasTexture(fadeCanvas);
+    sea = new THREE.Mesh(new THREE.PlaneGeometry(SEA_W, SEA_D), new THREE.MeshBasicMaterial({ map: seaTex, alphaMap: fadeTex, transparent: true, depthWrite: false, fog: false }));
+    sea.rotation.x = -Math.PI / 2; sea.position.set(0, -3.6, -SUMMIT_LANE - 10); sea.renderOrder = 1; sea.frustumCulled = false; summitScene.add(sea);
+  }
+  // a stepped voxel pyramid: dark rock faces with snow on the upper steps and a sunlit (left) ridge
+  const _pmat = new Map(); // peaks stay crisp: no fog, the air up here is clear
+  const pmat = (hex) => { let m = _pmat.get(hex); if (!m) { m = new THREE.MeshLambertMaterial({ color: hex, fog: false }); _pmat.set(hex, m); } return m; };
+  function makePeak(w, h, rock, snowFrom, seed) {
+    const pk = new THREE.Group();
+    const steps = 9;
+    for (let k = 0; k < steps; k++) {
+      const u = k / steps, sw = w * Math.pow(1 - u, 1.15) + 0.3, sh = h / steps;
+      const snowy = u >= snowFrom;
+      const ox = (hash2(k, seed) - 0.5) * 0.5 * (1 - u), oz = (hash2(seed, k) - 0.5) * 0.4;
+      const m = new THREE.Mesh(sgeo(+sw.toFixed(2), +(sh + 0.02).toFixed(2), +(sw * 0.75).toFixed(2)), pmat(snowy ? (k % 2 ? '#FFFFFF' : '#F1F5FB') : rock));
+      m.position.set(ox, k * sh + sh / 2, oz); pk.add(m);
+      // snow gullies and a sunlit ridge on the rock steps
+      if (!snowy) {
+        const g1 = new THREE.Mesh(sgeo(+(sw * 0.18).toFixed(2), +(sh * 1.02).toFixed(2), +(sw * 0.78).toFixed(2)), pmat('#F4F7FC')); g1.position.set(ox - sw * 0.22, k * sh + sh / 2, oz); pk.add(g1);
+        const g2 = new THREE.Mesh(sgeo(+(sw * 0.1).toFixed(2), +(sh * 1.02).toFixed(2), +(sw * 0.78).toFixed(2)), pmat('#E3E9F3')); g2.position.set(ox + sw * 0.26, k * sh + sh / 2, oz); pk.add(g2);
+      }
+    }
+    return pk;
+  }
+  // real neighbours, all lower than her now: Cho Oyu to the west, Makalu and Kangchenjunga to the east
+  const PEAKS = [
+    { name: 'Чо-Ойю · 8 188 м', x: -12, z: -SUMMIT_LANE - 24, w: 11, h: 4.6, rock: '#646C90' },
+    { name: 'Макалу · 8 485 м', x: 11, z: -SUMMIT_LANE - 15, w: 8, h: 5.0, rock: '#545C82' },
+    { name: 'Канченджанга · 8 586 м', x: 17, z: -SUMMIT_LANE - 30, w: 12, h: 5.1, rock: '#6E7398' },
+  ];
+  const peakLabels = [];
+  PEAKS.forEach((p, i) => {
+    const pk = makePeak(p.w, p.h, p.rock, 0.5, i + 3);
+    pk.position.set(p.x, -5.6, p.z); summitScene.add(pk);
+    if (hasDoc) { const lb = labelSprite(p.name, { h: 0.46 }); lb.position.set(p.x, -5.6 + p.h + 0.9, p.z); lb.material.opacity = 0; lb.renderOrder = 3; summitScene.add(lb); peakLabels.push(lb); }
+  });
+  // Everest's shadow: a long dark triangle laid on the cloud tops, pointing west (left)
+  const shShape = new THREE.Shape(); shShape.moveTo(0, -3.2); shShape.lineTo(0, 3.2); shShape.lineTo(-26, 0); shShape.closePath();
+  const shadowTri = new THREE.Mesh(new THREE.ShapeGeometry(shShape), new THREE.MeshBasicMaterial({ color: '#4E4C86', transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  shadowTri.rotation.x = -Math.PI / 2; shadowTri.position.set(-6, -3.5, -SUMMIT_LANE - 12); shadowTri.renderOrder = 2; summitScene.add(shadowTri);
+  let shadowLabel = null;
+  if (hasDoc) { shadowLabel = labelSprite('Тень Эвереста на облаках', { h: 0.4, bg: 'rgba(78,76,134,0.75)' }); shadowLabel.position.set(-9.5, -2.4, -SUMMIT_LANE - 13); shadowLabel.material.opacity = 0; shadowLabel.renderOrder = 3; summitScene.add(shadowLabel); }
+  let panoK = 0, panoOn = false;
+  function setPanorama(on) { panoOn = !!on; }
+  function updateSummitScene(dt, laneF) {
+    const show = world.mountain === 'everest' && laneF > SUMMIT_LANE - 14;
+    summitScene.visible = show;
+    if (!show) return;
+    if (seaTex) seaTex.offset.x -= dt * 0.0035;
+    panoK += ((panoOn ? 1 : 0) - panoK) * Math.min(1, dt * 3);
+    for (const lb of peakLabels) lb.material.opacity = panoK;
+    if (shadowLabel) shadowLabel.material.opacity = panoK;
+    shadowTri.material.opacity = 0.22 + 0.12 * panoK;
+  }
+
+  // Lungta, the "wind horse": a handful of printed prayer papers thrown into the wind
+  const papers = [];
+  const paperGeo = new THREE.PlaneGeometry(0.13, 0.17);
+  const paperMats = PALETTE.prayerFlags.map((hex) => new THREE.MeshLambertMaterial({ color: hex, side: THREE.DoubleSide }));
+  function throwLungta(x, lane) {
+    for (let k = 0; k < (reduced ? 40 : 130); k++) {
+      let p = papers.find((q) => !q.m.visible);
+      if (!p) { if (papers.length >= 160) break; p = { m: new THREE.Mesh(paperGeo, paperMats[k % 5]) }; root.add(p.m); papers.push(p); }
+      p.m.material = paperMats[k % 5]; p.m.visible = true;
+      p.m.position.set(x + (Math.random() - 0.5) * 0.4, 0.7, -lane + (Math.random() - 0.5) * 0.4);
+      p.vx = 0.6 + Math.random() * 2.6; p.vy = 2.2 + Math.random() * 3.2; p.vz = -0.4 - Math.random() * 1.6;
+      p.spin = new THREE.Vector3(Math.random() * 9, Math.random() * 9, Math.random() * 9); p.t = 0; p.life = 4 + Math.random() * 3;
+    }
+  }
+  function updatePapers(dt, t) {
+    for (const p of papers) {
+      if (!p.m.visible) continue;
+      p.t += dt;
+      if (p.t > p.life) { p.m.visible = false; continue; }
+      p.vy += (-0.9 + Math.sin(t * 3 + p.life * 7) * 1.1) * dt; // gentle flutter, slowly sinking
+      p.vx += 0.5 * dt;
+      p.m.position.x += p.vx * dt; p.m.position.y += p.vy * dt; p.m.position.z += p.vz * dt;
+      p.m.rotation.x += p.spin.x * dt; p.m.rotation.y += p.spin.y * dt; p.m.rotation.z += p.spin.z * dt;
+      const fade = Math.min(1, (p.life - p.t) / 0.8); p.m.scale.setScalar(Math.max(0.01, fade));
+    }
+  }
+  function summitHug(x, lane) {
+    const v = laneViews.get(lane);
+    if (v?.extras?.partner) v.extras.partner.userData.hugT = 1.4;
+    hearts(x, 1.1, -lane, 36); spawnRing(x, 0.2, -lane, '#E58FAE', 3.2, 0.7); saveBounce = 0.5;
+  }
+  function summitFound(id) {
+    for (const v of laneViews.values()) { const sp = v.extras.sparkles?.get(id); if (sp) { sp.visible = false; burst(sp.position.x, sp.position.y, -v.n, '#F2C872', 14, 1.6, 2.2, 0.6, 0.9); } }
+  }
+
   // ---------- lane construction ----------
   const perf = { builds: 0, buildMs: 0, buildMax: 0 };
   function buildLane(n) {
@@ -373,7 +571,7 @@ export function createView(scene, world, sim, opts = {}) {
     const platform = isPlatformLane(lane.type);
     const calm = opts.getCalmView ? !!opts.getCalmView() : true;
     const gMap = calm ? CALM_GROUNDS : GROUNDS;
-    const pal = gMap[lane.type === 'camp' ? 'camp' : lane.ground] || gMap.snow;
+    const pal = gMap[lane.type === 'camp' && !lane.summitZone ? 'camp' : lane.ground] || gMap.snow;
     const cols = SPAN * 2 + 1;
     const blocks = new THREE.InstancedMesh(blockGeo, blockMat, cols);
     blocks.receiveShadow = true;
@@ -401,7 +599,13 @@ export function createView(scene, world, sim, opts = {}) {
         if (lane.type === 'gate_closed') hex = '#E3ECF8';
       }
       c.set(hex).offsetHSL(0, outer && calm && !drop ? -0.14 : 0, (hash2(x, n * 3) - 0.5) * (calm && !outer ? 0.012 : 0.03) + (outer && calm && !drop ? -0.14 : 0));
-      m4.makeTranslation(x, y, 0);
+      if (lane.summitZone && !drop) {
+        // the summit dome: bright wind-packed snow that falls away at the edges (cornice rim)
+        c.set(outer ? '#E9EEF6' : r < 0.5 ? '#FBFCFF' : '#F2F6FB');
+        y = -0.17 - (Math.abs(x) > COLS ? (Math.abs(x) - COLS) * 0.22 : 0) - Math.max(0, n - SUMMIT_TOP + 2) * 0.05 * Math.abs(x) / COLS;
+      }
+      if (lane.summitVoid) m4.makeScale(0.0001, 0.0001, 0.0001);
+      else m4.makeTranslation(x, y, 0);
       blocks.setMatrixAt(i, m4); blocks.setColorAt(i, c); i++;
     }
     blocks.instanceMatrix.needsUpdate = true; blocks.instanceColor.needsUpdate = true;
@@ -507,7 +711,7 @@ export function createView(scene, world, sim, opts = {}) {
       batch.addGeometry(e.geometry, placeMatrix(x, y, 0, rot, scale));
     };
     for (const [x, kind] of lane.obstacles) {
-      if (kind === 'tent_mess_tail' || kind === 'snowman') continue;
+      if (kind === 'tent_mess_tail' || kind === 'snowman' || kind.startsWith('summit_')) continue;
       const rot = (hash2(n, x * 5) < 0.5 ? 0 : Math.PI / 2) * (kind.startsWith('tent') ? 1 : hash2(x, n));
       place(kind, kind === 'tent_mess' ? x + 0.5 : x, 1, kind === 'tent_mess' ? 0 : rot);
     }
@@ -573,7 +777,7 @@ export function createView(scene, world, sim, opts = {}) {
       }
     }
     // Warm twilight/night golden lantern light pools on camp lanes & Balcony stove
-    if ((lane.type === 'camp' || lane.special === 'balcony') && typeof document.createElement === 'function') {
+    if ((lane.type === 'camp' || lane.special === 'balcony') && !lane.summitVoid && !lane.summitZone && typeof document.createElement === 'function') {
       const lamp = new THREE.Sprite(warmGlowMatFn());
       const lx = lane.special === 'balcony' ? (lane.balconyStoveX ?? 1) : (n % 2 ? -COLS - 1.2 : COLS + 1.2);
       lamp.scale.set(lane.special === 'balcony' ? 3.2 : 2.8, lane.special === 'balcony' ? 3.2 : 2.8, 1);
@@ -603,7 +807,7 @@ export function createView(scene, world, sim, opts = {}) {
         if (r < 0.55) batch.addBox(x - 0.32 + r * 0.2, 0.004, -0.3 + hash2(n, x) * 0.5, 0.42 + r * 0.3, 0.006, 0.05, '#F4FBFF', false);
         if (r > 0.8) batch.addBox(x - 0.2, 0.004, -0.1, 0.03, 0.006, 0.36, '#6FA6D6', false);
       }
-    } else addDetails(batch, lane, n, platform, SPAN, calm);
+    } else if (!lane.summitVoid) addDetails(batch, lane, n, platform, SPAN, calm);
     if (lane.type === 'queue') for (let x = -SPAN; x <= SPAN; x += 3) { batch.addBox(x - 0.03, 0, -0.15, 0.06, 0.62, 0.06, '#C9D2DC'); }
     if (lane.type === 'chute' && lane.chutes) {
       // Static impact scree pebbles merged into the lane batch (0 extra draw calls)
@@ -618,7 +822,8 @@ export function createView(scene, world, sim, opts = {}) {
     const yl = yetiLaneOf(world);
     if (yl && n < yl && n >= yl - 3 && !platform) addYetiPrints(batch, -4.0 + (yl - n) * 1.15);
     if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
-    if (lane.special === 'summit') place('summit_tripod', 0.5, 1.2);
+    if (lane.special === 'summit' && world.mountain === 'k2') place('summit_tripod', 0.5, 1.2);
+    if (lane.summitZone) buildSummitLane(g, batch, lane, n, view);
     if (lane.landmark === 'resting_climber') place('resting_climber', -(COLS + 1.1), 1.05, 0.25);
     if (lane.landmark === 'memorial_cairn') place('memorial_cairn', COLS + 1.1, 1.05, -0.2);
     if (lane.special === 'fork' && lane.fork) {
@@ -631,7 +836,7 @@ export function createView(scene, world, sim, opts = {}) {
       for (let k = -COLS - 1; k <= COLS + 1; k++) batch.addBox(k - 0.11, 0.3, 0.29, 0.22, 0.24, 0.02, PALETTE.prayerFlags[(k + 10) % 5]);
     }
     // prayer-flag strings over camps, Base Camp and Prayer Pass lanes (merged, no extra draw calls)
-    if ((n < -4 || n > 3) && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'prayer_pass' && !platform && hash2(n, 99) < 0.45) || ((lane.biome === 'base_camp' || lane.biome === 'k2_base') && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
+    if ((n < -4 || n > 3) && !lane.summitVoid && !lane.summitZone && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'prayer_pass' && !platform && hash2(n, 99) < 0.45) || ((lane.biome === 'base_camp' || lane.biome === 'k2_base') && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
       const y0 = 1.7, x0 = -DECO + 1.5, x1 = DECO - 1.5, N = 30;
       for (let k = 0; k <= N; k++) {
         const u = k / N, x = x0 + (x1 - x0) * u, y = y0 - Math.sin(u * Math.PI) * 0.45;
@@ -1277,6 +1482,21 @@ export function createView(scene, world, sim, opts = {}) {
           pg.mesh.rotation.y = Math.sin(t * 1.4) * 0.25;
         }
       }
+      if (v.extras.sparkles) {
+        for (const sp of v.extras.sparkles.values()) {
+          if (!sp.visible) continue;
+          sp.userData.gem.rotation.y = t * 2.4;
+          sp.userData.gem.position.y = Math.sin(t * 2.6 + v.n) * 0.08;
+        }
+      }
+      if (v.extras.partner) {
+        const pt = v.extras.partner;
+        const want = Math.atan2(sim.state.x - pt.position.x, -sim.state.lane + v.n) ; // turn towards her
+        pt.rotation.y += (Math.max(-1.2, Math.min(1.2, want)) - pt.rotation.y) * Math.min(1, dt * 3);
+        const hug = pt.userData.hugT || 0;
+        if (hug > 0) { pt.userData.hugT = Math.max(0, hug - dt); pt.position.y = Math.abs(Math.sin(hug * 11)) * 0.3; }
+        else pt.position.y = Math.abs(Math.sin(t * 2.2)) * 0.03; // shifts from foot to foot in the cold
+      }
       const flagHuntGold = !!sim.state.twists?.includes('flag_hunt') && isDeadlyType(lane.type);
       const gold = weatherPhase === 'clear' || flagHuntGold;
       for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * (gold ? 4.4 : 2.2); pk.position.y = (gold ? 0.18 : 0.14) + Math.sin(t * 3 + v.n) * 0.05; } }
@@ -1382,6 +1602,8 @@ export function createView(scene, world, sim, opts = {}) {
     }
 
     updateAvalanche(dt, t);
+    updateSummitScene(dt, laneF);
+    if (papers.length) updatePapers(dt, t);
 
     // fx (pooled)
     for (let i = fx.length - 1; i >= 0; i--) {
@@ -1531,6 +1753,7 @@ export function createView(scene, world, sim, opts = {}) {
     aval.visible = false; weatherK = 0; weatherPhase = null;
     rescueAnim = null; rescueGrp.visible = false; rescueRope.visible = false;
     flareAnim = null; flareGrp.visible = false; guideGrp.visible = false; summitFlagsGrp.visible = false; cloudMesh.visible = false;
+    for (const p of papers) p.m.visible = false; panoOn = false; panoK = 0;
     for (const pool of moverPools.values()) { pool.count = 0; pool.mesh.count = 0; pool.mesh.visible = false; }
     climberGlowMesh.count = 0; climberGlowMesh.visible = false;
     saveBounce = 0; teaAuraMat.opacity = 0;
@@ -1563,5 +1786,6 @@ export function createView(scene, world, sim, opts = {}) {
     if (v) disposeLane(v);
   }
 
-  return { update, onEvents, reset, relayout, rebuildAbove, rebuildAll, rebuildLane, celebrate, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world) };
+  return { update, onEvents, reset, relayout, rebuildAbove, rebuildAll, rebuildLane, celebrate, setWorld(w, si) { world = w; sim = si; }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world),
+    throwLungta, summitHug, summitFound, setPanorama, hearts, spawnRing };
 }

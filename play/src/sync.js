@@ -159,6 +159,11 @@ export function mergeSaveWithCloud(local, cloud) {
     const uLm = union(local.litterMilestones, bk.litterMilestones);
     if (uLm.length > (local.litterMilestones?.length || 0)) { patch.litterMilestones = uLm; changed = true; }
     if ((bk.summitPostcardAt || 0) > 0 && !(local.summitPostcardAt || 0)) { patch.summitPostcardAt = bk.summitPostcardAt; changed = true; }
+    if ((bk.summitAt || 0) > 0 && (!(local.summitAt || 0) || bk.summitAt < local.summitAt)) { patch.summitAt = bk.summitAt; changed = true; }
+    if ((bk.summitRuns || 0) > 0 && !(local.summitRuns || 0)) { patch.summitRuns = bk.summitRuns; changed = true; }
+    const uSf = union(local.summitFound, bk.summitFound);
+    if (uSf.length > (local.summitFound?.length || 0)) { patch.summitFound = uSf; changed = true; }
+    if (bk.summitV2Seen && !local.summitV2Seen) { patch.summitV2Seen = true; changed = true; }
   }
   // Keep ghost trace for the best run (or adopt cloud ghost if local doesn't have one)
   const gE = (cloudBest > (local.best || 0) && cloudGhostE) ? cloudGhostE : (local.ghost?.everest || cloudGhostE || null);
@@ -175,6 +180,8 @@ export function mergeSaveWithCloud(local, cloud) {
     || (local.unlocked?.length || 0) > (bk?.unlocked?.length || 0)
     || (local.badges?.length || 0) > (bk?.badges?.length || 0)
     || (local.eggs?.length || 0) > (bk?.eggs?.length || 0)
+    || (local.summitFound?.length || 0) > (bk?.summitFound?.length || 0)
+    || (!!local.summitV2Seen && !bk?.summitV2Seen)
     || (!!local.ghost?.everest && !cloud.ghostEverest)
     || (!!local.ghost?.k2 && !cloud.ghostK2)
     || (k2Stale && ((Number(cloud.bestK2) || 0) > 0 || !!cloud.ghostK2 || !!bk));

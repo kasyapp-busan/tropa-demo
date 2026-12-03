@@ -21,6 +21,8 @@ const BADGE_ART = {
   everest_7k: { bg: ['#F7D774', '#E0A22E'], how: 'поднимись на Эвересте выше 7 000 м', g: '<path d="M2 24 11 9l4 6 4-8 9 17z" fill="#fff"/><text x="15" y="22.4" text-anchor="middle" font-size="6.6" font-weight="800" fill="#B07A12" font-family="system-ui,sans-serif">7000</text>' },
   everest_summit: { bg: ['#F4B27A', '#C8455F'], how: 'дойди до вершины Эвереста, 8 848 м', g: '<path d="M3 26 15 9l12 17z" fill="#fff"/><path d="M15 9V2.5" stroke="#fff" stroke-width="1.6"/><path d="M15.7 2.6h6.3l-1.9 2.1 1.9 2.1h-6.3z" fill="#fff"/>' },
   summit_postcard: { bg: ['#F2A7C0', '#6C9BDA'], how: 'поставь флаг на вершине Эвереста', g: '<path d="M9 25V6M20 25V6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/><path d="M9.8 6h7.4l-2.2 2.6 2.2 2.6H9.8z" fill="#fff"/><path d="M20.8 6h6.4l-2 2.6 2 2.6h-6.4z" fill="#fff" opacity=".8"/>' },
+  summit_explorer: { bg: ['#FFE49E', '#C8455F'], how: 'найди на вершине Эвереста все 5 секретов', g: '<path d="M3 26 15 9l12 17z" fill="#fff"/><path d="m15 1.8 1.3 2.7 2.9.4-2.1 2 .5 2.9-2.6-1.4-2.6 1.4.5-2.9-2.1-2 2.9-.4z" fill="#fff"/><path d="M11 21h8" stroke="#C8455F" stroke-width="1.6" stroke-linecap="round"/>' },
+  summit_hug: { bg: ['#F7B6CB', '#C84664'], how: 'найди на вершине того, кто тебя ждёт', g: '<path d="M15 25c-6-4-10-7.5-10-12a5 5 0 0 1 10-1.4A5 5 0 0 1 25 13c0 4.5-4 8-10 12z" fill="#fff"/><path d="M9 6 15 1l6 5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/>' },
   k2_abruzzi: { bg: ['#8FA6D6', '#3B5487'], how: 'поднимись на K2 выше 6 000 м', g: '<path d="M3 26 15 4l12 22z" fill="#fff"/><path d="M15 9.5 19 15l-2 3 3 5" stroke="#3B5487" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-dasharray="2 2"/>' },
   k2_pyramid: { bg: ['#6B7590', '#262D42'], how: 'пройди на K2 Чёрную пирамиду, 7 000 м', g: '<path d="M4 25 15 6l11 19z" fill="#fff"/><path d="M9.5 18h11M7.6 21.5h14.8" stroke="#262D42" stroke-width="1.6"/>' },
   k2_bottleneck: { bg: ['#8FD8DF', '#2C8F9E'], how: 'пройди на K2 Горлышко, 8 000 м', g: '<path d="M12 3h6v5c0 2 4 4 4 9v6a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-6c0-5 4-7 4-9z" fill="#fff"/><path d="M11 17h8" stroke="#2C8F9E" stroke-width="1.6"/>' },
@@ -32,8 +34,10 @@ const BADGE_ART = {
   clean_mountain: { bg: ['#A6DB98', '#56A653'], how: 'собери 5 мусора за один забег', g: '<path d="M6 24C6 12 13 6 24 5c0 11-7 19-18 19z" fill="#fff"/><path d="M7 23 17 13" stroke="#56A653" stroke-width="1.8" stroke-linecap="round"/>' },
   mountain_keeper: { bg: ['#7CC6A0', '#2F7D5B'], how: 'собери 30 мусора за все забеги', g: '<path d="M15 26c-6-4-10-7.5-10-12a5 5 0 0 1 10-1.4A5 5 0 0 1 25 14c0 4.5-4 8-10 12z" fill="#fff"/><path d="M11 17c2-3 5-4 8-4-1 3-4 5-8 4z" fill="#2F7D5B"/>' },
 };
+const LEGEND_BADGES = new Set(['everest_summit', 'summit_explorer']); // shimmer gold rim: the big ones
 const medal = (id, cls = '') => {
   const a = BADGE_ART[id] || { bg: ['#F7D774', '#E0A22E'], g: '' };
+  if (LEGEND_BADGES.has(id)) cls += ' legend';
   return `<span class="medal-disc ${cls}" style="--m1:${a.bg[0]};--m2:${a.bg[1]}" aria-hidden="true"><svg viewBox="0 0 30 30">${a.g}</svg></span>`;
 };
 
@@ -131,6 +135,8 @@ export const BADGES = [
   { id: 'everest_7k', name: 'Выше 7 000 м', sub: 'Эверест' },
   { id: 'everest_summit', name: 'Вершина 8 848 м', sub: 'Эверест' },
   { id: 'summit_postcard', name: 'Открытка с вершины', sub: 'Два флага на 8 848 м' },
+  { id: 'summit_hug', name: 'Вместе на вершине', sub: 'Обнимашки на 8 848 м' },
+  { id: 'summit_explorer', name: 'Хранительница вершины', sub: 'Все 5 секретов 8 848 м' },
   { id: 'k2_abruzzi', name: 'Ребро Абруцци', sub: 'K2 · 6 000 м' },
   { id: 'k2_pyramid', name: 'Чёрная пирамида', sub: 'K2 · 7 000 м' },
   { id: 'k2_bottleneck', name: 'Горлышко K2', sub: 'K2 · 8 000 м' },
@@ -159,7 +165,7 @@ const KASYM_WARDROBE_FREE = new Set([
 export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
   onProfile, getRival, getSyncStatus, getThumb, onCampGiftFromResults, onCheckpoint, onHome,
-  sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap,
+  sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap, onSummitCert,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
   const root = document.createElement('div');
@@ -212,6 +218,7 @@ export function createShell({
   // Capture phase + stopPropagation so the same Space press does not also make her hop.
   window.addEventListener('keydown', (e) => {
     if (!visible()) return;
+    if (document.getElementById('sm-modal')?.classList.contains('on')) return; // summit window on top: it handles its own keys
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
     if (currentScreen === 'results') {
@@ -478,6 +485,7 @@ export function createShell({
           <nav class="os-dock" aria-label="Что дальше">
             ${gc ? `<button type="button" data-a="camp-gift" class="os-gift"><span class="og-ic" aria-hidden="true">🎁</span><span class="og-tx"><b>Оставить подарок для ${rivalGenitive(save.rival())}</b><small>${esc(gc.name)}${gc.lane != null ? ` · ${fmt(altitudeAt(gc.lane, m))} м` : ''}</small></span></button>` : ''}
             ${run.unlockedK2 ? '<button type="button" data-a="go-k2" class="os-k2">🏔 Попробовать K2</button>' : ''}
+            ${run.summited && !isK2 ? '<button type="button" data-a="cert" class="os-k2">📜 Сертификат восхождения</button>' : ''}
             <button type="button" data-a="home" class="os-menu" title="Меню и выбор лагеря">${MENU_ICON}<span>Меню</span></button>
             <button type="button" data-a="again" class="primary os-again"><span class="oa-tx">Ещё раз${againSub}</span>${desk ? '<kbd>R</kbd>' : ''}</button>
           </nav>
@@ -496,6 +504,7 @@ export function createShell({
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'home') { sfx?.('ui'); onHome?.(); title(); return; }
       if (a === 'camp-gift' && run.giftCamp) { sfx?.('ui'); onCampGiftFromResults?.(run.giftCamp, run); return; }
+      if (a === 'cert') { sfx?.('ui'); onSummitCert?.(); return; }
       if (a === 'go-k2') { sfx?.('ui'); save.set({ mountain: 'k2' }); onMountain?.('k2'); hide(); onStart({ mountain: 'k2', band: 0 }); return; }
       if (a === 'again') { restartFromResults(); }
     });

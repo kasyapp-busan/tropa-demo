@@ -42,6 +42,7 @@ export function createSim(world, opts = {}) {
     guide: null, guideDone: false, hold: new Map(), // Lantern Sherpa crossing guard: { lane, end, wait }; held rows -> { off, since }
     goldenYakCaught: false, // Geneva Spur clear-window Golden Sherpa Yak bonus
     summitWait: false, summitPlanted: false, summitPlantT: 0, // interactive Everest summit flag planting
+    summitExplore: false, // Everest: after the flags, free roam on the summit plateau until she chooses to finish
     chase: null,          // { phase: 'warn' | 'run' | 'done', front (lane float), t0, start }
     chasesDone: new Set(),
     crumble: new Map(),   // "lane,x" -> elapsed seconds since stepped on
@@ -83,7 +84,21 @@ export function createSim(world, opts = {}) {
     s.summitPlanted = true;
     s.summitWait = false;
     s.summitPlantT = s.t;
+    if (world.mountain !== 'k2') s.summitExplore = true;
     emit('summit_plant', { lane: s.lane, x: s.x });
+    return true;
+  }
+
+  // Start the run already standing on the summit (menu checkpoint «Вершина»): flags are planted, free roam.
+  function startOnSummit() {
+    s.summited = true; s.summitT = s.t; s.summitPlanted = true; s.summitExplore = true; s.summitWait = false;
+    s.o2 = 1; s.o2Low = false;
+  }
+  // Leave the summit: ends the run as a summit finish (results screen with the summit stamps).
+  function finishSummit() {
+    if (!s.alive || !s.summitExplore) return false;
+    s.alive = false; s.cause = 'summit'; s.deathT = s.t; s.riding = null; s.hop = -1;
+    emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) });
     return true;
   }
 
@@ -127,7 +142,9 @@ export function createSim(world, opts = {}) {
       s.alive = false; s.cause = 'gate'; s.deathT = s.t; emit('death', { cause: 'gate', lane: s.lane, x: s.x, alt: altOf(s.maxLane) });
       return;
     }
-    if (tl > summitLane + 6) { emit('bump', { dir }); return; }
+    if (tl > (world.summitTop ?? summitLane + 6)) { emit('bump', { dir, edge: true }); return; }
+    // exploring the summit: the way down is roped off (the climb is over; finish it with the button)
+    if (s.summitExplore && tl < summitLane) { emit('bump', { dir, edge: true }); return; }
     const target = laneObj(tl);
     if (!targetPlat && target.obstacles.has(tx)) { emit('bump', { dir, prop: target.obstacles.get(tx) }); return; }
     s.fromX = s.x; s.fromLane = s.lane; s.toX = tx; s.toLane = tl; s.hop = 0;
@@ -386,7 +403,7 @@ export function createSim(world, opts = {}) {
     s.t += dt;
     if (!s.alive) return;
     // Summit ending: K2 auto-finishes after 3.5 s; Everest waits for player to plant both flags (auto-finishes 2.6 s after planting)
-    if (s.summited && !s.summitWait) {
+    if (s.summited && !s.summitWait && !s.summitExplore) {
       const doneAt = s.summitPlanted ? s.summitPlantT + 2.6 : s.summitT + 3.5;
       if (s.t >= doneAt) { s.alive = false; s.cause = 'summit'; s.deathT = s.t; emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) }); return; }
     }
@@ -515,5 +532,5 @@ export function createSim(world, opts = {}) {
   }
 
   function drain() { const e = s.events; s.events = []; return e; }
-  return { state: s, laneT, input, setAnchor, plantSummitFlag, chooseCampCard, step, drain };
+  return { state: s, laneT, input, setAnchor, plantSummitFlag, startOnSummit, finishSummit, chooseCampCard, step, drain };
 }

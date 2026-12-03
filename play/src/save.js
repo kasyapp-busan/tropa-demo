@@ -30,6 +30,10 @@ const DEFAULTS = {
   startCp: { everest: 0, k2: 0 }, // chosen checkpoint band index in main menu (0 = Base Camp)
   badges: [],              // unlocked expedition badges
   summitPostcardAt: 0,     // timestamp when twin flags were planted on Everest summit
+  summitAt: 0,             // timestamp of the first Everest summit
+  summitRuns: 0,           // how many runs it took to reach the summit the first time
+  summitFound: [],         // summit secrets found: book, scope, tripod, lungta, partner
+  summitV2Seen: false,     // one-time "the summit has new things" welcome shown
   ghost: { everest: null, k2: null }, // best run trace: [[lane, x, t], ...]
   seenIntro: false,
   eggs: [],                // found Easter egg ids

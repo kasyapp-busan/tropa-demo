@@ -19,7 +19,10 @@ import { rollCampCards } from './campcards.js';
 import { createEggs } from './eggs.js';
 import { createWardrobe } from './wardrobe.js';
 import { createRouteCard } from './routecard.js';
-import { KASYM_BEST_LANE, MAP_COLORS, partnerColor } from './personal.js';
+import { KASYM_BEST_LANE, MAP_COLORS, partnerColor, SUMMIT_NOTE, SUMMIT_NOTE_SIGN } from './personal.js';
+import { createSummitUI, composePhoto, drawCertificate, downloadDataUrl, fmtDate, SUMMIT_POI_COUNT } from './summit.js';
+import { compositeOutfit, buildVoxelGeometry } from './voxel.js';
+import { PLAYER_VOXEL } from './player.js';
 
 const fmtAlt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const params = new URLSearchParams(location.search);
@@ -149,6 +152,116 @@ async function boot() {
     audio.play('badge');
   }
 
+  // ---------- Everest summit: arrival moment, free roam with five secrets, photo, certificate ----------
+  const summitUI = createSummitUI({ sfx: (n) => { audio.unlock(); audio.play(n); } });
+  const SUMMIT_BAND = 5;
+  const meName = () => (save.profile() === 'kasym' ? 'Касым' : 'Арайлым');
+  const meFem = () => save.profile() !== 'kasym';
+  const hasSummited = (d = save.get()) => (d.badges || []).includes('everest_summit') || (d.best || 0) >= SUMMIT_LANE;
+  const summitDate = (d = save.get()) => fmtDate(d.summitAt || d.summitPostcardAt || Date.now());
+  const onSummitNow = () => mode === 'play' && !!sim?.state?.alive && !!sim.state.summitExplore && world?.mountain !== 'k2';
+  let slowmo = 1, camDz = 0, summitCamT = 0, panoT = 0;
+  const panoTimers = [];
+  function summitArrival() {
+    const d = save.get();
+    const first = !d.summitAt && !d.summitPostcardAt;
+    if (first && !QA_MODE) save.set({ summitAt: Date.now(), summitRuns: (d.runs || 0) + 1 });
+    if (!reducedMotion) slowmo = 0.2;
+    summitUI.flash();
+    summitCamT = 6.5;
+    const runs = save.get().summitRuns;
+    summitUI.arrive({
+      kicker: 'Эверест · Джомолунгма · Сагарматха', big: '8 848<small>м</small>',
+      line: `${meName()}, ты на крыше мира`,
+      meta: first ? `${summitDate()}${runs ? ` · попытка №${runs}` : ''}` : 'снова на вершине · поставь флаги',
+      ms: 5600,
+    });
+    audio.music('summit');
+  }
+  function summitWelcomeBack() {
+    summitUI.arrive({ kicker: 'Вершина Эвереста', big: '8 848<small>м</small>', line: `С возвращением, ${meName()}`, meta: 'гуляй, ищи искорки, делай фото', ms: 3600 });
+    summitCamT = 3.5;
+    audio.music('summit');
+  }
+  function saveCertificate() {
+    const d = save.get();
+    const url = drawCertificate({
+      name: meName(), fem: meFem(), date: summitDate(d), runs: d.summitRuns || d.runs, tokens: d.tokens, litter: d.litter,
+      eggs: (d.eggs || []).length, badges: (d.badges || []).length, signer: save.profile() === 'kasym' ? 'Тропа' : 'Касым',
+    });
+    downloadDataUrl(url, 'tropa-sertifikat-everest.png');
+    summitUI.showShot(url);
+  }
+  function takePhoto() {
+    if (!onSummitNow() || summitUI.isOpen()) return;
+    renderer.render(scene, camera); // draw now so the canvas still holds the frame when we copy it
+    const url = composePhoto(renderer.domElement, sky.colors(lastSkyKey), { title: 'Вершина Эвереста · 8 848 м', sub: `${meName()} · ${fmtDate(Date.now())}` });
+    downloadDataUrl(url, `tropa-vershina-${new Date().toISOString().slice(0, 10)}.png`);
+    summitUI.flash(); summitUI.showShot(url); audio.play('ui');
+  }
+  function summitPoi(id) {
+    const s = sim.state, d = save.get();
+    const found = d.summitFound || [];
+    const first = !found.includes(id);
+    if (first) { save.set({ summitFound: [...found, id] }); view.summitFound(id); audio.play('egg'); }
+    const partnerId = save.rival(), partnerName = partnerId === 'kasym' ? 'Касым' : 'Арайлым';
+    if (id === 'tripod') {
+      summitUI.plaque({ name: meName(), fem: meFem(), date: summitDate() });
+      audio.play('summit'); view.celebrate(s.x, s.lane);
+    } else if (id === 'book') {
+      summitUI.logbook({
+        name: meName(), date: summitDate(), runs: d.summitRuns || 0,
+        note: save.profile() === 'arailym' ? SUMMIT_NOTE : '', sign: SUMMIT_NOTE_SIGN, onCertificate: saveCertificate,
+      });
+    } else if (id === 'scope') {
+      panoT = 9; view.setPanorama(true); audio.play('radio');
+      hud.radio('Слева, далеко — Чо-Ойю, 8 188 м. Справа — Макалу и Канченджанга.', 4300);
+      panoTimers.push(setTimeout(() => { if (panoT > 0) hud.radio('Тёмный треугольник на облаках — тень Эвереста. За спиной — Лхоцзе, 8 516 м.', 4300); }, 4400));
+    } else if (id === 'lungta') {
+      view.throwLungta(s.x, s.lane);
+      hud.toast('🎏 Лунгта — «конь ветра»', 'загадай желание: ветер разнесёт его по миру', 3400);
+      audio.play('prayer_chime');
+    } else if (id === 'partner') {
+      view.summitHug(s.x, s.lane);
+      hud.toast(`${partnerName} ${partnerId === 'kasym' ? 'ждал' : 'ждала'} тебя на вершине ♥`, 'с цветами — прямо на 8 848 м', 3600);
+      audio.play('gift');
+      awardBadge('summit_hug');
+    }
+    if (first && (save.get().summitFound || []).length >= SUMMIT_POI_COUNT) {
+      setTimeout(() => {
+        awardBadge('summit_explorer');
+        save.set({ tokens: (save.get().tokens || 0) + 100 });
+        hud.toast('✦ Все секреты вершины!', '+100 флажков · ты знаешь Эверест наизусть', 3600);
+        audio.play('record'); view.celebrate(sim.state.x, sim.state.lane);
+      }, 1400);
+    }
+  }
+  function applySummitStart(lane) {
+    const s = sim.state;
+    if (world.mountain !== 'k2' && lane >= SUMMIT_LANE) { sim.startOnSummit(); s.x = s.fromX = s.toX = 0; }
+    else { s.summited = false; s.summitPlanted = false; s.summitExplore = false; s.summitWait = false; }
+  }
+  const partnerGeo = new Map();
+  const partnerMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  function makePartner() {
+    const who = save.rival();
+    let geo = partnerGeo.get(who);
+    if (!geo) {
+      const w = player.wardrobe, isK = who === 'kasym';
+      const outfit = isK
+        ? { ...w.outfits.kasymDefault, outer: 'downsuit_red', pants: 'shell_black', shoes: 'boots_8000', head: 'beanie_pompom', hair: 'none', bag: 'bouquet_flowers' }
+        : { ...w.outfits.default, outer: 'puffer_sky', shoes: 'boots_8000', ears: 'earmuffs_pink', hair: 'hair_long', bag: 'bouquet_flowers' };
+      const grid = compositeOutfit(isK && w.bodyKasym ? w.bodyKasym : w.body, w.outfits, w.itemsById, outfit);
+      geo = buildVoxelGeometry(grid, PLAYER_VOXEL); geo.userData.shared = true; partnerGeo.set(who, geo);
+    }
+    const mesh = new THREE.Mesh(geo, partnerMat); mesh.castShadow = true;
+    return { mesh, name: who === 'kasym' ? 'Касым' : 'Арайлым' };
+  }
+  summitUI.setHandlers({ onFinish: () => { if (onSummitNow()) sim.finishSummit(); }, onPhoto: takePhoto });
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyF' && !e.repeat && !e.metaKey && !e.ctrlKey && onSummitNow()) { e.preventDefault(); takePhoto(); }
+  });
+
   // Sample ghost climber positions (own PB trace + live synced partner ghost on Everest & K2)
   function sampleTrace(trace, t) {
     if (!trace || trace.length < 2) return null;
@@ -195,7 +308,7 @@ async function boot() {
     const cp = runCps.find((c) => c.band === raw);
     if (!cp) return raw; // preserve band if world hasn't switched mountain yet
     const gated = !isK2 && !world.summitOpen && cp.lane > GATE_LANE;
-    return (!gated && best >= cp.at) ? raw : 0;
+    return (!gated && (best >= cp.at || (cp.summit && hasSummited(d)))) ? raw : 0;
   }
 
   function getMenuInfo() {
@@ -206,7 +319,7 @@ async function boot() {
     const cps = [{ band: 0, lane: 0, name: isK2 ? 'Базовый лагерь K2' : 'Базовый лагерь', shortName: 'База', alt: world.baseAlt, unlocked: true }];
     for (const c of runCps) {
       const gated = !isK2 && !world.summitOpen && c.lane > GATE_LANE;
-      const unlocked = !gated && best >= c.at;
+      const unlocked = !gated && (best >= c.at || (c.summit && hasSummited(d)));
       cps.push({ band: c.band, lane: c.lane, name: c.name, shortName: c.name, alt: c.alt || world.altitudeAt(c.lane), unlocked });
     }
     let forecast = '';
@@ -235,7 +348,10 @@ async function boot() {
     sky.setMountain(m);
     sim = createSim(world);
     runCps = checkpointLanes(world);
+    if (!isK2) runCps.push({ band: SUMMIT_BAND, at: SUMMIT_LANE, lane: SUMMIT_LANE, name: 'Вершина', alt: 8848, summit: true });
     runCampsNotified = new Set();
+    camDz = 0; summitCamT = 0; panoT = 0; slowmo = 1; for (const t of panoTimers) clearTimeout(t); panoTimers.length = 0;
+    summitUI.hideCard(); summitUI.close();
     runTrace = [[0, 0, 0]];
     runNewBadges = [];
     runJustUnlockedK2 = false;
@@ -260,9 +376,12 @@ async function boot() {
     if (startLane > 0) {
       sim.state.lane = sim.state.maxLane = startLane;
       sim.state.x = (startLane === START_LANE && params.has('px')) ? parseInt(params.get('px'), 10) : world.pathAt(startLane);
+      if (!isK2 && startLane >= SUMMIT_LANE && !(startLane === START_LANE && params.get('summitwait') === '1')) applySummitStart(startLane);
       runTrace = [[startLane, sim.state.x, 0]];
     }
-    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags, getSpan: worldSpan, getAhead: lookAhead, getGhosts, getRivalMeta: () => sync?.getRival(), getTheme: () => activeTheme, getCalmView: () => save.get().settings?.calmView !== false });
+    if (!view) view = createView(scene, world, sim, { player, reducedMotion, onSky, getFlags: flags, getSpan: worldSpan, getAhead: lookAhead, getGhosts, getRivalMeta: () => sync?.getRival(), getTheme: () => activeTheme, getCalmView: () => save.get().settings?.calmView !== false,
+      summitFound: () => save.get().summitFound || [], makePartner,
+      oldSummitFlags: () => { const ts = save.get().summitPostcardAt; return ts ? `Твои флаги · ${fmtDate(ts)}` : null; } });
     else { view.reset(); view.setWorld(world, sim); }
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
     hud.setRun(sim.state, world);
@@ -333,7 +452,8 @@ async function boot() {
     sim.state.x = sim.state.fromX = sim.state.toX = tx;
     sim.state.fromLane = sim.state.toLane = targetLane;
     sim.state.hop = -1; sim.state.riding = null; sim.state.sliding = false; sim.state.queue = null;
-    runTrace = [[targetLane, tx, 0]];
+    applySummitStart(targetLane);
+    runTrace = [[targetLane, sim.state.x, 0]];
     hud.setRun(sim.state, world);
     snapCam = true;
   }
@@ -369,6 +489,7 @@ async function boot() {
       }, stageOpts);
     },
     getRival: () => sync?.getRival(),
+    onSummitCert: () => saveCertificate(),
     getSyncStatus: () => sync?.status(),
     getThumb: (kind, id) => wardrobe?.getThumb(kind, id) || '',
     onProfile: (nextP) => {
@@ -400,7 +521,7 @@ async function boot() {
       player.setOutfit(outfitForChar(d));
       if (d.theme && d.theme !== activeTheme) applyTheme(d.theme);
       if (mode === 'title' && sim && !sim.state.started) moveTitleToBand(chosenStartBand());
-      if (shell.screen() === 'title') shell.title();
+      if (shell.screen() === 'title') { shell.title(); setTimeout(() => maybeSummitWelcome(), 400); }
       else if (shell.screen() === 'settings') shell.settings();
       else if (shell.screen() === 'stats') shell.stats();
     },
@@ -470,6 +591,7 @@ async function boot() {
       mode = 'play';
       document.body.classList.add('playing');
       audio.resumeFromDeath(musicTierFor(sim.state.lane, world));
+      if (sim.state.summitExplore && !sim.state.started && world.mountain !== 'k2') summitWelcomeBack();
       if (world.mountain === 'k2') {
         const names = [...new Set(world.overrides.map((o) => o.name))].slice(0, 2).join(', ');
         setTimeout(() => { if (mode === 'play') { audio.play('radio'); hud.radio(`K2 сегодня: ${names}. Ледоруб (Shift/E) тормозит лёд и держит ветер.`, 4200); } }, 500);
@@ -534,6 +656,29 @@ async function boot() {
     });
   } else {
     shell.title();
+    setTimeout(() => maybeSummitWelcome(params.get('summitwelcome') === '1'), 900);
+  }
+  // One-time welcome for anyone who summited before the summit had anything to explore
+  function maybeSummitWelcome(force = false) {
+    const d = save.get();
+    if (!force && (QA_MODE || SKIP_TITLE || d.summitV2Seen || !hasSummited(d))) return;
+    if (shell.screen() !== 'title' || summitUI.isOpen() || mode !== 'title') return;
+    if (!force) {
+      const patch = { summitV2Seen: true };
+      if (!d.summitRuns) patch.summitRuns = d.runs || 0;
+      if (!d.summitAt && !d.summitPostcardAt) patch.summitAt = Date.now();
+      save.set(patch);
+    }
+    audio.play('summit');
+    summitUI.welcome({ name: meName(), fem: meFem(), date: summitDate(save.get()), onGo: goSummit });
+  }
+  function goSummit() {
+    const cur = save.get();
+    save.set({ mountain: 'everest', startCp: { ...(cur.startCp || {}), everest: SUMMIT_BAND } });
+    lastChosenBand.everest = SUMMIT_BAND;
+    audio.unlock();
+    shell.hide();
+    startPlay({ mountain: 'everest', band: SUMMIT_BAND });
   }
   // screenshot/debug hooks for shell screens
   const scr = params.get('screen');
@@ -569,7 +714,7 @@ async function boot() {
 
   createInput(canvas, (dir) => {
     audio.unlock();
-    if (game.paused || campGiftPause || shell.visible() || sim?.state?.pendingCamp) return;
+    if (game.paused || campGiftPause || shell.visible() || sim?.state?.pendingCamp || summitUI.isOpen()) return;
     if (mode === 'title') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
     if (mode !== 'play') return;
     sim.input(dir);
@@ -608,6 +753,7 @@ async function boot() {
       if (shell.screen() === 'title') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
       else if (shell.screen() === 'results') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
       else if (mode === 'play' && sim?.state?.summitWait) { sim.plantSummitFlag(); }
+      else if (onSummitNow() && !summitUI.isOpen() && !game.paused) { sim.finishSummit(); }
     },
   });
 
@@ -662,12 +808,19 @@ async function boot() {
         }
       }
       if (e.type === 'summit') {
+        if (!isK2) summitArrival();
         awardBadge(isK2 ? 'k2_summit' : 'everest_summit');
       }
       if (e.type === 'summit_plant') {
         awardBadge('summit_postcard');
         if (!QA_MODE && !(save.get().summitPostcardAt)) save.set({ summitPostcardAt: Date.now() });
+        if (!isK2) {
+          summitUI.hideCard();
+          setTimeout(() => { if (onSummitNow()) hud.toast('✦ Исследуй вершину', 'здесь спрятано 5 секретов: толкни искорки', 3600); }, 2600);
+        }
       }
+      if (!isK2 && e.type === 'bump' && typeof e.prop === 'string' && e.prop.startsWith('summit_')) summitPoi(e.prop.slice(7));
+      if (!isK2 && e.type === 'bump' && e.edge && s.summitExplore) hud.nearPop(e.dir === 'down' ? '🏁 вниз — кнопка «Завершить»' : '☁ дальше только небо');
       if (e.type === 'partner_gift' && !QA_MODE) {
         sync?.claimCampGift(e.key);
       }
@@ -790,7 +943,7 @@ async function boot() {
   let last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0, rumbleT = 0, wasCovered = false;
   const projV = new THREE.Vector3();
   function update(dt) {
-    if (game.paused || campGiftPause) return;
+    if (game.paused || campGiftPause || summitUI.isOpen()) return;
     if (hitStopT > 0) { hitStopT = Math.max(0, hitStopT - dt); return; }
     if (mode === 'play') {
       if (bot && !sim.state.pendingCamp) { const d = bot.decide(dt); if (d) sim.input(d); }
@@ -815,8 +968,14 @@ async function boot() {
     const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now;
     // Smooth frame-matched substepping: zero 60Hz micro-stutter and buttery 120Hz ProMotion on MacBook
     const p0 = performance.now();
-    const steps = dt > MAX_SUBSTEP ? Math.ceil(dt / MAX_SUBSTEP) : 1;
-    const subDt = dt / steps;
+    // summit arrival slow motion eases back to normal speed over ~1.5 s
+    const gdt = dt * slowmo;
+    if (slowmo < 1) slowmo = Math.min(1, slowmo + dt * 0.55);
+    if (summitCamT > 0) summitCamT = Math.max(0, summitCamT - dt);
+    if (panoT > 0 && !summitUI.isOpen()) { panoT = Math.max(0, panoT - dt); if (panoT === 0) view?.setPanorama(false); }
+    summitUI.setExplore(onSummitNow() && !game.paused, save.get().summitFound || [], { desk: window.innerWidth >= 820 });
+    const steps = gdt > MAX_SUBSTEP ? Math.ceil(gdt / MAX_SUBSTEP) : 1;
+    const subDt = gdt / steps;
     for (let i = 0; i < steps; i++) update(subDt);
     const p1 = performance.now();
     if (wardrobe.isOpen) { wardrobe.frame(dt); audio.resumeFromDeath('menu'); return; }
@@ -842,17 +1001,20 @@ async function boot() {
       // avalanche: a continuous rumble while it rolls
       const ch = sim.state.chase;
       if (ch && ch.phase === 'run' && sim.state.alive && !game.paused && !campGiftPause) { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = 0.75; audio.play('rumble', Math.max(0.2, 1 - (sim.state.lane - ch.front) / 8)); } }
-      const v = view.update(game.paused || campGiftPause ? 0 : dt, sim.state.t);
+      const v = view.update(game.paused || campGiftPause ? 0 : gdt, sim.state.t);
       p2 = performance.now();
       // menus: frame her cleanly above the lower title dock
       const menu = mode !== 'play' && shell.visible();
-      const zTarget = menu ? 1.15 : 1;
-      zoomNow += (zTarget - zoomNow) * Math.min(1, dt * 5); setZoom(zoomNow);
+      // summit: pull back for the arrival and the binoculars, then a slightly wider view while she explores
+      const onTop = !menu && world.mountain !== 'k2' && sim.state.summited;
+      const zTarget = menu ? 1.15 : !onTop ? 1 : panoT > 0 ? 0.7 : summitCamT > 0 ? 0.82 : 0.92;
+      zoomNow += (zTarget - zoomNow) * Math.min(1, dt * (onTop ? 1.6 : 5)); setZoom(zoomNow);
+      camDz += ((onTop && panoT > 0 ? -2.6 : 0) - camDz) * Math.min(1, dt * 1.5);
       if (menu && sim.state.alive) sim.state.facing = 'down';
       const zOff = menu ? 1.1 : 0;
       if (snapCam) { camX = v.x; camZ = -v.laneF + zOff; snapCam = false; }
       camX += (v.x - camX) * Math.min(1, dt * 5);
-      camZ += (-v.laneF + zOff - camZ) * Math.min(1, dt * 7);
+      camZ += (-v.laneF + zOff + camDz - camZ) * Math.min(1, dt * 7);
       const sh = reducedMotion ? { x: 0, z: 0 } : v.shake;
       follow(camX + sh.x, camZ + sh.z, 1);
       camera.updateMatrixWorld();
@@ -871,11 +1033,11 @@ async function boot() {
     audio.setIntensity(climbFrac, {
       avalanche: !!(ch && ch.phase === 'run'),
       o2Low: !!sim.state.o2Low,
-      inPlay: mode === 'play' && sim.state.alive && !game.paused,
+      inPlay: mode === 'play' && sim.state.alive && !game.paused && !(sim.state.summited && world.mountain !== 'k2'),
       dt,
     });
     if ((game.frames & 15) === 0) {
-      if (mode === 'play') audio.music(musicTierFor(sim.state.lane, world));
+      if (mode === 'play') audio.music(sim.state.summited && world.mountain !== 'k2' ? 'summit' : musicTierFor(sim.state.lane, world));
       else if (mode !== 'results') audio.music('menu');
     }
     if (!covered) sky.progress(Math.min(1, sim.state.maxLane / world.summitLane));

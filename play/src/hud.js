@@ -185,7 +185,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
           toast(`♻ Чистая гора ×${e.count} · +${e.bonus} флажков`, perk, 2100);
         }
         if (e.type === 'gate') toast('Южное седло · 7 950 м', 'выше откроется 31 декабря — вместе с экспедицией', 3200);
-        if (e.type === 'summit') toast(isK2 ? 'Вершина K2!' : 'Вершина Эвереста!', isK2 ? '8 611 м · Дикая гора покорена' : '8 848 м · ты на крыше мира', 3600);
+        if (e.type === 'summit' && isK2) toast(isK2 ? 'Вершина K2!' : 'Вершина Эвереста!', isK2 ? '8 611 м · Дикая гора покорена' : '8 848 м · ты на крыше мира', 3600);
         if (e.type === 'vulture_warn') toast('Бородач кружит…', 'не стой на месте', 1500);
       }
     },

@@ -44,6 +44,16 @@ export const SOUTH_COL_LANE = 446; // Camp IV · South Col (~7 950 m) — unlock
 export const BALCONY_LANE = 523;   // The Balcony (~8 400 m) — campfire stove, summit flare & Sherpa guide
 export const STARLIGHT_BAND = { from: 472, to: 514 }; // Death Zone starlight stepping stones (~8 100–8 350 m)
 export const RIDGE_BAND = { from: 558, to: 582 };     // Knife-edge sunrise ridge (~8 600–8 740 m)
+// Everest summit plateau: lanes 600..608 are a walkable snow dome; past it the mountain ends in open sky.
+// Five things to find up there (lane, column). The partner waits with flowers; the tripod is the true top.
+export const SUMMIT_TOP = 608;
+export const SUMMIT_POIS = [
+  { id: 'book',    lane: 602, x: -3 },
+  { id: 'scope',   lane: 603, x: 3 },
+  { id: 'tripod',  lane: 605, x: 0 },
+  { id: 'lungta',  lane: 607, x: -2 },
+  { id: 'partner', lane: 607, x: 2 },
+];
 
 // Everest camp checkpoints (only real camps, unlocked in the main menu as you reach them).
 export const CHECKPOINTS = [
@@ -736,6 +746,16 @@ export function createWorld(seed, opts = {}) {
     if (!isK2 && n === 3) lane.special = 'dog';
     if (!isK2 && n === -3) { lane.obstacles.set(2, 'snowman'); lane.pickups.delete(2); } // Easter egg: a snowman below Base Camp (hug = bump)
     if (n === summitLane) lane.special = 'summit';
+    // Everest summit plateau: a clean snow dome with five things to find, then nothing but sky
+    if (!isK2 && n >= summitLane) {
+      lane.obstacles.clear(); lane.pickups.clear(); lane.fragile.clear(); lane.starlight.clear(); lane.deco = [];
+      lane.partnerGift = null; lane.ground = 'snow';
+      if (n > SUMMIT_TOP) lane.summitVoid = true;
+      else {
+        lane.summitZone = true;
+        for (const p of SUMMIT_POIS) if (p.lane === n) lane.obstacles.set(p.x, 'summit_' + p.id);
+      }
+    }
     if (type === 'gate_closed' && n === GATE_LANE + 1) lane.special = 'gate';
     // Easter egg: on about half the Everest routes a yeti waits on the first solid lane at/after YETI_FROM
     if (YETI_FROM > 0 && n >= YETI_FROM && n < YETI_FROM + 8 && !PLATFORM.has(type) && type !== 'camp' && !lane.special) {
@@ -834,6 +854,7 @@ export function createWorld(seed, opts = {}) {
 
   return {
     mountain, baseAlt, summitAlt, summitLane, o2From, queueLanes,
+    summitTop: isK2 ? summitLane + 6 : SUMMIT_TOP,
     getLane, pathAt, biomeAt: worldBiomeAt, altitudeAt: worldAltAt, o2TankSeconds: worldO2Sec, segmentHasVoid,
     summitOpen, seed: baseSeed, yetiFrom: YETI_FROM,
     avalancheLane: AVAL_LANE, avalancheLanes, guideLane: GUIDE_LANE, stormPhase, storms,

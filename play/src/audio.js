@@ -13,6 +13,7 @@ const MUSIC_TIERS = {
   low:  ['trail.mp3', 'low_morning.mp3', 'low_spring.mp3'],
   mid:  ['heights.mp3', 'mid_beethoven5.mp3', 'mid_moonlight3.mp3'],
   high: ['high_summer.mp3', 'high_bald.mp3', 'high_mars.mp3'],
+  summit: ['low_morning.mp3', 'menu.mp3', 'menu_chopin.mp3'], // Everest summit: Grieg's «Morning» at sunrise first
 };
 const TIER_ALIAS = { trail: 'low', heights: 'mid' };
 // Short names shown when the player skips to another piece (♪ button / M key)
@@ -132,6 +133,7 @@ export function createAudio(base = './assets/audio/') {
         [list[i], list[j]] = [list[j], list[i]];
       }
       if (avoid && list.length > 1 && list[0] === avoid) [list[0], list[list.length - 1]] = [list[list.length - 1], list[0]];
+      if (tier === 'summit' && !avoid) { list.splice(list.indexOf('low_morning.mp3'), 1); list.unshift('low_morning.mp3'); } // sunrise piece always opens the summit
       deck = list;
       tierDecks.set(tier, deck);
     }
