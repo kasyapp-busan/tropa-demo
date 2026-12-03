@@ -3,6 +3,8 @@ export function createInput(el, onDir, opts = {}) {
   let sx = 0, sy = 0, st = 0, active = false, id = null;
   const SWIPE = 22;
   const enabled = () => !opts.isBlocked || !opts.isBlocked();
+  const isActionKey = (code) => code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyE';
+  const fireAction = (held, code) => (opts.onAction || opts.onAnchor)?.(held, code);
   el.addEventListener('pointerdown', (e) => {
     if (!enabled()) return;
     if (e.clientX < 14 || e.clientX > window.innerWidth - 14) return; // iOS edge gestures
@@ -51,24 +53,28 @@ export function createInput(el, onDir, opts = {}) {
       if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && opts.onRestart) { e.preventDefault(); opts.onRestart(); }
       return;
     }
-    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') {
-      if (!e.repeat && opts.onAnchor) { e.preventDefault(); opts.onAnchor(true); }
-      return;
-    }
     if (e.code === 'Enter') {
       if (!e.repeat && opts.onConfirm) { e.preventDefault(); opts.onConfirm(); }
       return;
     }
     if (!enabled() || e.repeat) return;
+    if (isActionKey(e.code)) {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (opts.onAction || opts.onAnchor)) {
+        e.preventDefault();
+        fireAction(true, e.code);
+      }
+      return;
+    }
     const map = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'up' };
     const d = map[e.code]; if (d) { e.preventDefault(); onDir(d); }
   });
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') {
-      opts.onAnchor?.(false);
+    if (isActionKey(e.code)) {
+      if (!enabled()) return;
+      fireAction(false, e.code);
     }
   });
-  window.addEventListener('blur', () => opts.onAnchor?.(false));
+  window.addEventListener('blur', () => fireAction(false, 'blur'));
   // stop iOS double-tap zoom / long-press menus
   document.addEventListener('dblclick', (e) => e.preventDefault());
   document.addEventListener('gesturestart', (e) => e.preventDefault());

@@ -11,7 +11,7 @@ const GIFT_SEEN_THANKED_PREFIX = 'tropa.gifts.thanked.v1.';
 
 export const VALID_GIFT_KEYS = new Set([
   'everest_1', 'everest_2', 'everest_3', 'everest_4',
-  'k2_1', 'k2_2', 'k2_3', 'k2_4',
+  'k2_1', 'k2_2', 'k2_3', 'k2_4', 'k2_5',
 ]);
 
 export const GIFT_CAMP_GENITIVE = {
@@ -23,6 +23,7 @@ export const GIFT_CAMP_GENITIVE = {
   k2_2: 'Лагеря II (K2)',
   k2_3: 'Лагеря III (K2)',
   k2_4: 'Лагеря IV (K2)',
+  k2_5: 'Лагеря V (K2)',
 };
 
 export function sanitizeGift(raw, toPlayer) {
@@ -197,7 +198,7 @@ function buildPayload(d, { clearK2Ghost = false, k2Floor = 0 } = {}) {
   const { ghost, ...rest } = d;
   const payload = {
     best: Math.max(0, Math.min(620, Math.round(d.best || 0))),
-    bestK2: Math.max(0, Math.min(540, Math.max(Math.round(d.bestK2 || 0), k2Floor))), // never below the cloud value: the rule only lets it rise
+    bestK2: Math.max(0, Math.min(1250, Math.max(Math.round(d.bestK2 || 0), k2Floor))), // never below the cloud value: the rule only lets it rise
     backup: JSON.stringify(rest).slice(0, 15800),
     updatedAt: Date.now(),
   };
