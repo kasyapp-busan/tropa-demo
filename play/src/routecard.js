@@ -10,7 +10,7 @@ export function createRouteCard() {
   const canvas = document.createElement('canvas');
   canvas.className = 'route-canvas';
   let renderer = null, map = null, raf = 0, last = 0, dragId = null, lx = 0, ly = 0, sx = 0, sy = 0, moved = false;
-  let opts = {}, frameKey = '';
+  let opts = {}, frameKey = '', layoutDirty = true;
   function ensure() {
     if (renderer) return;
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -18,8 +18,11 @@ export function createRouteCard() {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    // The voxel massif and sun are static: bake the 2048px shadow map once per mountain/show instead of every frame.
+    renderer.shadowMap.autoUpdate = false;
     renderer.setClearColor(0x000000, 0);
     map = createRouteMap();
+    window.addEventListener('resize', () => { layoutDirty = true; });
     canvas.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       dragId = e.pointerId; lx = sx = e.clientX; ly = sy = e.clientY; moved = false;
@@ -54,15 +57,19 @@ export function createRouteCard() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     const pr = renderer.getPixelRatio();
-    if (canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr)) renderer.setSize(w, h, false);
-    // re-fit only when the canvas or the frame box actually moved (resize, rotation, scroll)
-    let rect = null;
-    if (opts.frameEl?.isConnected) {
-      const c = canvas.getBoundingClientRect(), f = opts.frameEl.getBoundingClientRect();
-      rect = { x: f.left - c.left, y: f.top - c.top, w: f.width, h: f.height };
+    const resized = canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr);
+    if (resized) { renderer.setSize(w, h, false); layoutDirty = true; }
+    // re-fit only when shown, resized, or frameEl hasn't been measured yet (avoids per-frame getBoundingClientRect)
+    if (layoutDirty) {
+      layoutDirty = false;
+      let rect = null;
+      if (opts.frameEl?.isConnected) {
+        const c = canvas.getBoundingClientRect(), f = opts.frameEl.getBoundingClientRect();
+        rect = { x: f.left - c.left, y: f.top - c.top, w: f.width, h: f.height };
+      }
+      const key = `${w}x${h}|${rect ? `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.w)},${Math.round(rect.h)}` : '-'}`;
+      if (key !== frameKey) { frameKey = key; map.setFrame(w, h, rect); }
     }
-    const key = `${w}x${h}|${rect ? `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.w)},${Math.round(rect.h)}` : '-'}`;
-    if (key !== frameKey) { frameKey = key; map.setFrame(w, h, rect); }
     map.update(dt);
     renderer.render(map.scene, map.camera);
     opts.onProject?.(map.project(w, h), w, h);
@@ -72,9 +79,10 @@ export function createRouteCard() {
   // o.onTapEmpty(): a tap on open sky.
   function show(slot, data, o = {}) {
     ensure();
-    opts = o; frameKey = '';
+    opts = o; frameKey = ''; layoutDirty = true;
     slot.appendChild(canvas);
     map.set(data);
+    renderer.shadowMap.needsUpdate = true;
     if (!raf) { last = 0; raf = requestAnimationFrame(loop); }
   }
   return { show };

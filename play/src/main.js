@@ -778,8 +778,8 @@ async function boot() {
   const dbg = document.getElementById('debug');
   if (DEBUG) dbg.style.display = 'block';
 
-  let last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0, rumbleT = 0;
-  const hudEl = document.getElementById('hud'), projV = new THREE.Vector3();
+  let last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0, rumbleT = 0, wasCovered = false;
+  const projV = new THREE.Vector3();
   function update(dt) {
     if (game.paused || campGiftPause) return;
     if (hitStopT > 0) { hitStopT = Math.max(0, hitStopT - dt); return; }
@@ -811,46 +811,53 @@ async function boot() {
     for (let i = 0; i < steps; i++) update(subDt);
     const p1 = performance.now();
     if (wardrobe.isOpen) { wardrobe.frame(dt); audio.resumeFromDeath('menu'); return; }
-    // Dynamic fog range (wide look-ahead on MacBook; tightens during whiteouts or shortcut squall, softened by Bright Lantern)
-    const wxRaw = mode === 'play' || mode === 'results' ? weatherAt(world, sim.state.lane, sim.state.t) : null;
-    const squallK = sim.state.squallT > 0 ? Math.min(0.85, sim.state.squallT / 2.2) : 0;
-    const brightLantern = !!sim.state.twists?.includes('bright_lantern');
-    const rawK = Math.max(wxRaw ? wxRaw.k : 0, squallK);
-    const wk = brightLantern ? rawK * 0.52 : rawK;
-    view.setWeather(wxRaw ? { ...wxRaw, k: wk } : (wk > 0 ? { phase: 'whiteout', k: wk } : null));
-    const [fNear, fFar] = fogRange();
-    scene.fog.near = fNear - wk * (fNear - 13.8);
-    scene.fog.far = fFar - wk * (fFar - 19.2);
-    scene.fog.color.copy(fogBase).lerp(fogWhite, wk * 0.72);
-    // avalanche: a continuous rumble while it rolls
-    const ch = sim.state.chase;
-    if (ch && ch.phase === 'run' && sim.state.alive && !game.paused && !campGiftPause) { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = 0.75; audio.play('rumble', Math.max(0.2, 1 - (sim.state.lane - ch.front) / 8)); } }
-    const v = view.update(game.paused || campGiftPause ? 0 : dt, sim.state.t);
-    const p2 = performance.now();
-    // menus: frame her cleanly above the lower title dock
-    const menu = mode !== 'play' && shell.visible();
-    const zTarget = menu ? 1.15 : 1;
-    zoomNow += (zTarget - zoomNow) * Math.min(1, dt * 5); setZoom(zoomNow);
-    if (menu && sim.state.alive) sim.state.facing = 'down';
-    const zOff = menu ? 1.1 : 0;
-    if (snapCam) { camX = v.x; camZ = -v.laneF + zOff; snapCam = false; }
-    camX += (v.x - camX) * Math.min(1, dt * 5);
-    camZ += (-v.laneF + zOff - camZ) * Math.min(1, dt * 7);
-    const sh = reducedMotion ? { x: 0, z: 0 } : v.shake;
-    follow(camX + sh.x, camZ + sh.z, 1);
-    camera.updateMatrixWorld();
-    projV.set(v.x, 0.45, -v.laneF).project(camera);
-    hudEl.style.setProperty('--px', `${((projV.x * 0.5 + 0.5) * 100).toFixed(1)}%`);
-    hudEl.style.setProperty('--py', `${((0.5 - projV.y * 0.5) * 100).toFixed(1)}%`);
-    // Results and Stats cover the trail with their own opaque full-bleed 3D stage: skip drawing the trail underneath
+    // Results and Stats cover the trail with their own opaque full-bleed 3D stage: skip trail/HUD/sky updates & rendering underneath
     const covered = shell.visible() && (shell.screen() === 'results' || shell.screen() === 'stats');
-    if (!covered) renderer.render(scene, camera);
+    if (covered !== wasCovered) {
+      wasCovered = covered;
+      document.body.classList.toggle('screen-covered', covered);
+    }
+    let p2 = p1;
+    if (!covered) {
+      // Dynamic fog range (wide look-ahead on MacBook; tightens during whiteouts or shortcut squall, softened by Bright Lantern)
+      const wxRaw = mode === 'play' || mode === 'results' ? weatherAt(world, sim.state.lane, sim.state.t) : null;
+      const squallK = sim.state.squallT > 0 ? Math.min(0.85, sim.state.squallT / 2.2) : 0;
+      const brightLantern = !!sim.state.twists?.includes('bright_lantern');
+      const rawK = Math.max(wxRaw ? wxRaw.k : 0, squallK);
+      const wk = brightLantern ? rawK * 0.52 : rawK;
+      view.setWeather(wxRaw ? { ...wxRaw, k: wk } : (wk > 0 ? { phase: 'whiteout', k: wk } : null));
+      const [fNear, fFar] = fogRange();
+      scene.fog.near = fNear - wk * (fNear - 13.8);
+      scene.fog.far = fFar - wk * (fFar - 19.2);
+      scene.fog.color.copy(fogBase).lerp(fogWhite, wk * 0.72);
+      // avalanche: a continuous rumble while it rolls
+      const ch = sim.state.chase;
+      if (ch && ch.phase === 'run' && sim.state.alive && !game.paused && !campGiftPause) { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = 0.75; audio.play('rumble', Math.max(0.2, 1 - (sim.state.lane - ch.front) / 8)); } }
+      const v = view.update(game.paused || campGiftPause ? 0 : dt, sim.state.t);
+      p2 = performance.now();
+      // menus: frame her cleanly above the lower title dock
+      const menu = mode !== 'play' && shell.visible();
+      const zTarget = menu ? 1.15 : 1;
+      zoomNow += (zTarget - zoomNow) * Math.min(1, dt * 5); setZoom(zoomNow);
+      if (menu && sim.state.alive) sim.state.facing = 'down';
+      const zOff = menu ? 1.1 : 0;
+      if (snapCam) { camX = v.x; camZ = -v.laneF + zOff; snapCam = false; }
+      camX += (v.x - camX) * Math.min(1, dt * 5);
+      camZ += (-v.laneF + zOff - camZ) * Math.min(1, dt * 7);
+      const sh = reducedMotion ? { x: 0, z: 0 } : v.shake;
+      follow(camX + sh.x, camZ + sh.z, 1);
+      camera.updateMatrixWorld();
+      projV.set(v.x, 0.45, -v.laneF).project(camera);
+      hud.setPlayerPos(projV.x * 0.5 + 0.5, 0.5 - projV.y * 0.5);
+      renderer.render(scene, camera);
+    }
     if (PERF) {
       const p3 = performance.now(); pf.upd += p1 - p0; pf.view += p2 - p1; pf.render += p3 - p2; pf.n++; pf.worst = Math.max(pf.worst, p3 - p0); pf.calls += renderer.info.render.calls; pf.tris += renderer.info.render.triangles;
       if (pf.n === 120) { const vp = view.perf; console.warn(`PERF upd ${(pf.upd / pf.n).toFixed(2)} view ${(pf.view / pf.n).toFixed(2)} render ${(pf.render / pf.n).toFixed(2)} worst ${pf.worst.toFixed(1)} calls ${(pf.calls / pf.n).toFixed(0)} tris ${(pf.tris / pf.n / 1000).toFixed(0)}k builds ${vp.builds} avgBuild ${(vp.buildMs / Math.max(1, vp.builds)).toFixed(2)} maxBuild ${vp.buildMax.toFixed(1)} geos ${renderer.info.memory.geometries} progs ${renderer.info.programs.length}`); Object.assign(pf, { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 }); Object.assign(vp, { builds: 0, buildMs: 0, buildMax: 0 }); }
     }
-    hud.update(sim.state, world);
+    if (!covered) hud.update(sim.state, world);
     // music: menu theme in menus, trail loop lower down, «Icy Heights» higher up + dramatic altitude score layer!
+    const ch = sim.state.chase;
     const climbFrac = Math.min(1, Math.max(0, sim.state.lane / world.summitLane));
     audio.setIntensity(climbFrac, {
       avalanche: !!(ch && ch.phase === 'run'),
@@ -862,7 +869,7 @@ async function boot() {
       if (mode === 'play') audio.music(musicTierFor(sim.state.lane, world));
       else if (mode !== 'results') audio.music('menu');
     }
-    sky.progress(Math.min(1, sim.state.maxLane / world.summitLane));
+    if (!covered) sky.progress(Math.min(1, sim.state.maxLane / world.summitLane));
     game.frames++; fpsT += dt; fpsN++;
     if (fpsT >= 0.5) {
       game.fps = Math.round(fpsN / fpsT); fpsT = 0; fpsN = 0;

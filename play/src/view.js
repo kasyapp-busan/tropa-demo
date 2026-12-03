@@ -2,7 +2,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { COLS, DECO, WRAP, moverX, seracState, windState, chuteState, isPlatformLane, isDeadlyType, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving } from './world.js';
 import { HOP_TIME, CRUMBLE_TIME } from './sim.js';
-import { makePropMesh, getPropGeometry, FACES_PLUS_X } from './props.js';
+import { makePropMesh, getPropGeometry, FACES_PLUS_X, propMaterial } from './props.js';
 import { createBatch, placeMatrix } from './batch.js';
 import { altitudeAt, BIOMES, BASE_ALT, M_PER_LANE } from './world.js';
 import { PALETTE } from './palette.js';
@@ -108,7 +108,19 @@ export const SIGNS = new Map([
 const _geo = new Map(), _mat = new Map();
 function sgeo(w, h, d) { const k = `${w},${h},${d}`; let g = _geo.get(k); if (!g) { g = new THREE.BoxGeometry(w, h, d); g.userData.shared = true; _geo.set(k, g); } return g; }
 function smat(hex) { let m = _mat.get(hex); if (!m) { m = new THREE.MeshLambertMaterial({ color: hex }); _mat.set(hex, m); } return m; }
-let _shineMat = null;
+let _shineMat = null, _chuteRingGeo = null;
+function chuteRingGeo() {
+  if (_chuteRingGeo) return _chuteRingGeo;
+  const b = createBatch();
+  b.addBox(-0.43, 0.005, -0.44, 0.86, 0.02, 0.08, '#FFFFFF', false);
+  b.addBox(-0.43, 0.005,  0.36, 0.86, 0.02, 0.08, '#FFFFFF', false);
+  b.addBox(-0.44, 0.005, -0.43, 0.08, 0.02, 0.86, '#FFFFFF', false);
+  b.addBox( 0.36, 0.005, -0.43, 0.08, 0.02, 0.86, '#FFFFFF', false);
+  _chuteRingGeo = b.build().geometry;
+  _chuteRingGeo.deleteAttribute('color');
+  _chuteRingGeo.userData.shared = true;
+  return _chuteRingGeo;
+}
 
 function signPost(text, x, color = '#F4F1EA', big = false) {
   const grp = new THREE.Group();
@@ -265,6 +277,86 @@ export function createView(scene, world, sim, opts = {}) {
   const c = new THREE.Color();
   const m4 = new THREE.Matrix4();
 
+  // ---------- instanced mover pools (1 draw call per active mover kind, instead of 1 per mover) ----------
+  const moverPools = new Map(); // kind -> { mesh, cap, count, geo }
+  function getMoverPool(kind) {
+    let pool = moverPools.get(kind);
+    if (pool) return pool;
+    const e = getPropGeometry(kind);
+    if (!e) return null;
+    const cap = 48;
+    const mesh = new THREE.InstancedMesh(e.geometry, propMaterial, cap);
+    mesh.castShadow = true;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.visible = false;
+    root.add(mesh);
+    pool = { mesh, cap, count: 0, geo: e.geometry };
+    moverPools.set(kind, pool);
+    return pool;
+  }
+  function pushMoverInstance(pool, cx, cy, cz, sx, flipY, rz) {
+    if (pool.count >= pool.cap) {
+      const nextCap = pool.cap * 2;
+      const next = new THREE.InstancedMesh(pool.geo, propMaterial, nextCap);
+      next.castShadow = pool.mesh.castShadow;
+      next.receiveShadow = false;
+      next.frustumCulled = false;
+      next.instanceMatrix.array.set(pool.mesh.instanceMatrix.array.subarray(0, pool.count * 16));
+      root.remove(pool.mesh);
+      pool.mesh.dispose();
+      root.add(next);
+      pool.mesh = next;
+      pool.cap = nextCap;
+    }
+    const a = pool.mesh.instanceMatrix.array;
+    const o = pool.count * 16;
+    if (rz === 0) {
+      a[o] = flipY * sx; a[o + 1] = 0;  a[o + 2] = 0;     a[o + 3] = 0;
+      a[o + 4] = 0;      a[o + 5] = 1;  a[o + 6] = 0;     a[o + 7] = 0;
+      a[o + 8] = 0;      a[o + 9] = 0;  a[o + 10] = flipY; a[o + 11] = 0;
+    } else {
+      const cs = Math.cos(rz), sn = Math.sin(rz);
+      a[o] = flipY * cs * sx; a[o + 1] = sn * sx; a[o + 2] = 0;     a[o + 3] = 0;
+      a[o + 4] = -flipY * sn; a[o + 5] = cs;      a[o + 6] = 0;     a[o + 7] = 0;
+      a[o + 8] = 0;           a[o + 9] = 0;       a[o + 10] = flipY; a[o + 11] = 0;
+    }
+    a[o + 12] = cx; a[o + 13] = cy; a[o + 14] = cz; a[o + 15] = 1;
+    pool.count++;
+  }
+  // Instanced billboard headlamp glows for night climbers (1 draw call instead of 1 Sprite per climber)
+  const climberGlowGeo = new THREE.PlaneGeometry(1.4, 1.4);
+  climberGlowGeo.applyMatrix4(new THREE.Matrix4().lookAt(new THREE.Vector3(1.8, 8.4, 9.0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0)));
+  const climberGlowMat = new THREE.MeshBasicMaterial({
+    map: typeof document.createElement === 'function' ? makeGlowTex() : null,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8, fog: false,
+  });
+  let climberGlowCap = 48;
+  let climberGlowMesh = new THREE.InstancedMesh(climberGlowGeo, climberGlowMat, climberGlowCap);
+  climberGlowMesh.frustumCulled = false;
+  climberGlowMesh.count = 0;
+  climberGlowMesh.visible = false;
+  root.add(climberGlowMesh);
+  function pushClimberGlow(idx, x, y, z) {
+    if (idx >= climberGlowCap) {
+      climberGlowCap *= 2;
+      const next = new THREE.InstancedMesh(climberGlowGeo, climberGlowMat, climberGlowCap);
+      next.frustumCulled = false;
+      next.instanceMatrix.array.set(climberGlowMesh.instanceMatrix.array.subarray(0, idx * 16));
+      root.remove(climberGlowMesh);
+      climberGlowMesh.dispose();
+      root.add(next);
+      climberGlowMesh = next;
+    }
+    const a = climberGlowMesh.instanceMatrix.array;
+    const o = idx * 16;
+    a[o] = 1; a[o + 1] = 0; a[o + 2] = 0; a[o + 3] = 0;
+    a[o + 4] = 0; a[o + 5] = 1; a[o + 6] = 0; a[o + 7] = 0;
+    a[o + 8] = 0; a[o + 9] = 0; a[o + 10] = 1; a[o + 11] = 0;
+    a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
+  }
+
   // ---------- lane construction ----------
   const perf = { builds: 0, buildMs: 0, buildMax: 0 };
   function buildLane(n) {
@@ -338,21 +430,13 @@ export function createView(scene, world, sim, opts = {}) {
       view.extras.chutes = [];
       for (const ch of lane.chutes) {
         const ringMat = new THREE.MeshBasicMaterial({ color: '#E87A4A', transparent: true, opacity: 0.36 });
-        const ring = new THREE.Group();
-        const r1 = new THREE.Mesh(sgeo(0.86, 0.02, 0.08), ringMat); r1.position.set(0, 0.015, -0.4);
-        const r2 = new THREE.Mesh(sgeo(0.86, 0.02, 0.08), ringMat); r2.position.set(0, 0.015, 0.4);
-        const r3 = new THREE.Mesh(sgeo(0.08, 0.02, 0.86), ringMat); r3.position.set(-0.4, 0.015, 0);
-        const r4 = new THREE.Mesh(sgeo(0.08, 0.02, 0.86), ringMat); r4.position.set(0.4, 0.015, 0);
-        // Subtle impact scree pebbles so drop tiles read as rockfall chutes even between drops
-        const p1 = new THREE.Mesh(sgeo(0.14, 0.06, 0.12), smat('#555E75')); p1.position.set(-0.22, 0.03, -0.18);
-        const p2 = new THREE.Mesh(sgeo(0.11, 0.05, 0.13), smat('#3B4254')); p2.position.set(0.24, 0.025, 0.2);
-        const p3 = new THREE.Mesh(sgeo(0.10, 0.04, 0.10), smat('#6E7588')); p3.position.set(0.16, 0.02, -0.22);
-        ring.add(r1, r2, r3, r4, p1, p2, p3);
+        const ring = new THREE.Mesh(chuteRingGeo(), ringMat);
         ring.position.set(ch.col, 0, 0);
         g.add(ring);
         const shMat = new THREE.MeshBasicMaterial({ color: '#182744', transparent: true, opacity: 0 });
         const shadow = new THREE.Mesh(sgeo(0.75, 0.015, 0.75), shMat);
         shadow.position.set(ch.col, 0.01, 0);
+        shadow.visible = false;
         g.add(shadow);
         const rock = makePropMesh('chute_boulder') || makePropMesh('rock_chunk');
         if (rock) { rock.visible = false; rock.position.set(ch.col, 8, 0); g.add(rock); }
@@ -389,10 +473,22 @@ export function createView(scene, world, sim, opts = {}) {
       avalanche.visible = false; g.add(avalanche); view.extras.avalanche = avalanche;
     }
     if (lane.type === 'wind') {
-      const streaks = [];
       const streakMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.22 }); view.extras.streakMat = streakMat;
-      for (let k = 0; k < 14; k++) { const s = new THREE.Mesh(sgeo(0.55, 0.032, 0.032), streakMat); s.position.set((k / 14) * 17 - 8.5, 0.2 + (k % 4) * 0.25, (k % 3 - 1) * 0.3); g.add(s); streaks.push(s); }
-      view.extras.streaks = streaks;
+      const streakMesh = new THREE.InstancedMesh(sgeo(0.55, 0.032, 0.032), streakMat, 14);
+      streakMesh.frustumCulled = false;
+      const streakPos = new Float32Array(14 * 3);
+      const a = streakMesh.instanceMatrix.array;
+      for (let k = 0; k < 14; k++) {
+        const sx = (k / 14) * 17 - 8.5, sy = 0.2 + (k % 4) * 0.25, sz = (k % 3 - 1) * 0.3;
+        streakPos[k * 3] = sx; streakPos[k * 3 + 1] = sy; streakPos[k * 3 + 2] = sz;
+        const o = k * 16;
+        a[o] = 1; a[o + 5] = 1; a[o + 10] = 1; a[o + 15] = 1;
+        a[o + 12] = sx; a[o + 13] = sy; a[o + 14] = sz;
+      }
+      streakMesh.instanceMatrix.needsUpdate = true;
+      g.add(streakMesh);
+      view.extras.streakMesh = streakMesh;
+      view.extras.streakPos = streakPos;
       // Edge wind pennants fluttering in the gust direction so wind strips are unmistakably readable at a glance
       const mkSock = (x) => {
         const pole = new THREE.Group();
@@ -509,6 +605,14 @@ export function createView(scene, world, sim, opts = {}) {
       }
     } else addDetails(batch, lane, n, platform, SPAN, calm);
     if (lane.type === 'queue') for (let x = -SPAN; x <= SPAN; x += 3) { batch.addBox(x - 0.03, 0, -0.15, 0.06, 0.62, 0.06, '#C9D2DC'); }
+    if (lane.type === 'chute' && lane.chutes) {
+      // Static impact scree pebbles merged into the lane batch (0 extra draw calls)
+      for (const ch of lane.chutes) {
+        batch.addBox(ch.col - 0.29, 0, -0.24, 0.14, 0.06, 0.12, '#555E75');
+        batch.addBox(ch.col + 0.185, 0, 0.135, 0.11, 0.05, 0.13, '#3B4254');
+        batch.addBox(ch.col + 0.11, 0, -0.27, 0.10, 0.04, 0.10, '#6E7588');
+      }
+    }
     if (lane.obstacles.get(2) === 'snowman') addSnowman(batch, 2);
     if (world.mountain !== 'k2' && n === KASYM_BEST_LANE) addSnowHeart(batch, COLS - 0.05);
     const yl = yetiLaneOf(world);
@@ -581,19 +685,19 @@ export function createView(scene, world, sim, opts = {}) {
     if (lane.special === 'yeti') { const y = makeYeti(); y.position.set(-(COLS + 0.8), 0, -0.1); y.scale.setScalar(1.15); y.rotation.y = 0.5; g.add(y); view.extras.yeti = y; }
     if (lane.special === 'dog') { const dog = makePropMesh('dog'); if (dog) { dog.position.set(COLS + 0.9, 0, 0); dog.rotation.y = -Math.PI / 2; g.add(dog); view.extras.dog = dog; } }
 
-    // movers
+    // movers (drawn via shared per-kind InstancedMesh pools — 1 draw call per kind instead of 1 per mover)
     if (lane.movers) {
       for (const m of lane.movers) {
         const kind = m.kind;
-        const mesh = makePropMesh(kind); if (!mesh) continue;
-        const holder = new THREE.Group(); holder.add(mesh);
-        if (FACES_PLUS_X.has(kind) && lane.dir < 0) mesh.rotation.y = Math.PI;
-        // scale walkers so their length matches the lane spec
-        if (kind.startsWith('ladder') || kind === 'ice_floe') { const sz = mesh.userData.size; if (sz && sz[0] > 0) mesh.scale.x = m.len / sz[0]; holder.position.y = kind === 'ice_floe' ? -0.18 : -0.02; }
-        if (kind === 'climber_night') { const glow = new THREE.Sprite(glowMatFn()); glow.scale.set(1.4, 1.4, 1); glow.position.set(lane.dir * 0.3, 0.9, 0); holder.add(glow); }
-        g.add(holder);
-        view.movers.push({ m, holder, mesh, phase: hash2(n, Math.round(m.x0 * 10)) * 6.28 });
-        if (lane.type === 'queue') holder.position.z = 0.05;
+        const e = getPropGeometry(kind); if (!e) continue;
+        const pool = getMoverPool(kind); if (!pool) continue;
+        const isPlat = kind.startsWith('ladder') || kind === 'ice_floe';
+        const sx = (isPlat && e.size[0] > 0) ? m.len / e.size[0] : 1;
+        const baseY = kind === 'ice_floe' ? -0.18 : kind.startsWith('ladder') ? -0.02 : 0;
+        const baseZ = lane.type === 'queue' ? 0.05 : 0;
+        const flipY = (FACES_PLUS_X.has(kind) && lane.dir < 0) ? -1 : 1;
+        const animType = lane.stepper ? 1 : kind === 'snowball' ? 2 : FACES_PLUS_X.has(kind) ? 3 : kind === 'ice_floe' ? 4 : 0;
+        view.movers.push({ m, pool, sx, baseY, baseZ, flipY, animType, nightGlow: kind === 'climber_night', phase: hash2(n, Math.round(m.x0 * 10)) * 6.28 });
       }
     }
     root.add(g);
@@ -761,22 +865,26 @@ export function createView(scene, world, sim, opts = {}) {
     w.m.position.set(x, y, z); w.m.scale.setScalar(0.45); w.m.visible = true;
   }
 
-  // Pooled floating voxel cloud puffs drifting BELOW high-altitude drop-off ridges!
-  const cloudGrp = new THREE.Group();
+  // Pooled floating voxel cloud puffs drifting BELOW high-altitude drop-off ridges (1 InstancedMesh = 1 draw call)
   const cloudMat = new THREE.MeshLambertMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.76, depthWrite: false });
+  const cloudMesh = new THREE.InstancedMesh(sgeo(1, 1, 1), cloudMat, 28);
+  cloudMesh.frustumCulled = false;
+  cloudMesh.visible = false;
+  root.add(cloudMesh);
   const clouds = [];
   for (let i = 0; i < 14; i++) {
-    const cg = new THREE.Group();
-    const m1 = new THREE.Mesh(sgeo(2.4 + (i % 3) * 0.7, 0.36, 1.3 + (i % 2) * 0.5), cloudMat);
-    const m2 = new THREE.Mesh(sgeo(1.4, 0.28, 0.9), cloudMat); m2.position.set(0.55, 0.2, 0.12);
-    cg.add(m1, m2);
     const side = i < 10 ? 1 : -1; // mostly on right sheer abyss; 4 extra for knife-edge left abyss
-    cg.position.set(side * (COLS + 3.2 + (i % 4) * 1.45), -1.85 + (i % 3) * 0.32, (i - 7) * 2.1);
-    cg.userData = { side, speed: 0.28 + (i % 4) * 0.1, dz: (i - 7) * 2.1 };
-    cloudGrp.add(cg); clouds.push(cg);
+    clouds.push({
+      x: side * (COLS + 3.2 + (i % 4) * 1.45),
+      y: -1.85 + (i % 3) * 0.32,
+      dz: (i - 7) * 2.1,
+      w1: 2.4 + (i % 3) * 0.7,
+      d1: 1.3 + (i % 2) * 0.5,
+      side,
+      speed: 0.28 + (i % 4) * 0.1,
+    });
   }
-  cloudGrp.visible = false;
-  root.add(cloudGrp);
+  let lastCloudTint = '', lastFocusKey = '';
 
   // Everest Balcony rising red-gold Summit Flare + Lantern Sherpa Guide + Planted Twin Summit Flags
   const flareGrp = new THREE.Group();
@@ -1014,18 +1122,37 @@ export function createView(scene, world, sim, opts = {}) {
     for (const v of laneViews.values()) if (v.n < center - BEHIND - 1 || v.n > center + AHEAD + 1) disposeLane(v);
 
     // movers + lane extras
+    for (const pool of moverPools.values()) pool.count = 0;
+    let glowCount = 0;
+    const camCenterX = s.x * 0.55;
+    const visHalfX = opts.getSpan ? Math.max(4.8, opts.getSpan() - 2.0) : 6.0;
     for (const v of laneViews.values()) {
       const lane = v.lane;
-      for (const mv of v.movers) {
-        const mx = moverX(lane, mv.m, t);
-        const cx = mx - lane.dir * mv.m.len / 2;
-        mv.holder.position.x = cx;
-        const visible = Math.abs(cx) < SPAN + 3;
-        mv.holder.visible = visible;
-        if (lane.stepper) { const mov = queueMoving(lane, t); mv.mesh.position.y = mov ? Math.abs(Math.sin(t * 14 + mv.phase)) * 0.05 : 0; mv.mesh.rotation.z = mov ? Math.sin(t * 14 + mv.phase) * 0.05 : Math.sin(t * 1.5 + mv.phase) * 0.015; }
-        else if (mv.m.kind === 'snowball') { mv.mesh.rotation.z = -lane.dir * (t * lane.speed * 2.8 + mv.phase); mv.mesh.position.y = Math.abs(Math.sin(t * 6 + mv.phase)) * 0.06; }
-        else if (FACES_PLUS_X.has(mv.m.kind)) { mv.mesh.position.y = Math.abs(Math.sin(t * 7 * lane.speed + mv.phase)) * 0.05; mv.mesh.rotation.z = Math.sin(t * 7 * lane.speed + mv.phase) * 0.04; }
-        if (mv.m.kind === 'ice_floe') mv.mesh.position.y = Math.sin(t * 2 + mv.phase) * 0.02;
+      if (v.movers.length) {
+        const stepperMov = lane.stepper ? queueMoving(lane, t) : false;
+        const zBase = -v.n;
+        for (const mv of v.movers) {
+          const mx = moverX(lane, mv.m, t);
+          const cx = mx - lane.dir * mv.m.len * 0.5;
+          if (Math.abs(cx - camCenterX) > visHalfX + mv.m.len * 0.5) continue;
+          let dy = 0, rz = 0;
+          if (mv.animType === 1) {
+            dy = stepperMov ? Math.abs(Math.sin(t * 14 + mv.phase)) * 0.05 : 0;
+            rz = stepperMov ? Math.sin(t * 14 + mv.phase) * 0.05 : Math.sin(t * 1.5 + mv.phase) * 0.015;
+          } else if (mv.animType === 2) {
+            rz = -lane.dir * (t * lane.speed * 2.8 + mv.phase);
+            dy = Math.abs(Math.sin(t * 6 + mv.phase)) * 0.06;
+          } else if (mv.animType === 3) {
+            const ph = t * 7 * lane.speed + mv.phase;
+            const sn = Math.sin(ph);
+            dy = Math.abs(sn) * 0.05;
+            rz = sn * 0.04;
+          } else if (mv.animType === 4) {
+            dy = Math.sin(t * 2 + mv.phase) * 0.02;
+          }
+          pushMoverInstance(mv.pool, cx, mv.baseY + dy, zBase + mv.baseZ, mv.sx, mv.flipY, rz);
+          if (mv.nightGlow) pushClimberGlow(glowCount++, cx + lane.dir * 0.3, mv.baseY + 0.9, zBase + mv.baseZ);
+        }
       }
       if (v.extras.fragile) {
         for (const [col, fg] of v.extras.fragile) {
@@ -1050,11 +1177,13 @@ export function createView(scene, world, sim, opts = {}) {
             co.ringMat.color.set(brightLantern ? '#FFB347' : '#D4574E');
             co.ringMat.opacity = (brightLantern ? 0.58 : 0.4) + 0.42 * pulse;
             const prog = st.warning ? st.progress : 0.2;
+            co.shadow.visible = true;
             co.shMat.opacity = 0.14 + 0.36 * prog;
             const sc = 0.35 + 0.65 * prog; co.shadow.scale.set(sc, 1, sc);
             if (co.rock) co.rock.visible = false;
           } else if (st.falling) {
             co.ringMat.color.set('#D4574E'); co.ringMat.opacity = Math.max(0, 1 - st.progress * 1.4);
+            co.shadow.visible = true;
             co.shMat.opacity = 0.5 * (1 - Math.abs(st.progress - 0.65));
             co.shadow.scale.set(1.1, 1, 1.1);
             if (co.rock) {
@@ -1066,6 +1195,7 @@ export function createView(scene, world, sim, opts = {}) {
             }
           } else {
             co.ringMat.color.set('#E87A4A'); co.ringMat.opacity = 0.34;
+            co.shadow.visible = false;
             co.shMat.opacity = 0;
             if (co.rock) co.rock.visible = false;
           }
@@ -1081,11 +1211,18 @@ export function createView(scene, world, sim, opts = {}) {
       }
       if (lane.type === 'wind') {
         const w = windState(lane, t);
-        for (const [i, st] of v.extras.streaks.entries()) {
-          if (i === 0) { const on = w.blowing ? 0.90 : w.warning ? 0.52 : 0.22; const sm = v.extras.streakMat; sm.opacity += (on - sm.opacity) * 0.2; }
-          st.position.x += w.dir * dt * (w.blowing ? 14 : w.warning ? 7 : 3.2) * (0.7 + (i % 3) * 0.2);
-          if (st.position.x > 9) st.position.x = -9; if (st.position.x < -9) st.position.x = 9;
+        const on = w.blowing ? 0.90 : w.warning ? 0.52 : 0.22;
+        const sm = v.extras.streakMat; sm.opacity += (on - sm.opacity) * 0.2;
+        const sp = v.extras.streakPos;
+        const sa = v.extras.streakMesh.instanceMatrix.array;
+        const step = w.dir * dt * (w.blowing ? 14 : w.warning ? 7 : 3.2);
+        for (let i = 0; i < 14; i++) {
+          let sx = sp[i * 3] + step * (0.7 + (i % 3) * 0.2);
+          if (sx > 9) sx = -9; else if (sx < -9) sx = 9;
+          sp[i * 3] = sx;
+          sa[i * 16 + 12] = sx;
         }
+        v.extras.streakMesh.instanceMatrix.needsUpdate = true;
         if (v.extras.windSocks) {
           const amp = w.blowing ? 0.55 : w.warning ? 0.32 : 0.14;
           const freq = w.blowing ? 28 : w.warning ? 16 : 7;
@@ -1136,6 +1273,14 @@ export function createView(scene, world, sim, opts = {}) {
       const gold = weatherPhase === 'clear' || flagHuntGold;
       for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * (gold ? 4.4 : 2.2); pk.position.y = (gold ? 0.18 : 0.14) + Math.sin(t * 3 + v.n) * 0.05; } }
     }
+    for (const pool of moverPools.values()) {
+      pool.mesh.count = pool.count;
+      pool.mesh.visible = pool.count > 0;
+      if (pool.count > 0) pool.mesh.instanceMatrix.needsUpdate = true;
+    }
+    climberGlowMesh.count = glowCount;
+    climberGlowMesh.visible = glowCount > 0;
+    if (glowCount > 0) climberGlowMesh.instanceMatrix.needsUpdate = true;
 
     // player transform
     const pr = player.root;
@@ -1237,25 +1382,46 @@ export function createView(scene, world, sim, opts = {}) {
       const life = 1 - f.t / f.life; f.p.scale.multiplyScalar(life > 0 ? 0.985 : 0);
       if (f.t >= f.life) { f.p.visible = false; fxPool.push(f.p); fx.splice(i, 1); }
     }
-    for (const fp of prints) { fp.t += dt; fp.p.material.opacity = Math.max(0, 0.55 - fp.t * 0.05); }
+    for (const fp of prints) {
+      if (!fp.p.visible) continue;
+      fp.t += dt;
+      const op = 0.55 - fp.t * 0.05;
+      if (op <= 0.01) { fp.p.material.opacity = 0; fp.p.visible = false; }
+      else fp.p.material.opacity = op;
+    }
 
-    // Floating high-altitude clouds below sheer drop-off ridges
+    // Floating high-altitude clouds below sheer drop-off ridges (single InstancedMesh)
     const lnow = world.getLane(Math.max(0, Math.round(laneF)));
     const showClouds = DROP_BIOMES.has(lnow.biome) || !!lnow.ridge || lnow.biome === 'summit' || lnow.biome === 'k2_summit';
-    cloudGrp.visible = showClouds;
+    cloudMesh.visible = showClouds;
     if (showClouds) {
       const bothSides = !!lnow.ridge || lnow.biome === 'summit' || lnow.biome === 'k2_summit';
-      cloudMat.color.set(lnow.ridge ? '#F5C4D0' : lnow.biome === 'summit' || lnow.biome === 'k2_summit' ? '#FFE6D4' : lnow.sky === 'night' ? '#4A5E8A' : '#FFFFFF');
+      const tint = lnow.ridge ? '#F5C4D0' : lnow.biome === 'summit' || lnow.biome === 'k2_summit' ? '#FFE6D4' : lnow.sky === 'night' ? '#4A5E8A' : '#FFFFFF';
+      if (tint !== lastCloudTint) { lastCloudTint = tint; cloudMat.color.set(tint); }
       cloudMat.opacity = lnow.sky === 'night' ? 0.45 : 0.76;
+      const ca = cloudMesh.instanceMatrix.array;
+      let ci = 0;
       for (const cg of clouds) {
-        const allowSide = cg.userData.side > 0 || bothSides;
-        cg.visible = allowSide;
-        if (!allowSide) continue;
-        cg.position.z = -laneF + cg.userData.dz;
-        cg.position.x += cg.userData.side * dt * cg.userData.speed * 0.35;
-        if (cg.userData.side > 0 && cg.position.x > COLS + 10) cg.position.x = COLS + 3.0;
-        if (cg.userData.side < 0 && cg.position.x < -(COLS + 10)) cg.position.x = -(COLS + 3.0);
+        if (cg.side <= 0 && !bothSides) continue;
+        const cz = -laneF + cg.dz;
+        cg.x += cg.side * dt * cg.speed * 0.35;
+        if (cg.side > 0 && cg.x > COLS + 10) cg.x = COLS + 3.0;
+        if (cg.side < 0 && cg.x < -(COLS + 10)) cg.x = -(COLS + 3.0);
+        let o = ci * 16;
+        ca[o] = cg.w1; ca[o + 1] = 0; ca[o + 2] = 0; ca[o + 3] = 0;
+        ca[o + 4] = 0; ca[o + 5] = 0.36; ca[o + 6] = 0; ca[o + 7] = 0;
+        ca[o + 8] = 0; ca[o + 9] = 0; ca[o + 10] = cg.d1; ca[o + 11] = 0;
+        ca[o + 12] = cg.x; ca[o + 13] = cg.y; ca[o + 14] = cz; ca[o + 15] = 1;
+        ci++;
+        o = ci * 16;
+        ca[o] = 1.4; ca[o + 1] = 0; ca[o + 2] = 0; ca[o + 3] = 0;
+        ca[o + 4] = 0; ca[o + 5] = 0.28; ca[o + 6] = 0; ca[o + 7] = 0;
+        ca[o + 8] = 0; ca[o + 9] = 0; ca[o + 10] = 0.9; ca[o + 11] = 0;
+        ca[o + 12] = cg.x + 0.55; ca[o + 13] = cg.y + 0.2; ca[o + 14] = cz + 0.12; ca[o + 15] = 1;
+        ci++;
       }
+      cloudMesh.count = ci;
+      cloudMesh.instanceMatrix.needsUpdate = true;
     }
     // Rising Balcony Summit Flare animation
     if (flareAnim) {
@@ -1287,8 +1453,8 @@ export function createView(scene, world, sim, opts = {}) {
     snow.material.opacity += (snowTarget - snow.material.opacity) * 0.08;
     snow.material.size = (calmNow && !stormy ? 0.055 : 0.07) + weatherK * 0.095;
     const sp = snowGeo.attributes.position.array;
-    for (let i = 0; i < SNOW_N; i++) {
-      if (i >= activeSnow) { sp[i * 3 + 1] = -30; continue; }
+    snowGeo.setDrawRange(0, activeSnow);
+    for (let i = 0; i < activeSnow; i++) {
       if (sp[i * 3 + 1] < -5) { sp[i * 3 + 1] = Math.random() * 6; sp[i * 3] = s.x + (Math.random() - 0.5) * 18; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
       sp[i * 3 + 1] -= dt * (0.45 + (i % 5) * 0.1 + weatherK * 1.3);
       sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * (0.18 + weatherK * 0.5) + (lnow.type === 'wind' ? 2.2 : 0.12) + weatherK * 8.0);
@@ -1328,8 +1494,12 @@ export function createView(scene, world, sim, opts = {}) {
     const theme = opts.getTheme?.() || 'alpine';
     const darkTheme = theme === 'after_dark' || theme === 'aurora';
     const darkScene = lane.sky === 'night' || darkTheme;
-    focusRingMat.color.set(lightGround && !darkScene ? '#2B4366' : '#FFFBF2');
-    focusRingMat.opacity = lightGround && !darkScene ? 0.28 : 0.44;
+    const focusKey = (lightGround && !darkScene) ? 'L' : 'D';
+    if (focusKey !== lastFocusKey) {
+      lastFocusKey = focusKey;
+      focusRingMat.color.set(focusKey === 'L' ? '#2B4366' : '#FFFBF2');
+      focusRingMat.opacity = focusKey === 'L' ? 0.28 : 0.44;
+    }
     setSky(lane.sky);
     const hlTarget = (lane.sky === 'night' || darkTheme) ? (world.mountain === 'k2' && lane.sky === 'night' ? 0.92 : 0.74) : 0;
     headlamp.material.opacity += (hlTarget - headlamp.material.opacity) * 0.1;
@@ -1345,7 +1515,9 @@ export function createView(scene, world, sim, opts = {}) {
     deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI; slideLean = 0; ropeT = 0;
     aval.visible = false; weatherK = 0; weatherPhase = null;
     rescueAnim = null; rescueGrp.visible = false; rescueRope.visible = false;
-    flareAnim = null; flareGrp.visible = false; guideGrp.visible = false; summitFlagsGrp.visible = false; cloudGrp.visible = false;
+    flareAnim = null; flareGrp.visible = false; guideGrp.visible = false; summitFlagsGrp.visible = false; cloudMesh.visible = false;
+    for (const pool of moverPools.values()) { pool.count = 0; pool.mesh.count = 0; pool.mesh.visible = false; }
+    climberGlowMesh.count = 0; climberGlowMesh.visible = false;
     saveBounce = 0; teaAuraMat.opacity = 0;
     for (const w of waveRings) { w.active = false; w.m.visible = false; }
     for (const f of fx) { f.p.visible = false; fxPool.push(f.p); } fx.length = 0;

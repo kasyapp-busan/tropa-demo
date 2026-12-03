@@ -39,9 +39,9 @@ export function createScene(canvas) {
 
   scene.add(sun, sun.target);
 
-  // Aurora theme: a second, coloured light falling from the sky up the trail. Off in every other theme.
+  // Aurora theme: a second, coloured light falling from the sky up the trail. Added to the scene only while aurora is on,
+  // so other themes compile and shade a single directional light.
   const auroraLight = new THREE.DirectionalLight(0x8C7CF6, 0);
-  scene.add(auroraLight, auroraLight.target);
   let auroraOn = false;
 
   let zoom = 1, baseHalfW = CAMERA.viewWidth / 2, baseViewH = CAMERA.minViewHeight, isWide = false;
@@ -85,9 +85,11 @@ export function createScene(canvas) {
     camera.lookAt(target.x, 0, target.z);
     sun.position.set(target.x - 7, 15, target.z + 5);
     sun.target.position.set(target.x, 0, target.z - 2);
-    auroraLight.position.set(target.x + 2, 14, target.z - 8);
-    auroraLight.target.position.set(target.x, 0, target.z);
-    if (auroraOn) animateAurora(performance.now() / 1000);
+    if (auroraOn) {
+      auroraLight.position.set(target.x + 2, 14, target.z - 8);
+      auroraLight.target.position.set(target.x, 0, target.z);
+      animateAurora(performance.now() / 1000);
+    }
   }
   follow(0, 0, 1);
 
@@ -123,8 +125,19 @@ export function createScene(canvas) {
     ambient.intensity = m.amb; ambient.color.setHex(m.sky); ambient.groundColor.setHex(m.gnd);
     sun.intensity = m.sun; sun.color.setHex(m.sunC);
     if (horizonHex) scene.fog.color.set(horizonHex);
-    auroraOn = activeTheme === 'aurora';
-    if (!auroraOn) auroraLight.intensity = 0;
+    const wantAurora = activeTheme === 'aurora';
+    if (wantAurora !== auroraOn) {
+      auroraOn = wantAurora;
+      if (auroraOn) {
+        scene.add(auroraLight, auroraLight.target);
+        auroraLight.position.set(target.x + 2, 14, target.z - 8);
+        auroraLight.target.position.set(target.x, 0, target.z);
+        animateAurora(performance.now() / 1000);
+      } else {
+        scene.remove(auroraLight, auroraLight.target);
+        auroraLight.intensity = 0;
+      }
+    }
   }
   function setTheme(theme, horizonHex) {
     activeTheme = theme || 'alpine';

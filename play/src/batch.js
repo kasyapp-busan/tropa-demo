@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 
 const material = new THREE.MeshLambertMaterial({ vertexColors: true });
 const _m = new THREE.Matrix4(), _c = new THREE.Color();
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const BOX_FACES = [
   [[1, 0, 0], [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], 0.96], [[-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], 0.96],
   [[0, 1, 0], [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], 1.04], [[0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], 0.88],
@@ -65,7 +66,7 @@ export function createBatch() {
       g.setAttribute('position', new THREE.BufferAttribute(pos.slice(0, v * 3), 3));
       g.setAttribute('normal', new THREE.BufferAttribute(nor.slice(0, v * 3), 3));
       g.setAttribute('color', new THREE.BufferAttribute(col.slice(0, v * 3), 3));
-      g.setIndex(new THREE.BufferAttribute(v > 65535 ? idx.slice(0, ni) : Uint16Array.from(idx.subarray(0, ni)), 1));
+      g.setIndex(new THREE.BufferAttribute(v > 65535 ? idx.slice(0, ni) : new Uint16Array(idx.subarray(0, ni)), 1));
       g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, material);
       mesh.castShadow = true; mesh.receiveShadow = false;
@@ -75,5 +76,5 @@ export function createBatch() {
 }
 
 export function placeMatrix(x, y, z, rotY = 0, scale = 1) {
-  return _m.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY), new THREE.Vector3(scale, scale, scale)).clone();
+  return _m.compose(_p.set(x, y, z), _q.setFromAxisAngle(_up, rotY), _s.set(scale, scale, scale));
 }

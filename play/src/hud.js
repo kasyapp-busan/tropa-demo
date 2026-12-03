@@ -56,9 +56,29 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
   ab.addEventListener('pointerleave', () => onAnchor?.(false));
   ab.addEventListener('pointercancel', () => onAnchor?.(false));
 
+  const coneEl = $('hud-cone');
+  const woEl = $('hud-whiteout');
+  const nearEl = $('hud-near');
+  const altEl = $('hud-alt');
+  const placeEl = $('hud-place');
   let shownAlt = 5364, lastPlace = '', toastT = 0, radioT = 0, nearT = 0, giftBannerT = 0, lastAltTxt = '', lastShield = null, slidSeen = false, crumbleSeen = false, shelterSeen = false, cache = {};
+  let curPx = 0.5, curPy = 0.58, coneOn = false, woOn = false, lastConeTx = '', lastWoTx = '', lastNearPos = '';
   const seenPickups = new Set();
   const set = (key, v, fn) => { if (cache[key] !== v) { cache[key] = v; fn(v); } }; // touch the DOM only on change
+  function syncVeilTransforms() {
+    if (!coneOn && !woOn) return;
+    const tx = `translate3d(${((curPx - 1) * 100).toFixed(1)}vw, ${((curPy - 1) * 100).toFixed(1)}vh, 0) scale(4)`;
+    if (coneOn && tx !== lastConeTx) { coneEl.style.transform = tx; lastConeTx = tx; }
+    if (woOn && tx !== lastWoTx) { woEl.style.transform = tx; lastWoTx = tx; }
+  }
+  function syncNearPos() {
+    if (!nearEl) return;
+    const key = `${(curPx * 100).toFixed(1)}%|${(curPy * 100).toFixed(1)}%`;
+    if (key === lastNearPos) return;
+    lastNearPos = key;
+    nearEl.style.setProperty('--px', `${(curPx * 100).toFixed(1)}%`);
+    nearEl.style.setProperty('--py', `${(curPy * 100).toFixed(1)}%`);
+  }
   function toast(text, sub = '', ms = 2000) {
     const t = $('hud-toast');
     t.textContent = '';
@@ -82,10 +102,10 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
     giftBannerT = performance.now() + ms;
   }
   function nearPop(text) {
-    const np = $('hud-near');
-    if (!np) return;
-    np.textContent = text;
-    np.classList.remove('on'); void np.offsetWidth; np.classList.add('on');
+    if (!nearEl) return;
+    syncNearPos();
+    nearEl.textContent = text;
+    nearEl.classList.remove('on'); void nearEl.offsetWidth; nearEl.classList.add('on');
     nearT = performance.now() + 900;
   }
   function radio(text, ms = 3600) {
@@ -98,6 +118,14 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
     showGiftBanner,
     nearPop,
     radio,
+    setPlayerPos(px, py) {
+      const rpx = Math.round(px * 1000) / 1000;
+      const rpy = Math.round(py * 1000) / 1000;
+      if (rpx === curPx && rpy === curPy) return;
+      curPx = rpx; curPy = rpy;
+      syncVeilTransforms();
+      if (nearT) syncNearPos();
+    },
     setRun(state, world) {
       shownAlt = world?.altitudeAt ? world.altitudeAt(state.maxLane) : altitudeAt(state.maxLane);
       lastPlace = ''; $('hud-tokens').textContent = state.tokens;
@@ -164,10 +192,10 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
       const summitLane = world?.summitLane ?? SUMMIT_LANE;
       const target = world?.altitudeAt ? world.altitudeAt(state.maxLane) : altitudeAt(state.maxLane);
       shownAlt += (target - shownAlt) * 0.25; if (Math.abs(target - shownAlt) < 1) shownAlt = target;
-      const txt = fmt(Math.round(shownAlt)); if (txt !== lastAltTxt) { $('hud-alt').textContent = txt; lastAltTxt = txt; }
+      const txt = fmt(Math.round(shownAlt)); if (txt !== lastAltTxt) { altEl.textContent = txt; lastAltTxt = txt; }
       const bNow = world?.biomeAt ? world.biomeAt(state.lane) : biomeAt(state.lane);
       const place = bNow.name;
-      if (place !== lastPlace) { if (lastPlace) toast(place, `${fmt(world?.altitudeAt ? world.altitudeAt(state.lane) : altitudeAt(state.lane))} м`, 1800); lastPlace = place; $('hud-place').textContent = place; }
+      if (place !== lastPlace) { if (lastPlace) toast(place, `${fmt(world?.altitudeAt ? world.altitudeAt(state.lane) : altitudeAt(state.lane))} м`, 1800); lastPlace = place; placeEl.textContent = place; }
       // Tea counter stays on screen all run: number of hits you can still take, dimmed at 0
       const tea = state.shield || 0;
       if (lastShield !== tea) {
@@ -216,8 +244,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
       // Night headlamp cone in K2 Bottleneck (full dark) or gentle cone in After Dark / Aurora themes
       const th = document.body.dataset.theme || 'alpine';
       const nightCone = (isK2 && bNow.sky === 'night') || th === 'after_dark' || th === 'aurora';
-      set('nc', nightCone, (v) => $('hud-cone').classList.toggle('on', v));
-      set('ncd', isK2 && bNow.sky === 'night', (v) => $('hud-cone').classList.toggle('deep', v));
+      set('nc', nightCone, (v) => { coneOn = v; coneEl.classList.toggle('on', v); if (v) syncVeilTransforms(); });
+      set('ncd', isK2 && bNow.sky === 'night', (v) => coneEl.classList.toggle('deep', v));
       // oxygen: shown from Death Zone / K2 Bottleneck up
       const o2on = state.lane >= o2From && state.lane < summitLane && !state.summited;
       set('o2on', o2on, (v) => $('hud-o2').classList.toggle('on', v));
@@ -245,7 +273,12 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
       const squallK = state.squallT > 0 ? Math.min(0.85, state.squallT / 2.2) : 0;
       const effK = Math.max(w ? w.k : 0, squallK);
       const woCap = bright ? 0.32 : 0.56;
-      set('wo', Math.round(effK * 100) + (bright ? 1000 : 0), () => { $('hud-whiteout').style.opacity = (effK * woCap).toFixed(2); });
+      set('wo', Math.round(effK * 100) + (bright ? 1000 : 0), () => {
+        woOn = effK > 0.005;
+        woEl.classList.toggle('on', woOn);
+        woEl.style.opacity = (effK * woCap).toFixed(2);
+        if (woOn) syncVeilTransforms();
+      });
       // avalanche: snow glow rising from the bottom of the screen as the wall closes in
       let dk = 0; const ch = state.chase;
       if (ch && state.alive && ch.phase === 'warn') dk = 0.25 + 0.15 * Math.sin(performance.now() / 90);
