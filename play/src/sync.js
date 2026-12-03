@@ -141,6 +141,8 @@ export function mergeSaveWithCloud(local, cloud) {
         k2: cloudGhostK2 || local.ghost?.k2 || null,
       },
     };
+    delete patch.mountain;
+    delete patch.startCp;
     return { merged: patch, shouldPush: k2Stale, clearK2Ghost: k2Stale };
   }
 

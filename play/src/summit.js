@@ -15,8 +15,8 @@ export const K2_SUMMIT_POIS = [
   { id: 'k2_beacon',    lane: 1206, col: 0, label: 'Маяк рассвета' },
 ];
 export const K2_SUMMIT_POI_COUNT = K2_SUMMIT_POIS.length;
-export const K2_SUMMIT_NOTE = 'Арайлым, ты прошла и Дикую гору.\nОт ледника Балторо до рассвета на 8 611 м — я знал, что ты дойдёшь.\nВстретимся на вершине с горячим чаем.';
-export const K2_SUMMIT_NOTE_SIGN = '— Касым ♥';
+export const K2_SUMMIT_NOTE = 'Вот это упрямство — дойти до самого верха Каракорума.\nЯ сюда не лазаю, тут дует даже для моего пушистого хвоста.\nСпускайся осторожно, и не забудь термос у камня.';
+export const K2_SUMMIT_NOTE_SIGN = '— Ирбис с гребня 🐾';
 export const getSummitPois = (mountain = 'everest') => (mountain === 'k2' ? K2_SUMMIT_POIS : SUMMIT_POIS);
 export const fmtDate = (ts) => new Date(ts || Date.now()).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -131,7 +131,8 @@ export function createSummitUI({ sfx } = {}) {
     const n = found.filter((id) => pois.some((p) => p.id === id)).length;
     const dots = pois.map((p) => `<i class="${found.includes(p.id) ? 'on' : ''}"></i>`).join('');
     const title = mountain === 'k2' ? '✦ Вершина K2 · 8 611 м' : '✦ Секреты вершины';
-    const html = `<span>${title}</span><span class="sm-dots">${dots}</span><small>${n >= pois.length ? 'все найдены' : 'толкни искорку'}</small>`;
+    const hint = mountain === 'k2' ? 'встань на искорку' : 'толкни искорку';
+    const html = `<span>${title}</span><span class="sm-dots">${dots}</span><small>${n >= pois.length ? 'все найдены' : hint}</small>`;
     if (exploreEl._html !== html) { exploreEl.innerHTML = html; exploreEl._html = html; }
     const act = `<button type="button" data-a="photo">📷 Фото${desk ? '<kbd>F</kbd>' : ''}</button><button type="button" data-a="finish" class="gold">🏁 Завершить восхождение${desk ? '<kbd>Enter</kbd>' : ''}</button>`;
     if (actionsEl._html !== act) { actionsEl.innerHTML = act; actionsEl._html = act; }
@@ -180,10 +181,8 @@ export function createSummitUI({ sfx } = {}) {
   }
   function logbook({ name, date, runs, note, sign, onCertificate, mountain = 'everest' }) {
     if (mountain === 'k2') {
-      const k2Note = note ?? (name === 'Касым'
-        ? 'Касым, Чогори пройдена от первого шага на Балторо до золотого рассвета на 8 611 м.\nВместе с Арайлым эта гора теперь в вашей книге.'
-        : K2_SUMMIT_NOTE);
-      const k2Sign = sign ?? (name === 'Касым' ? '— Арайлым ♥' : K2_SUMMIT_NOTE_SIGN);
+      const k2Note = note ?? K2_SUMMIT_NOTE;
+      const k2Sign = sign ?? K2_SUMMIT_NOTE_SIGN;
       open(`
         <div class="sm-kick">Книга вершины Чогори · 8 611 м</div>
         <h2>Кто здесь был</h2>

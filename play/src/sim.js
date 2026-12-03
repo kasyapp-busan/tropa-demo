@@ -106,7 +106,7 @@ export function createSim(world, opts = {}) {
     }
     return s.modifiers;
   };
-  const getActionPrompt = (t = s.t) => { s.actionPrompt = resolveContextualAction(world, s, t); return s.actionPrompt; };
+  const getActionPrompt = (t = s.t) => { s.actionPrompt = resolveContextualAction(world, s, t, (n) => laneT(n, t)); return s.actionPrompt; };
 
   function applyStarterKitGear(kitId) {
     const id = typeof kitId === 'string' ? kitId : (kitId?.id ?? null);
@@ -239,7 +239,7 @@ export function createSim(world, opts = {}) {
       s.anchorHeld = false;
       s.anchorAction = null;
       s.anchorUsed = false;
-      if (used) s.anchorCd = Math.max(s.anchorCd, ANCHOR_CD * getModifiers().axeCooldownScale);
+      if (used) s.anchorCd = Math.max(s.anchorCd, +(ANCHOR_CD * getModifiers().axeCooldownScale).toFixed(3));
       emit('anchor_off', { cancelled: true, used });
     }
     if (s.hop >= 0) { s.queue = dir; return; } // buffer one input during a hop
@@ -342,11 +342,12 @@ export function createSim(world, opts = {}) {
       }
       emit('anchor_on', { lane: s.lane, x: s.x, action: s.anchorAction, onPlatform: isPlatformLane(curL.type) });
     } else if (!held && s.anchor > 0) {
+      const used = s.anchorUsed;
       s.anchor = 0;
       s.anchorAction = null;
       s.anchorUsed = false;
-      s.anchorCd = +(ANCHOR_CD * mods.axeCooldownScale).toFixed(3);
-      emit('anchor_off');
+      s.anchorCd = used ? +(ANCHOR_CD * mods.axeCooldownScale).toFixed(3) : 0;
+      emit('anchor_off', { used });
     }
   }
 
@@ -622,21 +623,25 @@ export function createSim(world, opts = {}) {
 
   // Piton Tether (K2 verb-changing card): once per camp segment, pulls climber back to previous safe tile on fall
   function pitonRescue() {
+    const fromLane = s.lane;
+    const fromX = s.x;
+    const minSafeLane = Math.max(0, s.maxLane - BACK_LIMIT + 1);
     const tryPlace = (k, col) => {
-      if (k < 0) return false;
+      if (k < minSafeLane) return false;
       const L = laneObj(k);
       if (isPlatformLane(L.type)) return false;
       if (Math.abs(col) > COLS || isObstacleBlocking(L, k, col, s) || s.collapsed.has(`${k},${col}`) || isTileFragile(L, k, col)) return false;
       s.pitonUsedInSeg = true;
       s.invuln = ROPE_INVULN;
       s.riding = null; s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false; s.queue = null;
-      s.lane = k; s.x = col; s.fromLane = k; s.toLane = k; s.fromX = col; s.toX = col; s.idle = 0;
-      emit('piton_save', { lane: k, x: col });
+      emit('piton_save', { fromLane, fromX, lane: k, x: col });
+      s.fromLane = fromLane; s.fromX = fromX;
+      s.lane = k; s.x = col; s.toLane = k; s.toX = col; s.idle = 0;
       return true;
     };
     if (tryPlace(s.lastSafeLane, s.lastSafeX)) return true;
     const want = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
-    for (let k = s.lane - (isPlatformLane(laneObj(s.lane).type) ? 1 : 0); k >= Math.max(0, s.lane - 5); k--) {
+    for (let k = s.lane - (isPlatformLane(laneObj(s.lane).type) ? 1 : 0); k >= minSafeLane; k--) {
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
         if (tryPlace(k, want + dx)) return true;
       }
@@ -794,11 +799,12 @@ export function createSim(world, opts = {}) {
     if (s.anchor > 0) {
       s.anchor -= dt;
       if (s.anchor <= 0 || !s.anchorHeld) {
+        const used = s.anchorUsed;
         s.anchor = 0;
         s.anchorAction = null;
         s.anchorUsed = false;
-        s.anchorCd = +(ANCHOR_CD * getModifiers().axeCooldownScale).toFixed(3);
-        emit('anchor_off');
+        s.anchorCd = used ? +(ANCHOR_CD * getModifiers().axeCooldownScale).toFixed(3) : 0;
+        emit('anchor_off', { used });
       }
     } else if (s.anchorCd > 0) {
       s.anchorCd = Math.max(0, s.anchorCd - dt);

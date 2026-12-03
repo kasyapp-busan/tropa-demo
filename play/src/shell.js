@@ -23,9 +23,9 @@ const BADGE_ART = {
   summit_postcard: { bg: ['#F2A7C0', '#6C9BDA'], how: 'поставь флаг на вершине Эвереста', g: '<path d="M9 25V6M20 25V6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/><path d="M9.8 6h7.4l-2.2 2.6 2.2 2.6H9.8z" fill="#fff"/><path d="M20.8 6h6.4l-2 2.6 2 2.6h-6.4z" fill="#fff" opacity=".8"/>' },
   summit_explorer: { bg: ['#FFE49E', '#C8455F'], how: 'найди на вершине Эвереста все 5 секретов', g: '<path d="M3 26 15 9l12 17z" fill="#fff"/><path d="m15 1.8 1.3 2.7 2.9.4-2.1 2 .5 2.9-2.6-1.4-2.6 1.4.5-2.9-2.1-2 2.9-.4z" fill="#fff"/><path d="M11 21h8" stroke="#C8455F" stroke-width="1.6" stroke-linecap="round"/>' },
   summit_hug: { bg: ['#F7B6CB', '#C84664'], how: 'найди на вершине того, кто тебя ждёт', g: '<path d="M15 25c-6-4-10-7.5-10-12a5 5 0 0 1 10-1.4A5 5 0 0 1 25 13c0 4.5-4 8-10 12z" fill="#fff"/><path d="M9 6 15 1l6 5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/>' },
-  k2_abruzzi: { bg: ['#8FA6D6', '#3B5487'], how: 'поднимись на K2 выше 6 000 м', g: '<path d="M3 26 15 4l12 22z" fill="#fff"/><path d="M15 9.5 19 15l-2 3 3 5" stroke="#3B5487" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-dasharray="2 2"/>' },
-  k2_pyramid: { bg: ['#6B7590', '#262D42'], how: 'пройди на K2 Чёрную пирамиду, 7 000 м', g: '<path d="M4 25 15 6l11 19z" fill="#fff"/><path d="M9.5 18h11M7.6 21.5h14.8" stroke="#262D42" stroke-width="1.6"/>' },
-  k2_bottleneck: { bg: ['#8FD8DF', '#2C8F9E'], how: 'пройди на K2 Горлышко, 8 000 м', g: '<path d="M12 3h6v5c0 2 4 4 4 9v6a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-6c0-5 4-7 4-9z" fill="#fff"/><path d="M11 17h8" stroke="#2C8F9E" stroke-width="1.6"/>' },
+  k2_abruzzi: { bg: ['#8FA6D6', '#3B5487'], how: 'дойди на K2 до Ребра Абруцци (глава 2)', g: '<path d="M3 26 15 4l12 22z" fill="#fff"/><path d="M15 9.5 19 15l-2 3 3 5" stroke="#3B5487" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-dasharray="2 2"/>' },
+  k2_pyramid: { bg: ['#6B7590', '#262D42'], how: 'пройди на K2 Чёрную пирамиду (глава 3)', g: '<path d="M4 25 15 6l11 19z" fill="#fff"/><path d="M9.5 18h11M7.6 21.5h14.8" stroke="#262D42" stroke-width="1.6"/>' },
+  k2_bottleneck: { bg: ['#8FD8DF', '#2C8F9E'], how: 'пройди на K2 Бутылочное горлышко (глава 5)', g: '<path d="M12 3h6v5c0 2 4 4 4 9v6a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-6c0-5 4-7 4-9z" fill="#fff"/><path d="M11 17h8" stroke="#2C8F9E" stroke-width="1.6"/>' },
   k2_summit: { bg: ['#A99BEA', '#4C3E92'], how: 'дойди до вершины K2, 8 611 м', g: '<path d="M3 27 15 10l12 17z" fill="#fff"/><path d="m15 1.6 1.5 3.2 3.4.4-2.5 2.3.7 3.4-3.1-1.7-3.1 1.7.7-3.4-2.5-2.3 3.4-.4z" fill="#fff"/>' },
   avalanche_hero: { bg: ['#9CC7F2', '#4A90E2'], how: 'убеги от лавины до конца погони', g: '<path d="M3 12q6-9 12-2t12-2" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M3 20q6-7 12-2t12-1" stroke="#fff" stroke-width="2.4" fill="none" opacity=".75" stroke-linecap="round"/>' },
   wind_shelter: { bg: ['#B5C0D3', '#5D6C8A'], how: 'спрячься от порыва ветра за скалой', g: '<path d="M4 26v-7l4-5h7l3 4v8z" fill="#fff"/><path d="M14 9h10a2.5 2.5 0 1 0-2.5-2.5M17 13h9a2 2 0 1 1-2 2" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/>' },
@@ -34,7 +34,7 @@ const BADGE_ART = {
   clean_mountain: { bg: ['#A6DB98', '#56A653'], how: 'собери 5 мусора за один забег', g: '<path d="M6 24C6 12 13 6 24 5c0 11-7 19-18 19z" fill="#fff"/><path d="M7 23 17 13" stroke="#56A653" stroke-width="1.8" stroke-linecap="round"/>' },
   mountain_keeper: { bg: ['#7CC6A0', '#2F7D5B'], how: 'собери 30 мусора за все забеги', g: '<path d="M15 26c-6-4-10-7.5-10-12a5 5 0 0 1 10-1.4A5 5 0 0 1 25 14c0 4.5-4 8-10 12z" fill="#fff"/><path d="M11 17c2-3 5-4 8-4-1 3-4 5-8 4z" fill="#2F7D5B"/>' },
 };
-const LEGEND_BADGES = new Set(['everest_summit', 'summit_explorer']); // shimmer gold rim: the big ones
+const LEGEND_BADGES = new Set(['everest_summit', 'summit_explorer', 'k2_summit']); // shimmer gold rim: the big ones
 const medal = (id, cls = '') => {
   const a = BADGE_ART[id] || { bg: ['#F7D774', '#E0A22E'], g: '' };
   if (LEGEND_BADGES.has(id)) cls += ' legend';
@@ -108,6 +108,25 @@ function pinStage(scr, defs) {
     }
   };
 }
+// Alpine Radio dispatch (diegetic strip): frequency badge + 1–2 short lines + who is on the air.
+const radioStrip = (r, cls = '') => (r && r.lines?.length ? `
+  <div class="ar-strip ${cls}" role="note">
+    <div class="ar-top"><span class="ar-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><b>${esc(r.freq || 'FM 146.5')}</b><span>${esc(r.where || 'БАЗОВЫЙ ЛАГЕРЬ')}</span></div>
+    ${r.lines.slice(0, 2).map((l, i) => `<p${i ? ' class="ar-2"' : ''}>${esc(l)}</p>`).join('')}
+    ${r.sign ? `<small class="ar-sign">${esc(r.sign)}</small>` : ''}
+  </div>` : '');
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
+// Base → Camp I..V → summit: filled up to how high this run got; camps above the record stay faint.
+const k2Track = (k) => {
+  const nodes = [{ cls: 'base', lb: 'База', on: true }];
+  for (const c of k.camps || []) nodes.push({ cls: c.reached ? 'on' : (c.known ? 'known' : ''), lb: ROMAN[c.band] || String(c.band), title: `${c.name} · ${fmt(c.alt)} м` });
+  nodes.push({ cls: `top${k.summited ? ' on' : ''}`, lb: '8 611', title: 'Вершина K2 · 8 611 м' });
+  const frac = Math.max(0, Math.min(1, k.frac || 0));
+  return `<div class="k2-track" style="--f:${(frac * 100).toFixed(1)}%" aria-label="Лагеря K2">
+    <span class="kt-line"><u></u></span>
+    ${nodes.map((n) => `<span class="kt-node ${n.cls}"${n.title ? ` title="${esc(n.title)}"` : ''}><i></i><small>${esc(n.lb)}</small></span>`).join('')}
+  </div>`;
+};
 const isDesktop = () => window.innerWidth >= 820 && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
 export const THEMES = [
@@ -137,9 +156,9 @@ export const BADGES = [
   { id: 'summit_postcard', name: 'Открытка с вершины', sub: 'Два флага на 8 848 м' },
   { id: 'summit_hug', name: 'Вместе на вершине', sub: 'Обнимашки на 8 848 м' },
   { id: 'summit_explorer', name: 'Хранительница вершины', sub: 'Все 5 секретов 8 848 м' },
-  { id: 'k2_abruzzi', name: 'Ребро Абруцци', sub: 'K2 · 6 000 м' },
-  { id: 'k2_pyramid', name: 'Чёрная пирамида', sub: 'K2 · 7 000 м' },
-  { id: 'k2_bottleneck', name: 'Горлышко K2', sub: 'K2 · 8 000 м' },
+  { id: 'k2_abruzzi', name: 'Ребро Абруцци', sub: 'K2 · глава 2' },
+  { id: 'k2_pyramid', name: 'Чёрная пирамида', sub: 'K2 · глава 3' },
+  { id: 'k2_bottleneck', name: 'Горлышко K2', sub: 'K2 · глава 5' },
   { id: 'k2_summit', name: 'Покорительница K2', sub: '8 611 м' },
   { id: 'avalanche_hero', name: 'Ушла от лавины', sub: 'Погоня' },
   { id: 'wind_shelter', name: 'В тени скалы', sub: 'Укрытие от ветра' },
@@ -221,6 +240,13 @@ export function createShell({
     if (document.getElementById('sm-modal')?.classList.contains('on')) return; // summit window on top: it handles its own keys
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    if (currentScreen === 'starter_kit') {
+      if (e.repeat) return;
+      if (e.code === 'Space') { e.preventDefault(); e.stopPropagation(); kitPick(); }
+      else if (['ArrowLeft', 'KeyA', 'ArrowUp', 'KeyW'].includes(e.code)) { e.preventDefault(); e.stopPropagation(); starterKit.move?.(-1); }
+      else if (['ArrowRight', 'KeyD', 'ArrowDown', 'KeyS'].includes(e.code)) { e.preventDefault(); e.stopPropagation(); starterKit.move?.(1); }
+      return;
+    }
     if (currentScreen === 'results') {
       if (e.code === 'Space' && !e.repeat) {
         const focused = document.activeElement;
@@ -245,12 +271,13 @@ export function createShell({
     currentScreen = 'title';
     const d = save.get();
     const k2Open = k2Unlocked ? !!k2Unlocked() : false;
-    const m = d.mountain === 'k2' && k2Open ? 'k2' : 'everest';
+    // one source of truth: the mountain the live world (and its camp map) is on
+    const info = getMenuInfo?.() || { cps: [], forecast: '' };
+    const m = info.mountain ? (info.mountain === 'k2' && !k2Open ? 'everest' : info.mountain) : (d.mountain === 'k2' && k2Open ? 'k2' : 'everest');
     const isK2 = m === 'k2';
     const bestLane = isK2 ? (d.bestK2 || 0) : (d.best || 0);
     const g = giftReady();
     const desk = isDesktop();
-    const info = getMenuInfo?.() || { cps: [], forecast: '' };
     const selBand = d.startCp?.[m] || 0;
     const validSel = info.cps.some((c) => c.band === selBand && c.unlocked) ? selBand : 0;
     titleBand = validSel;
@@ -263,8 +290,8 @@ export function createShell({
       const cls = on ? 'cp-row on' : c.unlocked ? 'cp-row' : 'cp-row locked';
       const tip = c.unlocked ? `${c.name} · ${fmt(c.alt)} м` : `Откроется, когда поднимешься до ${fmt(c.alt)} м`;
       return `<button type="button" class="${cls}" data-cp="${c.band}" role="option" aria-selected="${on}" ${c.unlocked ? '' : 'disabled'} title="${tip}">
-        <i class="cp-node" aria-hidden="true"></i>
-        <span class="cp-name">${c.band === 0 ? (isK2 ? 'Базовый лагерь K2' : 'Базовый лагерь') : c.name}</span>
+        <i class="cp-node${c.summit ? ' top' : ''}" aria-hidden="true"></i>
+        <span class="cp-name">${c.band === 0 ? (isK2 ? 'Базовый лагерь K2' : 'Базовый лагерь') : c.name}${c.sub ? `<small class="cp-sub">${esc(c.sub)}</small>` : ''}</span>
         ${c.unlocked ? '' : '<span class="cp-lock" aria-label="закрыт">🔒</span>'}
         <span class="cp-alt">${fmt(c.alt)} м</span>
       </button>`;
@@ -453,7 +480,8 @@ export function createShell({
     const stamps = [
       isBest ? '<span class="os-stamp">Новый рекорд!</span>' : '',
       run.unlockedK2 ? '<span class="os-stamp gold">K2 открыта!</span>' : '',
-      run.summitPlanted ? '<span class="os-stamp gold">Открытка с вершины</span>' : (run.summited ? `<span class="os-stamp gold">${isK2 ? 'K2 · 8 611 м!' : 'Вершина!'}</span>` : ''),
+      isK2 && run.summited ? '<span class="os-stamp gold">K2 · 8 611 м!</span>'
+        : run.summitPlanted ? '<span class="os-stamp gold">Открытка с вершины</span>' : (run.summited ? '<span class="os-stamp gold">Вершина!</span>' : ''),
     ].join('');
 
     const info = getMenuInfo?.() || { cps: [] };
@@ -471,6 +499,20 @@ export function createShell({
       ...(run.newBadges || []).map((b) => `<span class="rb-it rb-badge" title="${esc(b.sub || '')}">${medal(b.id, 'sm')}<span>${esc(b.name)}</span></span>`),
     ].filter(Boolean).join('');
     const gc = run.giftCamp;
+    const k2 = isK2 ? run.k2 : null;
+    const k2Journal = !k2 ? '' : (run.summited ? `
+            <div class="k2-summit-card">
+              <div class="ksc-kick"><span aria-hidden="true">✦</span> Вершина K2 · Чогори</div>
+              <h3>${esc(k2.summitTitle || 'Дикая гора пройдена')}</h3>
+              <p>${esc(k2.summitLine || 'Все шесть глав пройдены — от Балторо до рассвета.')}</p>
+              ${k2Track({ ...k2, summited: true, frac: 1 })}
+              <small class="ksc-date">${esc(k2.date || '')}</small>
+            </div>` : `
+            <div class="k2-journal">
+              <div class="kj-head"><span class="kj-ch">Глава ${k2.chapter?.n || 1} из 6</span><b>${esc(k2.chapter?.name || '')}</b><span class="kj-of">${fmt(alt)} из 8 611 м</span></div>
+              ${k2Track(k2)}
+              ${radioStrip(k2.radio)}
+            </div>`);
     root.innerHTML = `
       <div class="screen os results ${isK2 ? 'is-k2' : ''}">
         ${stageLayers()}
@@ -480,12 +522,14 @@ export function createShell({
             <div class="os-alt">${fmt(alt)}<small>м</small></div>
             <div class="os-where"><span class="os-biome"><i aria-hidden="true"></i>${isK2 ? 'K2 · ' : ''}${esc(biome.name)}</span>${stamps}</div>
             ${loot ? `<div class="os-ribbon">${loot}</div>` : ''}
+            ${k2Journal}
           </header>
           <aside class="os-fact"><p>${esc(fact)}</p></aside>
           <nav class="os-dock" aria-label="Что дальше">
             ${gc ? `<button type="button" data-a="camp-gift" class="os-gift"><span class="og-ic" aria-hidden="true">🎁</span><span class="og-tx"><b>Оставить подарок для ${rivalGenitive(save.rival())}</b><small>${esc(gc.name)}${gc.lane != null ? ` · ${fmt(altitudeAt(gc.lane, m))} м` : ''}</small></span></button>` : ''}
             ${run.unlockedK2 ? '<button type="button" data-a="go-k2" class="os-k2">🏔 Попробовать K2</button>' : ''}
             ${run.summited && !isK2 ? '<button type="button" data-a="cert" class="os-k2">📜 Сертификат восхождения</button>' : ''}
+            ${run.summited && isK2 ? '<button type="button" data-a="cert" class="os-menu os-cert" title="Сертификат K2"><span class="oc-ic" aria-hidden="true">📜</span><span>Сертификат</span></button>' : ''}
             <button type="button" data-a="home" class="os-menu" title="Меню и выбор лагеря">${MENU_ICON}<span>Меню</span></button>
             <button type="button" data-a="again" class="primary os-again"><span class="oa-tx">Ещё раз${againSub}</span>${desk ? '<kbd>R</kbd>' : ''}</button>
           </nav>
@@ -504,7 +548,7 @@ export function createShell({
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'home') { sfx?.('ui'); onHome?.(); title(); return; }
       if (a === 'camp-gift' && run.giftCamp) { sfx?.('ui'); onCampGiftFromResults?.(run.giftCamp, run); return; }
-      if (a === 'cert') { sfx?.('ui'); onSummitCert?.(); return; }
+      if (a === 'cert') { sfx?.('ui'); onSummitCert?.(m); return; }
       if (a === 'go-k2') { sfx?.('ui'); save.set({ mountain: 'k2' }); onMountain?.('k2'); hide(); onStart({ mountain: 'k2', band: 0 }); return; }
       if (a === 'again') { restartFromResults(); }
     });
@@ -906,6 +950,53 @@ export function createShell({
     });
   }
 
+  // ---------- K2 Run 2+ Base Camp 1-of-3 Starter Kit (own slot outside the 3 campfire twists) ----------
+  let kitSel = 0, kitPickFn = null;
+  function starterKit({ kits = [], selectedId = null, radio = null, onPick }) {
+    currentScreen = 'starter_kit';
+    const desk = isDesktop();
+    kitSel = Math.max(0, kits.findIndex((k) => k.id === selectedId));
+    kitPickFn = (idx) => {
+      const kit = kits[idx];
+      if (!kit) return false;
+      sfx?.('ui'); hide(); kitPickFn = null; onPick?.(kit.id);
+      return true;
+    };
+    root.innerHTML = `
+      <div class="screen camp-modal kit-modal is-k2">
+        <div class="kit-sheet" role="dialog" aria-modal="true" aria-labelledby="kit-title">
+          ${radioStrip(radio, 'in-kit')}
+          <div class="kit-head">
+            <h2 id="kit-title">Сборы в базовом лагере</h2>
+            <p>Одна вещь в рюкзак на весь путь</p>
+          </div>
+          <div class="kit-cards">
+            ${kits.map((k, idx) => `
+              <button type="button" class="kit-card${idx === kitSel ? ' sel' : ''}" data-kit="${idx}" aria-pressed="${idx === kitSel}">
+                <span class="kc-ic" aria-hidden="true">${k.icon}</span>
+                <span class="kc-tx"><b>${esc(k.name)}</b><small>${esc(k.desc)}</small></span>
+                ${desk ? `<kbd class="kc-key">${idx + 1}</kbd>` : ''}
+              </button>`).join('')}
+          </div>
+          ${desk ? '<div class="kit-foot"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> выбрать · <kbd>Enter</kbd> взять отмеченное</div>' : ''}
+        </div>
+      </div>`;
+    root.className = 'on';
+    const setSel = (i) => {
+      kitSel = (i + kits.length) % kits.length;
+      root.querySelectorAll('.kit-card').forEach((b, j) => { b.classList.toggle('sel', j === kitSel); b.setAttribute('aria-pressed', j === kitSel ? 'true' : 'false'); });
+    };
+    starterKit.move = (d) => { sfx?.('ui'); setSel(kitSel + d); };
+    root.querySelector('.kit-modal').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-kit]');
+      if (!b) return;
+      e.stopPropagation();
+      kitPickFn?.(parseInt(b.dataset.kit, 10) || 0);
+    });
+  }
+  // keys from main.js: 1/2/3 pick at once; Enter / Space / Esc take the highlighted kit
+  const kitPick = (idx = kitSel) => (currentScreen === 'starter_kit' && kitPickFn ? kitPickFn(idx) : false);
+
   // ---------- Partner Camp Gift Composer ----------
   function campGift(camp, { fromProfile = save.profile(), existingGift = null, onSend, onCancel }) {
     currentScreen = 'camp_gift';
@@ -1025,5 +1116,5 @@ export function createShell({
   function hide() { root.className = ''; root.innerHTML = ''; currentScreen = null; }
   const visible = () => root.classList.contains('on');
   const screen = () => currentScreen;
-  return { title, results, stats, tent, bag, settings, campChoice, campGift, chooseProfile, hide, visible, screen, isUnlocked };
+  return { title, results, stats, tent, bag, settings, campChoice, campGift, starterKit, kitPick, chooseProfile, hide, visible, screen, isUnlocked };
 }

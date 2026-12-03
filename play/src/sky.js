@@ -131,7 +131,7 @@ export function createSky() {
   }
   function set(k, force = false) {
     if (!force && k === key) return; key = k;
-    if (mountain !== 'k2' || (k !== 'sunrise' && k !== 'k2_sunrise' && k !== 'night')) k2SunriseK = -1;
+    if (mountain !== 'k2' || (k !== 'sunrise' && k !== 'k2_sunrise' && k !== 'night' && k !== 'k2_dusk')) k2SunriseK = -1;
     const c = resolvePalette(k);
     const glow = (mountain === 'k2' && theme === 'alpine')
       ? (k2SunriseK >= 0 ? k2SunriseK : (k === 'sunrise' || k === 'k2_sunrise' ? 1 : 0))

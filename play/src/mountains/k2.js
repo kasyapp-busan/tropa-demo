@@ -33,7 +33,7 @@ export const K2_CHAPTERS = [
 // Base biome spans aligned strictly with the 6 Kishōtenketsu chapters (0, 180, 380, 580, 800, 1020, 1200).
 export const K2_BASE_BIOMES = [
   { id: 'k2_base',        name: 'Базовый лагерь K2',   from: -8,   to: 60,   sky: 'k2_day',  ground: 'moraine',  chapter: 1 },
-  { id: 'abruzzi',        name: 'Ребро Абруцци',       from: 61,   to: 180,  sky: 'k2_day',  ground: 'obsidian', chapter: 1 },
+  { id: 'abruzzi',        name: 'Морена Балторо',      from: 61,   to: 180,  sky: 'k2_day',  ground: 'obsidian', chapter: 1 },
   { id: 'house_chimney',  name: 'Дымоход Хауса',       from: 181,  to: 380,  sky: 'dawn',    ground: 'granite',  chapter: 2 },
   { id: 'black_pyramid',  name: 'Чёрная пирамида',     from: 381,  to: 580,  sky: 'ridge',   ground: 'obsidian', chapter: 3 },
   { id: 'serac_field',    name: 'Плечо K2',            from: 581,  to: 800,  sky: 'k2_dusk', ground: 'blueice',  chapter: 4 },
@@ -880,7 +880,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
   // Per-world signposts for K2 (strictly aligned with the 6 chapters + randomized swaps + 5 varying camps + sunrise push)
   const signs = new Map([
     [1, { text: 'K2 · Ледник Балторо · 3 600 м', side: 1, color: '#182744', big: true }],
-    [61, { text: 'Ребро Абруцци', side: -1, color: '#5E6690' }],
+    [61, { text: 'Морена Балторо', side: -1, color: '#5E6690' }],
     [181, { text: 'Дымоход Хауса', side: 1, color: '#5E6690' }],
     [381, { text: 'Чёрная пирамида', side: -1, color: '#3B4254' }],
     [581, { text: 'Плечо K2', side: 1, color: '#5B8FD0' }],
@@ -1343,7 +1343,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
         mustStaySolid.add(c);
         if (lane.obstacles.has(c) && (!forced?.practice || c !== path)) {
           lane.obstacles.delete(c);
-          if (lane.crates?.length) lane.crates = lane.crates.filter((cr) => cr.col !== c);
+          if (lane.crates?.length) lane.crates = lane.crates.filter((cr) => cr.x !== c);
         }
       }
     }

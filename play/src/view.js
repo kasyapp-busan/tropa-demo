@@ -9,17 +9,8 @@ import { PALETTE } from './palette.js';
 import { KASYM_BEST_LANE } from './personal.js';
 import { k2SunriseColors } from './sky.js';
 import { K2_SUMMIT_POIS, K2_SUMMIT_LANE } from './summit.js';
-
-export function gustDriftOffset(lane, t) {
-  const g = lane?.gustDrift;
-  if (!g) return 0;
-  const period = g.period || 4.8;
-  const cyc = ((((t + (g.phase || 0)) % period) + period) % period);
-  const dur = g.gust || 1.6;
-  if (cyc >= dur) return 0;
-  const env = Math.sin((cyc / dur) * Math.PI);
-  return (g.dir || 1) * 1.15 * env;
-}
+import { gustDriftOffset } from './k2actions.js';
+export { gustDriftOffset };
 
 const DEFAULT_AHEAD = 10, BEHIND = 7;
 
@@ -726,7 +717,8 @@ export function createView(scene, world, sim, opts = {}) {
         if (n > 0 && x === world.pathAt(n) && !['camp', 'gate_closed'].includes(lane.type)) hex = TRACK[lane.ground] || '#E9ECF2';
         if (lane.type === 'gate_closed') hex = '#E3ECF8';
       }
-      c.set(hex).offsetHSL(0, outer && calm && !drop ? -0.14 : 0, (hash2(x, n * 3) - 0.5) * (calm && !outer ? 0.012 : 0.03) + (outer && calm && !drop ? -0.14 : 0));
+      c.set(hex).offsetHSL(0, 0, (hash2(x, n * 3) - 0.5) * (calm && !outer ? 0.012 : 0.03));
+      if (outer && calm && !drop) c.multiplyScalar(0.68);
       if (lane.summitZone && !drop) {
         // the summit dome: bright wind-packed snow that falls away at the edges (cornice rim)
         const sTop = world.summitTop ?? SUMMIT_TOP;
@@ -751,6 +743,8 @@ export function createView(scene, world, sim, opts = {}) {
         const cr1 = new THREE.Mesh(sgeo(0.76, 0.015, 0.05), smat('#4C76A8')); cr1.position.set(0, 0.008, -0.12); cr1.rotation.y = 0.35; fg.add(cr1);
         const cr2 = new THREE.Mesh(sgeo(0.55, 0.015, 0.045), smat('#4C76A8')); cr2.position.set(0.1, 0.008, 0.16); cr2.rotation.y = -0.5; fg.add(cr2);
         const rim = new THREE.Mesh(sgeo(0.94, 0.04, 0.06), smat('#FFFFFF')); rim.position.set(0, -0.01, 0.44); fg.add(rim);
+        fg.userData.cracks = [cr1, cr2];
+        if (sim.state.clearedShelves?.has(n) || sim.state.clearedTiles?.has(`${n}:${fxCol}`)) { cr1.visible = cr2.visible = false; }
         fg.position.set(fxCol, 0, 0);
         if (sim.state.collapsed?.has(`${n},${fxCol}`)) fg.visible = false;
         g.add(fg);
@@ -1335,6 +1329,7 @@ export function createView(scene, world, sim, opts = {}) {
     if (sceneHemi) { sceneHemi.color.copy(sunriseSaved.hemiSky); sceneHemi.groundColor.copy(sunriseSaved.hemiGnd); sceneHemi.intensity = sunriseSaved.hemiIntensity; }
     if (scene.fog && sunriseSaved.fogColor) scene.fog.color.copy(sunriseSaved.fogColor);
     sunriseSaved = null;
+    skyKey = null;
     if (lastSunriseK >= 0) { lastSunriseK = -1; opts.onK2Sunrise?.(-1); }
   }
 
@@ -1703,7 +1698,7 @@ export function createView(scene, world, sim, opts = {}) {
     for (const v of laneViews.values()) {
       const t = sim.laneT ? sim.laneT(v.n, tG) : tG; // a row held by the Lantern Sherpa keeps its own stopped clock
       const lane = v.lane;
-      if (v.movers.length) {
+      if (v.movers.length && !(lane.type === 'snowballs' && sim.state.clearedShelves?.has(v.n))) {
         const stepperMov = lane.stepper ? queueMoving(lane, t) : false;
         const zBase = -v.n;
         const driftX = (lane.gustDrift && (lane.type === 'snowballs' || lane.type === 'stream')) ? gustDriftOffset(lane, t) : 0;
@@ -1749,10 +1744,14 @@ export function createView(scene, world, sim, opts = {}) {
         }
       }
       if (v.extras.fragile) {
+        const laneCleared = !!sim.state.clearedShelves?.has(v.n);
         for (const [col, fg] of v.extras.fragile) {
           const k = `${v.n},${col}`;
           if (sim.state.collapsed?.has(k)) { fg.visible = false; continue; }
           fg.visible = true;
+          const tileCleared = laneCleared || !!sim.state.clearedTiles?.has(`${v.n}:${col}`);
+          if (fg.userData.cracks) for (const cm of fg.userData.cracks) cm.visible = !tileCleared;
+          if (tileCleared) { fg.position.x = col; fg.position.y = 0; continue; }
           const el = sim.state.crumble?.get(k);
           if (el != null) {
             const p = Math.min(1, el / CRUMBLE_TIME);
@@ -2249,6 +2248,7 @@ export function createView(scene, world, sim, opts = {}) {
     flowRingMat.opacity = 0; vaultFxT = 0; hookFxT = 0; flowSparkT = 0;
     pitonAnim = null; pitonTether.visible = false; pitonTetherMat.opacity = 0;
     restoreK2SunriseLights();
+    skyKey = null;
     for (const w of waveRings) { w.active = false; w.m.visible = false; }
     for (const f of fx) { f.p.visible = false; fxPool.push(f.p); } fx.length = 0;
     for (const p of prints) { p.p.visible = false; }
