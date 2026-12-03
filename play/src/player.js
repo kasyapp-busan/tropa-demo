@@ -54,7 +54,33 @@ function itemPalette(itemsById, id, fallA = '#C84664', fallB = '#F2C872') {
     counts.set(hex, (counts.get(hex) || 0) + 1);
   }
   const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([h]) => h);
-  return [sorted[0] || fallA, sorted[1] || sorted[0] || fallB];
+  return [sorted[0] || fallA, sorted[1] || sorted[0] || fallB, vividOf(sorted) || sorted[1] || fallB];
+}
+// Most saturated colour in a list (e.g. the orange lens of mostly-black goggles)
+function vividOf(hexes) {
+  let best = null, bestS = 0.18;
+  for (const h of hexes) {
+    const n = parseInt(String(h).slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    const s = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+    if (s > bestS) { bestS = s; best = h; }
+  }
+  return best;
+}
+
+// Which wardrobe pieces each animal can wear. Humans wear everything; a slot missing here is hidden
+// for that animal; `true` means every item in the slot fits; a Set lists the items that fit.
+const WARM_TOPS = new Set(['puffer_sky', 'puffer_black', 'fleece_cream', 'downsuit_red', 'parka_yellow', 'sweatshirt_brown', 'sweatshirt_grey', 'eco_parka']);
+const ANIMAL_FIT = {
+  dog: {
+    outer: WARM_TOPS, shoes: new Set(['boots_chestnut', 'boots_8000', 'trek_boots']),
+    head: true, eyes: true, ears: true, neck: true, jewelry: true, bag: true,
+  },
+  yak: { outer: WARM_TOPS, head: true, eyes: true, ears: true, neck: true, jewelry: true, bag: true },
+};
+export function fitsCharacter(charId, slot, id) {
+  if (!id || id === 'none' || isHumanChar(charId)) return true;
+  const f = ANIMAL_FIT[charId]?.[slot];
+  return f === true || (f instanceof Set && f.has(id));
 }
 
 // Composite fitted voxel clothes & accessories onto Yak (22×16×11, faces +X) or Dog (14×12×7, faces +X)
@@ -68,39 +94,18 @@ export function dressAnimalGrid(charId, selection, itemsById) {
       for (let y = y0; y < y0 + h; y++)
         for (let z = z0; z < z0 + d; z++) put(x, y, z, hex);
   };
-  const sel = selection || {};
+  const sel = {};
+  for (const [slot, id] of Object.entries(selection || {})) if (fitsCharacter(charId, slot, id)) sel[slot] = id;
   const isYak = charId === 'yak';
 
   if (isYak) {
-    // Outer: expedition saddle-coat draped over the yak's back & flanks
+    // Outer: quilted saddle blanket hanging on both flanks below the built-in duffels
     if (sel.outer && sel.outer !== 'none') {
       const [c1, c2] = itemPalette(itemsById, sel.outer, '#C84664', '#F2C872');
-      for (let x = 5; x <= 13; x++) {
-        for (let z = 0; z <= 10; z++) put(x, 14, z, (x === 5 || x === 13) ? c2 : c1);
-        for (let y = 8; y <= 13; y++) {
-          const col = (y === 8 || x === 5 || x === 13) ? c2 : c1;
-          put(x, y, 0, col); put(x, y, 10, col);
-        }
-      }
-      // Cozy quilted ridge down the spine
-      box(6, 15, 2, 7, 1, 7, c1);
-      box(8, 15, 3, 3, 1, 5, c2);
-    }
-    // Pants: colorful alpine leg-warmers / fringed saddle skirt
-    if (sel.pants && sel.pants !== 'none') {
-      const [c1, c2] = itemPalette(itemsById, sel.pants, '#4A78B5', '#D8CFC0');
-      for (const lx of [4, 13]) {
-        box(lx, 3, 1, 3, 3, 2, c1); box(lx, 3, 8, 3, 3, 2, c1);
-        box(lx, 5, 1, 3, 1, 2, c2); box(lx, 5, 8, 3, 1, 2, c2);
-      }
-    }
-    // Shoes: 4 tiny alpine boots / trainers on all four hooves
-    if (sel.shoes && sel.shoes !== 'none') {
-      const [c1, c2] = itemPalette(itemsById, sel.shoes, '#8C5E3C', '#F4F1EA');
-      for (const lx of [4, 13]) {
-        for (const lz of [1, 8]) {
-          box(lx, 0, lz, 3, 1, 2, c2);
-          box(lx, 1, lz, 3, 2, 2, c1);
+      for (let x = 3; x <= 13; x++) {
+        for (let y = 6; y <= 8; y++) {
+          const col = (y === 6 || x === 3 || x === 13) ? c2 : c1;
+          put(x, y, 1, col); put(x, y, 9, col);
         }
       }
     }
@@ -130,10 +135,10 @@ export function dressAnimalGrid(charId, selection, itemsById) {
     }
     // Eyes: ski goggles or glacier glasses across the yak's brow
     if (sel.eyes && sel.eyes !== 'none') {
-      const [c1, c2] = itemPalette(itemsById, sel.eyes, '#E87A4A', '#1E2A45');
-      box(20, 10, 2, 2, 2, 7, c2);
-      box(21, 10, 3, 1, 2, 2, c1);
-      box(21, 10, 6, 1, 2, 2, c1);
+      const [frame, , lens] = itemPalette(itemsById, sel.eyes, '#1E2A45', '#1E2A45');
+      box(20, 10, 2, 2, 2, 7, frame);
+      box(21, 10, 3, 1, 2, 2, lens);
+      box(21, 10, 6, 1, 2, 2, lens);
     }
     // Ears: fluffy earmuffs / earband beside the horns
     if (sel.ears && sel.ears !== 'none') {
@@ -141,12 +146,6 @@ export function dressAnimalGrid(charId, selection, itemsById) {
       box(18, 13, 2, 1, 1, 7, c2);
       box(17, 9, 0, 2, 3, 2, c1);
       box(17, 9, 9, 2, 3, 2, c1);
-    }
-    // Hands: braided ankle wraps / warmers on front shins
-    if (sel.hands && sel.hands !== 'none') {
-      const [c1, c2] = itemPalette(itemsById, sel.hands, '#D4574E', '#F2C872');
-      box(14, 3, 0, 2, 2, 2, c1); box(14, 3, 9, 2, 2, 2, c1);
-      put(15, 4, 0, c2); put(15, 4, 10, c2);
     }
     // Jewelry: gleaming silver/gold alpine yak bell hanging at the throat
     if (sel.jewelry && sel.jewelry !== 'none') {
@@ -164,35 +163,32 @@ export function dressAnimalGrid(charId, selection, itemsById) {
         box(8, 15, 1, 3, 2, 2, '#6BA368');
         put(8, 17, 1, '#E87A9E'); put(9, 17, 2, '#F2C872'); put(10, 17, 1, '#FFFFFF');
       } else {
+        // Extra pack strapped on top, between the built-in duffels
         const [c1, c2] = itemPalette(itemsById, sel.bag, '#5B4A3E', '#F2C872');
-        box(7, 9, -1, 5, 4, 2, c1); box(8, 11, -1, 3, 1, 1, c2);
-        box(7, 9, 10, 5, 4, 2, c1); box(8, 11, 11, 3, 1, 1, c2);
+        box(6, 14, 3, 5, 3, 5, c1); box(7, 17, 4, 3, 1, 3, c2);
       }
     }
   } else {
-    // Camp Dog (14×12×7, faces +X)
+    // Camp Dog (14×12×7, faces +X). Legs are 2×2 columns, y 0–2: [x, z] of each leg's corner.
+    const DOG_LEGS = [[2, 1], [9, 1], [3, 4], [8, 4]];
+    // Outer: dog coat over the torso with a light hem and collar edge
     if (sel.outer && sel.outer !== 'none') {
       const [c1, c2] = itemPalette(itemsById, sel.outer, '#5B8FD0', '#FAF6F0');
-      for (let x = 4; x <= 8; x++) {
-        for (let z = 1; z <= 5; z++) put(x, 8, z, (x === 4 || x === 8) ? c2 : c1);
+      for (let x = 3; x <= 7; x++) {
+        for (let z = 1; z <= 5; z++) put(x, 8, z, x === 7 ? c2 : c1);
         for (let y = 4; y <= 7; y++) {
-          const col = y === 4 ? c2 : c1;
+          const col = (y === 4 || x === 7) ? c2 : c1;
           put(x, y, 0, col); put(x, y, 6, col);
         }
       }
     }
-    if (sel.pants && sel.pants !== 'none') {
-      const [c1, c2] = itemPalette(itemsById, sel.pants, '#4A78B5', '#D8CFC0');
-      box(2, 2, 1, 3, 2, 1, c1); box(2, 2, 5, 3, 2, 1, c1);
-      box(8, 2, 1, 2, 2, 1, c2); box(8, 2, 5, 2, 2, 1, c2);
-    }
+    // Shoes: snow booties on each paw (toe pokes forward), lighter cuff on top
     if (sel.shoes && sel.shoes !== 'none') {
       const [c1, c2] = itemPalette(itemsById, sel.shoes, '#8C5E3C', '#FAF6F0');
-      for (const [lx, lw] of [[2, 3], [8, 3]]) {
-        for (const lz of [1, 5]) {
-          box(lx, 0, lz, lw, 1, 1, c2);
-          box(lx, 1, lz, lw, 1, 1, c1);
-        }
+      for (const [lx, lz] of DOG_LEGS) {
+        box(lx, 0, lz, 2, 1, 2, c1);
+        box(lx + 2, 0, lz, 1, 1, 2, c1);
+        box(lx, 1, lz, 2, 1, 2, c2);
       }
     }
     if (sel.neck && sel.neck !== 'none') {
@@ -215,20 +211,18 @@ export function dressAnimalGrid(charId, selection, itemsById) {
         box(9, 10, 1, 4, 1, 5, c2);
       }
     }
+    // Eyes: goggles over the eyes (which sit on the sides of the head) with a strap round the back
     if (sel.eyes && sel.eyes !== 'none') {
-      const [c1, c2] = itemPalette(itemsById, sel.eyes, '#E87A4A', '#1E2A45');
-      box(12, 8, 1, 1, 2, 5, c2);
-      put(13, 8, 2, c1); put(13, 8, 4, c1);
+      const [frame, , lens] = itemPalette(itemsById, sel.eyes, '#1E2A45', '#1E2A45');
+      box(13, 9, 1, 1, 1, 5, frame);
+      box(13, 9, 1, 1, 1, 2, lens); box(13, 9, 4, 1, 1, 2, lens);
+      for (const z of [0, 6]) { put(12, 9, z, lens); put(13, 9, z, frame); box(10, 10, z, 3, 1, 1, frame); }
     }
     if (sel.ears && sel.ears !== 'none') {
       const [c1, c2] = itemPalette(itemsById, sel.ears, '#F2A7C0', '#E58FAE');
       box(10, 11, 0, 1, 1, 7, c2);
       box(9, 8, -1, 2, 2, 2, c1);
       box(9, 8, 6, 2, 2, 2, c1);
-    }
-    if (sel.hands && sel.hands !== 'none') {
-      const [c1] = itemPalette(itemsById, sel.hands, '#D4574E', '#F2C872');
-      box(9, 2, 0, 2, 1, 2, c1); box(9, 2, 5, 2, 1, 2, c1);
     }
     if (sel.jewelry && sel.jewelry !== 'none') {
       const [c1] = itemPalette(itemsById, sel.jewelry, '#DDE6F0', '#F2C872');

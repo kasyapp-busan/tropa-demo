@@ -2,7 +2,7 @@
 // and a bottom sheet: first pick a category, then a variant. Locked pieces can be tried on (preview) and bought.
 import * as THREE from '../vendor/three.module.min.js';
 import { createEverestBackdrop } from './everest3d.js';
-import { createPlayer, PLAYER_VOXEL, defaultOutfitFor, sherpaBodyFor, dressAnimalGrid } from './player.js';
+import { createPlayer, PLAYER_VOXEL, defaultOutfitFor, sherpaBodyFor, dressAnimalGrid, fitsCharacter, isHumanChar } from './player.js';
 import { buildVoxelGeometry, gridFromList, compositeOutfit } from './voxel.js';
 import { getPropGeometry } from './props.js';
 import { save } from './save.js';
@@ -12,7 +12,7 @@ const CATS = [
   { id: 'char', label: 'Персонаж', icon: '🙂' },
   { id: 'outer', label: 'Верх', icon: '🧥', none: 'Без куртки' },
   { id: 'pants', label: 'Низ', icon: '👖' },
-  { id: 'shoes', label: 'Обувь', icon: '🥾' },
+  { id: 'shoes', label: 'Обувь', icon: '🥾', none: 'Босиком' },
   { id: 'head', label: 'Шапка', icon: '🧢', none: 'Без шапки' },
   { id: 'eyes', label: 'Очки', icon: '🕶️', none: 'Без очков' },
   { id: 'ears', label: 'Уши', icon: '🎧', none: 'Без наушников' },
@@ -113,10 +113,17 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
   // ---------- DOM ----------
   const el = document.createElement('div'); el.id = 'wardrobe';
   document.body.appendChild(el);
-  const slotsAvail = () => CATS.filter((c) => c.id === 'char' || (wardrobe.outfits.slots[c.id] || []).length > 1);
+  // Only pieces that fit the character on the ledge are offered (dogs and yaks skip pants, mittens…)
+  const shownChar = () => (previewing?.kind === 'char' ? previewing.id : char);
+  const slotItems = (slot) => {
+    const ch = shownChar(), ids = (wardrobe.outfits.slots[slot] || []).filter((id) => fitsCharacter(ch, slot, id));
+    // animals start bare, so they can always take a piece off again (humans keep shoes and pants on)
+    return !isHumanChar(ch) && ids.length && !ids.includes('none') ? ['none', ...ids] : ids;
+  };
+  const slotsAvail = () => CATS.filter((c) => c.id === 'char' || slotItems(c.id).length > 1);
   function owned(c) {
     if (c.id === 'char') return [CHARACTERS.filter((x) => isUnlocked(x.id)).length, CHARACTERS.length];
-    const ids = (wardrobe.outfits.slots[c.id] || []).filter((i) => i !== 'none');
+    const ids = slotItems(c.id).filter((i) => i !== 'none');
     return [ids.filter(isUnlocked).length, ids.length];
   }
   // Owned pieces on top; locked ones grouped in a recessed "not yet earned" tray below.
@@ -142,7 +149,7 @@ export function createWardrobe({ renderer, assetBase, wardrobe, isUnlocked, sfx,
     const c = cats.find((x) => x.id === cat) || cats[1];
     const isChar = c.id === 'char';
     const curSel = saved(char);
-    const rawSlot = wardrobe.outfits.slots[c.id] || [];
+    const rawSlot = slotItems(c.id);
     const orderedSlot = rawSlot.includes('none') ? ['none', ...rawSlot.filter((id) => id !== 'none')] : rawSlot;
     const options = isChar ? CHARACTERS.map((x) => ({ id: x.id, name: x.name, thumb: charThumb(x.id), locked: !isUnlocked(x.id), on: (previewing?.kind === 'char' ? previewing.id : char) === x.id }))
       : orderedSlot.map((id) => ({ id, name: id === 'none' ? (c.none || 'Без') : (wardrobe.itemsById.get(id)?.label_ru || id), thumb: id === 'none' ? '' : itemThumb(id), locked: !isUnlocked(id), on: (previewing?.kind === 'item' && previewing.slot === c.id ? previewing.id : curSel[c.id]) === id }));

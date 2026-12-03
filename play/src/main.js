@@ -759,7 +759,7 @@ async function boot() {
       if (e.type === 'weather' && e.phase === 'clear' && e.from) audio.play('prayer_chime');
       if (e.type === 'progress' && e.lane === world.o2From) setTimeout(() => hud.toast('Кислород', 'баллон тает — новые лежат на тропе', 2400), 1900);
       if (e.type === 'progress' && world.queueLanes.size && e.lane === Math.min(...world.queueLanes) - 1) setTimeout(() => hud.toast(world.mountain === 'k2' ? 'Траверс Бутылочного горлышка' : 'Пробка на ступени Хиллари', 'проскочи в просвет между связками', 2200), 300);
-      if (e.type === 'shield') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('☕ Чай спас!', 'горячий термос принял удар', 1400); }
+      if (e.type === 'shield') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('☕ Чай спас!', e.left > 0 ? `осталось чая: ${e.left}` : 'чай закончился — ищи термос на тропе', 1400); }
       if (e.type === 'gust') audio.play('gust');
       if (e.type === 'vulture_warn') audio.play('vulture');
       if (e.type === 'summit') audio.play('summit');

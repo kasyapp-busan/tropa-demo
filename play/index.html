@@ -35,9 +35,23 @@
     #sky .massif svg { width: 100%; height: 100%; display: block; }
     #sky .stars { position: absolute; inset: 0; transition: opacity 1.2s; opacity: 0; }
     #sky .stars i { position: absolute; width: 2px; height: 2px; background: #FFF; border-radius: 1px; }
-    #sky .aurora { position: absolute; left: -10%; right: -10%; top: 0; height: 34vh; opacity: 0; transition: opacity 1.2s ease; background: radial-gradient(ellipse 60% 70% at 30% 25%, rgba(72, 232, 184, .52), transparent 68%), radial-gradient(ellipse 55% 65% at 72% 20%, rgba(142, 114, 245, .44), transparent 70%); filter: blur(18px); animation: auroraDrift 11s ease-in-out infinite alternate; }
+    /* Aurora: two curtains of light with fine vertical rays, green cores, violet/pink upper fringes */
+    #sky .aurora { position: absolute; left: -12%; right: -12%; top: 0; height: 46vh; opacity: 0; transition: opacity 1.2s ease; pointer-events: none; }
     #sky .aurora.on { opacity: 1; }
-    @keyframes auroraDrift { from { transform: translateX(-3%) scaleY(1); } to { transform: translateX(3%) scaleY(1.12); } }
+    #sky .aurora::before, #sky .aurora::after { content: ''; position: absolute; inset: 0; mix-blend-mode: screen;
+      -webkit-mask-image: radial-gradient(ellipse 34% 58% at 24% 44%, #000 30%, transparent 72%), radial-gradient(ellipse 30% 50% at 62% 36%, #000 26%, transparent 74%), radial-gradient(ellipse 26% 44% at 92% 48%, #000 20%, transparent 70%);
+              mask-image: radial-gradient(ellipse 34% 58% at 24% 44%, #000 30%, transparent 72%), radial-gradient(ellipse 30% 50% at 62% 36%, #000 26%, transparent 74%), radial-gradient(ellipse 26% 44% at 92% 48%, #000 20%, transparent 70%); }
+    #sky .aurora::before { background:
+        repeating-linear-gradient(90deg, rgba(255,255,255,0) 0 5px, rgba(220,255,240,.16) 6px 7px, rgba(255,255,255,0) 8px 13px),
+        linear-gradient(180deg, rgba(226,124,198,0) 2%, rgba(226,124,198,.42) 16%, rgba(140,124,246,.5) 30%, rgba(92,232,176,.78) 52%, rgba(76,207,232,.34) 74%, rgba(76,207,232,0) 96%);
+      filter: blur(2.5px); animation: auroraWave 14s ease-in-out infinite alternate, auroraRays 7s linear infinite; }
+    #sky .aurora::after { left: 18%; right: -18%; opacity: .78; background:
+        repeating-linear-gradient(90deg, rgba(255,255,255,0) 0 9px, rgba(240,220,255,.14) 10px 11px, rgba(255,255,255,0) 12px 19px),
+        linear-gradient(180deg, rgba(140,124,246,0) 6%, rgba(200,110,220,.4) 22%, rgba(76,207,232,.6) 46%, rgba(92,232,176,.5) 64%, rgba(92,232,176,0) 92%);
+      filter: blur(3px); animation: auroraWave 19s ease-in-out -6s infinite alternate-reverse, auroraRays 11s linear infinite reverse; }
+    @keyframes auroraWave { 0% { transform: translateX(-4%) skewX(-6deg) scaleY(.94); } 50% { transform: translateX(1%) skewX(4deg) scaleY(1.08); } 100% { transform: translateX(4%) skewX(-3deg) scaleY(1); } }
+    @keyframes auroraRays { from { background-position: 0 0, 0 0; } to { background-position: 130px 0, 0 0; } }
+    @media (prefers-reduced-motion: reduce) { #sky .aurora::before, #sky .aurora::after { animation: none; } }
     #game { z-index: 1; }
     /* HUD — floating chips that share the title screen's look; body.night switches them to dark glass */
     #hud { position: fixed; inset: 0; pointer-events: none; z-index: 4;
@@ -91,6 +105,9 @@
     .hud-items { position: absolute; right: 16px; top: calc(max(14px, env(safe-area-inset-top)) + 52px); display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
     .it { display: none; align-items: center; gap: 4px; background: var(--hb); border-radius: 12px; padding: 5px 9px; font-size: 18px; line-height: 1; box-shadow: 0 3px 0 var(--he); }
     .it.on { display: flex; animation: pop .3s ease; }
+    .it.tea small { font-size: 14px; min-width: 9px; text-align: center; }
+    .it.tea.empty { opacity: .45; filter: grayscale(1); }
+    .it.tea.bump { animation: pop .3s ease; }
     .it small { font: 800 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; color: var(--hi); }
     .it .cramp { width: 20px; height: 14px; display: block; background:
       linear-gradient(#D4574E,#D4574E) 3px 2px/14px 3px no-repeat, linear-gradient(#9AA7B6,#9AA7B6) 1px 7px/18px 3px no-repeat,
@@ -327,7 +344,7 @@
     body[data-theme="aurora"] .screen.os { --os-ink: #ECFBF8; --os-sub: rgba(214,240,236,.74); --os-glass: rgba(13,33,47,.8); --os-rim: rgba(255,255,255,.12);
       --os-shadow: 0 8px 24px rgba(1,8,14,.44); --os-mist: 14, 40, 60; --os-glow: rgba(2,10,18,.55); --os-panel: rgba(11,30,44,.8); --os-soft: rgba(214,240,236,.07); --os-line: rgba(214,240,236,.16);
       --os-paper: #F4ECDD; --os-paper-ink: #26304A; --os-tape: rgba(120,220,190,.5); --os-ruler: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.03)); --os-gap: #F2C872; }
-    body[data-theme="aurora"] .os-sky { background: radial-gradient(60vw 40vh at 28% 8%, rgba(72,232,184,.34), transparent 70%), radial-gradient(52vw 36vh at 74% 4%, rgba(142,114,245,.32), transparent 72%), linear-gradient(180deg, #05162A 0%, #0A2E3E 45%, #12475A 74%, #1D3961 100%); }
+    body[data-theme="aurora"] .os-sky { background: radial-gradient(46vw 30vh at 24% 12%, rgba(92,232,176,.42), transparent 70%), radial-gradient(40vw 26vh at 58% 6%, rgba(140,124,246,.4), transparent 72%), radial-gradient(34vw 22vh at 86% 10%, rgba(226,124,198,.32), transparent 72%), repeating-linear-gradient(90deg, rgba(255,255,255,0) 0 7px, rgba(220,255,240,.05) 8px 9px), linear-gradient(180deg, #050C22 0%, #0E2147 42%, #173A66 72%, #2A3D72 100%); }
     body[data-theme="after_dark"] .os-sky::after, body[data-theme="aurora"] .os-sky::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 62%; opacity: .6;
       background-image: radial-gradient(1.6px 1.6px at 24px 36px, #fff 50%, transparent 52%), radial-gradient(1.2px 1.2px at 132px 92px, #fff 50%, transparent 52%), radial-gradient(1.8px 1.8px at 196px 22px, #fff 50%, transparent 52%), radial-gradient(1.1px 1.1px at 70px 150px, #fff 50%, transparent 52%);
       background-size: 230px 190px; -webkit-mask-image: linear-gradient(180deg, #000, transparent); mask-image: linear-gradient(180deg, #000, transparent); }

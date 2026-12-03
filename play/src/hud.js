@@ -1,7 +1,7 @@
 // In-game HUD (DOM): altitude odometer, camp name, tokens, pause, toasts, item badges, oxygen bar,
 // weather badge, K2 ice-axe anchor meter, alpine radio strip, night headlamp cone, and avalanche glow.
 import { altitudeAt, biomeAt, O2_FROM, SUMMIT_LANE } from './world.js';
-import { CRAMPON_ROWS, ANCHOR_MAX, ANCHOR_CD } from './sim.js';
+import { CRAMPON_ROWS, ANCHOR_MAX, ANCHOR_CD, TEA_MAX } from './sim.js';
 import { CARD_BY_ID } from './campcards.js';
 import { PROFILES } from './sync.js';
 
@@ -38,7 +38,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
     <button class="camp-gift-cta" id="hud-camp-gift" type="button">🎁 Оставить подарок партнёру</button>
     <button class="summit-cta" id="hud-summit-cta" type="button">🏔 Водрузить флаги на вершине · <b>Пробел</b></button>
     <div class="hud-items">
-      <span class="it" id="hud-shield" title="Горячий чай">☕</span>
+      <span class="it tea on empty" id="hud-shield" title="Горячий чай: сколько ударов выдержишь">☕<small id="hud-tea-n">0</small></span>
       <span class="it" id="hud-crampons" title="Кошки"><b class="cramp"></b><small id="hud-cramp-n"></small></span>
       <span class="it" id="hud-rope" title="Верёвка шерпа">🪢</span>
       <div class="hud-twists" id="hud-twists" aria-label="Помощь привала"></div>
@@ -143,7 +143,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
         if (e.type === 'weather' && e.phase && !e.from) toast(isK2 ? 'Переменчивая погода' : 'Женевский отрог', 'смотри прогноз слева · после бурана солнце ×2', 2400);
         else if (e.type === 'weather' && e.phase === 'clear') toast('Солнечное окно!', 'флажки ×2, пока светит солнце', 1500);
         if (e.type === 'pickup' && e.kind === 'token_flag' && e.bonus > 1) { const t = $('hud-tokens').parentElement; t.classList.add('gold'); setTimeout(() => t.classList.remove('gold'), 400); }
-        if (e.type === 'pickup' && e.kind === 'tea_thermos' && !seenPickups.has('tea_thermos')) { seenPickups.add('tea_thermos'); toast('Горячий чай', 'второе дыхание: один удар не страшен', 1800); }
+        if (e.type === 'pickup' && e.kind === 'tea_thermos' && !seenPickups.has('tea_thermos')) { seenPickups.add('tea_thermos'); toast('Горячий чай', `каждый термос — один удар не страшен · до ${TEA_MAX}`, 1800); }
+        else if (e.type === 'pickup' && e.kind === 'tea_thermos') nearPop(`☕ ${state.shield}/${TEA_MAX}`);
         if (e.type === 'pickup' && e.kind === 'litter') {
           if (state.litter % 3 !== 0 && !seenPickups.has('litter')) { seenPickups.add('litter'); toast('Чистая гора · +1 флажок', 'каждые 3 штуки дают бонус', 1600); }
           else if (state.litter % 3 !== 0) nearPop('♻ +1');
@@ -152,7 +153,6 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
           const perk = e.buff === 'o2' ? '+22% кислорода' : 'защита от порывов ветра на 12 с';
           toast(`♻ Чистая гора ×${e.count} · +${e.bonus} флажков`, perk, 2100);
         }
-        if (e.type === 'shield') toast('Чай спас!', 'второе дыхание потрачено', 1500);
         if (e.type === 'gate') toast('Южное седло · 7 950 м', 'выше откроется 31 декабря — вместе с экспедицией', 3200);
         if (e.type === 'summit') toast(isK2 ? 'Вершина K2!' : 'Вершина Эвереста!', isK2 ? '8 611 м · Дикая гора покорена' : '8 848 м · ты на крыше мира', 3600);
         if (e.type === 'vulture_warn') toast('Бородач кружит…', 'не стой на месте', 1500);
@@ -168,7 +168,14 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
       const bNow = world?.biomeAt ? world.biomeAt(state.lane) : biomeAt(state.lane);
       const place = bNow.name;
       if (place !== lastPlace) { if (lastPlace) toast(place, `${fmt(world?.altitudeAt ? world.altitudeAt(state.lane) : altitudeAt(state.lane))} м`, 1800); lastPlace = place; $('hud-place').textContent = place; }
-      if (lastShield !== !!state.shield) { lastShield = !!state.shield; $('hud-shield').classList.toggle('on', lastShield); }
+      // Tea counter stays on screen all run: number of hits you can still take, dimmed at 0
+      const tea = state.shield || 0;
+      if (lastShield !== tea) {
+        const t = $('hud-shield'); $('hud-tea-n').textContent = tea;
+        t.classList.toggle('empty', tea === 0);
+        if (lastShield !== null) { t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump'); }
+        lastShield = tea;
+      }
       set('cr', state.crampons > 0, (v) => $('hud-crampons').classList.toggle('on', v));
       set('crn', state.crampons, (v) => { $('hud-cramp-n').textContent = v || ''; });
       set('rope', !!state.rope, (v) => $('hud-rope').classList.toggle('on', v));

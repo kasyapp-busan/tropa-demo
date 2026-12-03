@@ -11,6 +11,7 @@ export const HOP_TIME = 0.135;      // seconds per hop (snappy)
 export const IDLE_VULTURE = 8.0;    // seconds without moving before the lammergeier comes
 export const BACK_LIMIT = 5;        // lanes you may retreat below your best before it comes
 export const SHIELD_INVULN = 1.2;
+export const TEA_MAX = 3; // hot-tea thermoses you can carry at once
 export const SLIDE_TIME = 0.052;    // seconds per cell sliding on glassy ice (crisp, responsive)
 export const CRAMPON_ROWS = 30;     // crampons last this many new rows
 export const ROPE_INVULN = 1.5;
@@ -201,7 +202,7 @@ export function createSim(world, opts = {}) {
     if (lane.partnerGift && !s.giftsClaimed.has(lane.partnerGift.key) && Math.round(s.x) === lane.partnerGift.col) {
       const g = lane.partnerGift;
       s.giftsClaimed.add(g.key);
-      if (g.kind === 'tea') s.shield = 1;
+      if (g.kind === 'tea') addTea();
       else if (g.kind === 'rope') s.rope = 1;
       emit('partner_gift', { ...g, lane: s.lane, x: Math.round(s.x) });
     }
@@ -219,12 +220,12 @@ export function createSim(world, opts = {}) {
         if (risky && hasTwist('lucky_thermos')) {
           s.riskyFlags++;
           if (s.riskyFlags % 5 === 0) {
-            s.shield = 1;
+            addTea();
             emit('thermos_brew', { lane: s.lane, x: s.x, count: s.riskyFlags });
           }
         }
       }
-      if (pk === 'tea_thermos') s.shield = 1;
+      if (pk === 'tea_thermos') addTea();
       if (pk === 'litter') {
         s.litter++;
         s.tokens += 1; // +1 flag for every piece of litter picked up
@@ -318,12 +319,15 @@ export function createSim(world, opts = {}) {
     return false;
   }
 
+  // Tea stacks: each thermos saves you from one hit, up to TEA_MAX carried at once.
+  function addTea() { s.shield = Math.min(TEA_MAX, (s.shield || 0) + 1); }
+
   function die(cause) {
     if (!s.alive) return;
     if (s.axe && (cause === 'crumble' || cause === 'wind') && axeArrest(cause)) return;
     if (s.rope && FALLS.has(cause) && rescue()) return;
     if (s.shield && !FALLS.has(cause) && !['vulture', 'avalanche', 'oxygen'].includes(cause)) {
-      s.shield = 0; s.invuln = SHIELD_INVULN; emit('shield'); return;
+      s.shield -= 1; s.invuln = SHIELD_INVULN; emit('shield', { left: s.shield }); return;
     }
     s.alive = false; s.cause = cause; s.deathT = s.t; s.riding = null; s.hop = -1;
     emit('death', { cause, lane: s.lane, x: s.x, alt: altOf(s.maxLane) });
@@ -344,7 +348,7 @@ export function createSim(world, opts = {}) {
     }
     let jumped = false;
     if (card.id === 'campfire_rest') {
-      s.shield = 1; s.o2 = 1; s.o2Low = false; s.axe = 1; s.anchorCd = 0;
+      s.shield = Math.max(1, s.shield); s.o2 = 1; s.o2Low = false; s.axe = 1; s.anchorCd = 0;
     } else if (card.id === 'spare_rope') {
       s.rope = 1; s.axe = 1; s.anchorCd = 0;
     } else if (card.id === 'sherpa_scout') {
@@ -449,7 +453,7 @@ export function createSim(world, opts = {}) {
       const gx = ((((gy.x0 + gy.dir * gy.speed * s.t + WRAP / 2) % WRAP) + WRAP) % WRAP) - WRAP / 2;
       if (Math.abs(s.x - gx) < 1.15) {
         s.goldenYakCaught = true;
-        s.shield = 1;
+        addTea();
         s.tokens += 3;
         emit('golden_yak', { lane: curLane, x: s.x, bonus: 3 });
       }

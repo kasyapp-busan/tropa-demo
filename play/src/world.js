@@ -399,6 +399,14 @@ export function createWorld(seed, opts = {}) {
         type = rng.chance(0.45) ? (isK2 ? 'safe_rock' : 'safe_ice') : 'sherpas';
       }
     }
+    // Never two calm rows in a row (a camp or the 6 650 m flag row counts as calm): swap in a hazard from this biome.
+    // The same goes for the row just before a fixed calm row (camp, cache, avalanche start, queue gap…).
+    const nextFixedCalm = nextForced && !queueLanes.has(lane + 1);
+    if (CALM_SAFE.has(type) && (CALM_SAFE.has(prev1) || prev1 === 'camp' || prev1 === 'rope_flag' || nextFixedCalm)) {
+      const chased = avalancheLanes.some((av) => lane > av && lane <= av + CHASE_LEN);
+      const hazards = recipe.filter(([t]) => DEADLY.has(t) && !(chased && (PLATFORM.has(t) || t === 'serac' || t === 'chute')));
+      type = hazards.length ? weightedPick(rng, hazards)[0] : 'sherpas';
+    }
     // Hard cap: never 4 hazard lanes in a row (applied last so nothing overrides it).
     if (DEADLY.has(type) && DEADLY.has(prev1) && DEADLY.has(prev2) && DEADLY.has(prev3)) type = recipe.find(([t]) => !DEADLY.has(t))?.[0] || 'safe';
     return type;
@@ -507,7 +515,7 @@ export function createWorld(seed, opts = {}) {
   // but flags, tea and gear land somewhere new every run. Uneven on purpose: little lines of flags,
   // empty stretches, and now and then something tempting out in the traffic.
   const PICKUPS = [ // [kind, chance per free cell, from lane]
-    ['token_flag', 0.032, 1], ['tea_thermos', 0.0048, 1], ['litter', 0.018, 4],
+    ['token_flag', 0.032, 1], ['tea_thermos', 0.0064, 1], ['litter', 0.018, 4],
     ['sherpa_rope', 0.0028, isK2 ? 18 : 31], ['crampons', 0.004, isK2 ? 60 : 111],
     ...(isK2 ? [['ice_axe_pickup', 0.0035, 36]] : []),
     ['o2_bottle', 0.01, o2From],

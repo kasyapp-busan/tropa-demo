@@ -39,6 +39,11 @@ export function createScene(canvas) {
 
   scene.add(sun, sun.target);
 
+  // Aurora theme: a second, coloured light falling from the sky up the trail. Off in every other theme.
+  const auroraLight = new THREE.DirectionalLight(0x8C7CF6, 0);
+  scene.add(auroraLight, auroraLight.target);
+  let auroraOn = false;
+
   let zoom = 1, baseHalfW = CAMERA.viewWidth / 2, baseViewH = CAMERA.minViewHeight, isWide = false;
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
@@ -80,6 +85,9 @@ export function createScene(canvas) {
     camera.lookAt(target.x, 0, target.z);
     sun.position.set(target.x - 7, 15, target.z + 5);
     sun.target.position.set(target.x, 0, target.z - 2);
+    auroraLight.position.set(target.x + 2, 14, target.z - 8);
+    auroraLight.target.position.set(target.x, 0, target.z);
+    if (auroraOn) animateAurora(performance.now() / 1000);
   }
   follow(0, 0, 1);
 
@@ -106,7 +114,7 @@ export function createScene(canvas) {
         ? { amb: 1.05, sky: 0x8CA6DB, gnd: 0x26355C, sun: 0.72, sunC: 0xAEC6F5 }
         : { amb: 1.28, sky: 0x99B2E3, gnd: 0x324472, sun: 1.05, sunC: 0xC2D7FF };
     } else if (activeTheme === 'aurora') {
-      m = { amb: 1.30, sky: 0x7FE3CC, gnd: 0x273B66, sun: 1.02, sunC: 0xC6F5EA };
+      m = { amb: 0.95, sky: 0x6FE6C0, gnd: 0x1E2452, sun: 0.6, sunC: 0xC8D0FF };
     } else if (activeTheme === 'alpenglow') {
       m = key === 'night'
         ? { amb: 1.25, sky: 0xC79BB8, gnd: 0x3D355E, sun: 0.95, sunC: 0xF5B8A8 }
@@ -115,10 +123,27 @@ export function createScene(canvas) {
     ambient.intensity = m.amb; ambient.color.setHex(m.sky); ambient.groundColor.setHex(m.gnd);
     sun.intensity = m.sun; sun.color.setHex(m.sunC);
     if (horizonHex) scene.fog.color.set(horizonHex);
+    auroraOn = activeTheme === 'aurora';
+    if (!auroraOn) auroraLight.intensity = 0;
   }
   function setTheme(theme, horizonHex) {
     activeTheme = theme || 'alpine';
     mood(lastMoodKey, horizonHex);
+  }
+  // Slow colour drift through the aurora's own palette: the sky-side ambient and the coloured light
+  // sit half a cycle apart, so the snow always carries two hues that keep trading places.
+  const AURORA = [0x5CE8B0, 0x4CCFE8, 0x8C7CF6, 0xE27CC6].map((h) => new THREE.Color(h));
+  const _ca = new THREE.Color(), _cb = new THREE.Color();
+  function auroraAt(phase, out) {
+    const n = AURORA.length, p = ((phase % 1) + 1) % 1 * n, i = Math.floor(p), f = p - i;
+    const s = f * f * (3 - 2 * f);
+    return out.copy(AURORA[i]).lerp(AURORA[(i + 1) % n], s);
+  }
+  function animateAurora(t) {
+    const phase = t / 30;
+    ambient.color.copy(auroraAt(phase, _ca)).lerp(_cb.setHex(0xFFFFFF), 0.18);
+    auroraLight.color.copy(auroraAt(phase + 0.5, _cb));
+    auroraLight.intensity = 1.45 + 0.35 * Math.sin(t * 0.7) + 0.15 * Math.sin(t * 1.9);
   }
 
   function setZoom(z) { if (Math.abs(z - zoom) < 0.001) return; zoom = z; resize(); }

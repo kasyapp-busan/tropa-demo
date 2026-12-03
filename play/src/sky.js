@@ -15,7 +15,7 @@ const SKY = {
   // Theme override palettes
   after_dark: { top: '#070E1F', mid: '#122245', hor: '#273963', snow: '#CFDDF5', snowB: '#738BB8', rock: '#223359', shadow: '#0E1A36', far: '#142345' },
   alpenglow:  { top: '#3B3063', mid: '#A85C7E', hor: '#F5B59B', snow: '#FFF0E6', snowB: '#E6B9BF', rock: '#6B4E75', shadow: '#35264F', far: '#7D577E' },
-  aurora:     { top: '#061424', mid: '#10354A', hor: '#1F4B62', snow: '#D5F2EC', snowB: '#6DA8B0', rock: '#1D4257', shadow: '#0C2133', far: '#143347' },
+  aurora:     { top: '#050C22', mid: '#13284F', hor: '#253F6E', snow: '#DDEBF7', snowB: '#7A93C4', rock: '#1E2E57', shadow: '#0B1533', far: '#18294F' },
 };
 export const SKY_COLORS = SKY;
 
