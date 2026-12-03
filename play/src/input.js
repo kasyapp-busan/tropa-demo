@@ -1,4 +1,4 @@
-// Touch (tap = forward, swipe = direction) + MacBook/desktop keyboard (WASD/Arrows, Shift/E anchor, Esc/P pause, Enter/Space).
+// Touch (tap = forward, swipe = direction) + MacBook/desktop keyboard (WASD/Arrows, Shift/E anchor, C chirp, Esc/P pause, Enter/Space).
 export function createInput(el, onDir, opts = {}) {
   let sx = 0, sy = 0, st = 0, active = false, id = null;
   const SWIPE = 22;
@@ -58,6 +58,11 @@ export function createInput(el, onDir, opts = {}) {
       return;
     }
     if (!enabled() || e.repeat) return;
+    if (e.code === 'KeyC') {
+      // «Вместе»: 1-button chirp to your partner (only while playing)
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && opts.onChirp) { e.preventDefault(); opts.onChirp(); }
+      return;
+    }
     if (isActionKey(e.code)) {
       if (!e.metaKey && !e.ctrlKey && !e.altKey && (opts.onAction || opts.onAnchor)) {
         e.preventDefault();

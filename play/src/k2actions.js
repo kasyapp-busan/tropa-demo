@@ -340,7 +340,7 @@ function needsStabilize(lane, state, curLane, curX, t, mods) {
 // Priority: Welcome Gate (0..26 pure WASD before axeSeen) -> Active Stabilize vs straight-ahead Supply Crate
 // -> Off-path/Side Crate -> Upcoming Platform Hook -> Pick-Vault -> Fallback Anchor.
 export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT = null) {
-  if (!world || !state || !state.alive || world.mountain !== 'k2' || state.pendingCamp) {
+  if (!world || !state || !state.alive || world.mountain !== 'k2' || state.pendingCamp || state.reviveSpirit?.active) {
     return { ...EMPTY_ACTION };
   }
 

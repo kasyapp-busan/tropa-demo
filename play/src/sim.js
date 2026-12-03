@@ -35,6 +35,13 @@ export const ROPE_INVULN = 1.5;
 export const CRUMBLE_TIME = 0.90;   // seconds a fragile snow cornice holds before collapsing
 export const ANCHOR_MAX = 1.5;      // seconds you can hold the active ice-axe anchor (K2)
 export const ANCHOR_CD = 3.2;       // cooldown before anchoring again
+export const TOUCH_REVIVE_WINDOW = 5.0; // seconds a fallen K2 climber floats as spirit toward nearby partner
+export const TOUCH_REVIVE_RANGE = 5;    // max lane gap for nearby 5 s touch-revive on K2
+const PARTNER_NEAR_RANGE = 4;
+const PARTNER_RECHARGE_MULT = 1.4;
+const SPIRIT_DRIFT_SPEED = 2.2;
+const TOUCH_REVIVE_DIST = 1.25;
+const SHARED_CAMP_RANGE = 3;
 // avalanche: rumbles for CHASE_WARN s, then rolls up from CHASE_START lanes behind at CHASE_SPEED lanes/s
 export const GUIDE_ROWS = 10, GUIDE_PACE = 1.4; // Lantern Sherpa: rows he holds, max seconds he waits per row
 export const CHASE_WARN = 1.15, CHASE_START = 3.0, CHASE_SPEED = 1.55;
@@ -80,6 +87,10 @@ export function createSim(world, opts = {}) {
     riskyFlags: 0,        // counter for lucky_thermos twist
     squallT: 0,           // brief snow squall timer after bold_shortcut
     giftsClaimed: new Set(),
+    partner: null,        // live co-op partner snapshot from live.js (null in solo/offline)
+    partnerNear: false,   // true when connected, non-stale partner is within 4 lanes
+    reviveSpirit: null,   // { active, remaining, cause, startLane, startX, lane, x, targetLane, targetX }
+    sharedCamps: new Set(), // camp keys where shared campfire tea bonus already fired this run
   };
 
   const emit = (type, data = {}) => s.events.push({ type, t: s.t, ...data });
@@ -118,6 +129,35 @@ export function createSim(world, opts = {}) {
     s.starterKit = kitId ?? null;
     if (s.starterKit) applyStarterKitGear(s.starterKit);
     return getModifiers();
+  }
+  function updatePartnerNear() {
+    const p = s.partner;
+    const pLane = p ? (p.laneInt ?? Math.round(p.lane ?? 0)) : 0;
+    const myLane = Math.round(s.lane);
+    s.partnerNear = !!(p?.connected && !p.stale && Math.abs(pLane - myLane) <= PARTNER_NEAR_RANGE);
+    return s.partnerNear;
+  }
+  function checkSharedCampfire() {
+    if (!s.alive || s.reviveSpirit?.active || world.mountain !== 'k2') return false;
+    const p = s.partner;
+    if (!p?.connected || p.stale || p.spirit) return false;
+    const ln = Math.round(s.lane);
+    const L = laneObj(ln);
+    if (!L || (!L.campEntry && L.biome !== 'k2_camp')) return false;
+    const pLaneInt = p.laneInt ?? Math.round(p.lane ?? 0);
+    if (Math.abs(pLaneInt - ln) > SHARED_CAMP_RANGE) return false;
+    const campKey = L.campKey || (L.campBand != null ? `k2_${L.campBand}` : `camp_${ln}`);
+    if (s.sharedCamps.has(campKey)) return false;
+    s.sharedCamps.add(campKey);
+    addTea();
+    emit('shared_campfire', { lane: ln, campKey, partnerName: p.name || '' });
+    return true;
+  }
+  function setPartner(partner) {
+    s.partner = partner || null;
+    updatePartnerNear();
+    checkSharedCampfire();
+    return s.partner;
   }
   if (s.starterKit) applyStarterKitGear(s.starterKit);
   getModifiers();
@@ -230,7 +270,7 @@ export function createSim(world, opts = {}) {
   }
 
   function input(dir) {
-    if (!s.alive || s.pendingCamp) return;
+    if (!s.alive || s.pendingCamp || s.reviveSpirit?.active) return;
     if (s.summitWait) { plantSummitFlag(); return; }
     s.started = true;
     if (s.anchor > 0) {
@@ -273,7 +313,7 @@ export function createSim(world, opts = {}) {
   // K2 3-role context-sensitive Ice-Axe (Shift/E or touch button):
   // Instant keydown dispatch (zero hold-timer lag): Frozen Crate -> Stabilize -> Platform Hook / Pick-Vault -> Anchor.
   function setAnchor(held) {
-    if (!s.alive || s.pendingCamp || world.mountain !== 'k2') return;
+    if (!s.alive || s.pendingCamp || s.reviveSpirit?.active || world.mountain !== 'k2') return;
     s.anchorHeld = !!held;
     const mods = getModifiers();
     if (held && s.anchor <= 0 && s.anchorCd <= 0) {
@@ -616,6 +656,8 @@ export function createSim(world, opts = {}) {
       if (!wasSliding) emit('slide', { lane: s.lane, x: s.x, dir: s.facing });
       return;
     }
+    updatePartnerNear();
+    checkSharedCampfire();
     emit('land', { lane: s.lane, x: s.x, ground: lane.ground, riding: !!s.riding, slid: wasSliding });
     if (world.mountain === 'k2') getActionPrompt(s.t);
     if (s.queue) { const q = s.queue; s.queue = null; startHop(q); }
@@ -693,15 +735,159 @@ export function createSim(world, opts = {}) {
   // Tea stacks: each thermos saves you from one hit, up to TEA_MAX carried at once.
   function addTea() { s.shield = Math.min(TEA_MAX, (s.shield || 0) + 1); }
 
-  function die(cause) {
+  function findSafeReviveSpot(targetLaneInt, targetX) {
+    const baseLane = Math.max(0, Math.min(summitLane, Math.round(targetLaneInt)));
+    const want = Math.max(-COLS, Math.min(COLS, Math.round(targetX)));
+    const minSafeLane = Math.max(0, s.maxLane - BACK_LIMIT + 1);
+    const candidateLanes = baseLane - 1 < minSafeLane
+      ? [baseLane, baseLane + 1, baseLane - 1]
+      : [baseLane, baseLane - 1, baseLane + 1];
+    for (const ln of candidateLanes) {
+      if (ln < 0 || ln > summitLane) continue;
+      const L = laneObj(ln);
+      if (isPlatformLane(L.type)) continue;
+      for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const col = want + dx;
+        if (Math.abs(col) > COLS) continue;
+        if (isObstacleBlocking(L, ln, col, s) || s.collapsed.has(`${ln},${col}`) || isTileFragile(L, ln, col)) continue;
+        return { lane: ln, x: col, onPlatform: false };
+      }
+    }
+    const pLaneObj = laneObj(baseLane);
+    if (isPlatformLane(pLaneObj.type)) {
+      const lt = laneT(baseLane);
+      const drift = pLaneObj.gustDrift ? gustDriftOffset(pLaneObj, lt) : 0;
+      const plat = platformAt(pLaneObj, targetX - drift, lt, Math.max(LAND_TOL, 0.85));
+      if (plat) {
+        const [a0, b0] = platformSpan(pLaneObj, plat, lt);
+        const cx = Math.max(a0 + drift + 0.2, Math.min(b0 + drift - 0.2, targetX));
+        return { lane: baseLane, x: cx, onPlatform: true, plat, rideOffset: cx - (moverX(pLaneObj, plat, lt) + drift) };
+      }
+    }
+    for (let ln = baseLane; ln >= Math.max(0, baseLane - 4); ln--) {
+      const L = laneObj(ln);
+      if (isPlatformLane(L.type)) continue;
+      for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const col = want + dx;
+        if (Math.abs(col) > COLS || isObstacleBlocking(L, ln, col, s) || s.collapsed.has(`${ln},${col}`)) continue;
+        return { lane: ln, x: col, onPlatform: false };
+      }
+    }
+    return { lane: baseLane, x: want, onPlatform: false };
+  }
+
+  function stepReviveSpirit(dt) {
+    const sp = s.reviveSpirit;
+    const p = s.partner;
+    if (!p?.connected || p.stale || p.spirit) {
+      const cause = sp.cause;
+      s.reviveSpirit = null;
+      s.lane = Math.round(sp.startLane);
+      s.x = sp.startX;
+      die(cause, { skipSpirit: true });
+      return;
+    }
+    sp.remaining = Math.max(0, sp.remaining - dt);
+    const targetLane = p.lane ?? p.laneInt ?? sp.targetLane;
+    const targetX = p.x ?? 0;
+    sp.targetLane = targetLane;
+    sp.targetX = targetX;
+
+    let dLane = targetLane - sp.lane;
+    let dX = targetX - sp.x;
+    let dist = Math.hypot(dX, dLane);
+    if (dist > 1e-4) {
+      const stepDist = Math.min(dist, SPIRIT_DRIFT_SPEED * dt);
+      sp.lane += (dLane / dist) * stepDist;
+      sp.x += (dX / dist) * stepDist;
+      dLane = targetLane - sp.lane;
+      dX = targetX - sp.x;
+      dist = Math.hypot(dX, dLane);
+    }
+
+    // Track spirit position for camera while never advancing s.maxLane
+    s.lane = sp.lane;
+    s.x = sp.x;
+
+    if (dist <= TOUCH_REVIVE_DIST) {
+      const pLaneInt = p.laneInt ?? Math.round(targetLane);
+      const spot = findSafeReviveSpot(pLaneInt, targetX);
+      s.reviveSpirit = null;
+      s.lane = spot.lane;
+      s.x = spot.x;
+      s.fromLane = spot.lane; s.toLane = spot.lane;
+      s.fromX = spot.x; s.toX = spot.x;
+      s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false; s.queue = null;
+      s.riding = spot.onPlatform ? spot.plat : null;
+      s.rideOffset = spot.onPlatform ? spot.rideOffset : 0;
+      s.invuln = ROPE_INVULN;
+      s.idle = 0;
+      s.vultureWarned = false;
+      if (s.lane >= o2From && !s.summited) {
+        s.o2 = Math.max(s.o2, 0.35);
+        if (s.o2 >= 0.28) s.o2Low = false;
+      }
+      if (!spot.onPlatform) {
+        s.lastSafeLane = spot.lane;
+        s.lastSafeX = Math.round(spot.x);
+      }
+      updatePartnerNear();
+      emit('touch_revive', { lane: s.lane, x: s.x, partnerName: p.name || '' });
+      checkSharedCampfire();
+      if (world.mountain === 'k2') getActionPrompt(s.t);
+      return;
+    }
+
+    if (sp.remaining <= 0) {
+      const cause = sp.cause;
+      s.reviveSpirit = null;
+      s.lane = Math.round(sp.startLane);
+      s.x = sp.startX;
+      die(cause, { skipSpirit: true });
+    }
+  }
+
+  function die(cause, opts = {}) {
     if (!s.alive) return;
-    if (s.axe && (cause === 'crumble' || cause === 'wind') && axeArrest(cause)) return;
-    if (world.mountain === 'k2' && getModifiers().pitonTether && !s.pitonUsedInSeg && FALLS.has(cause) && pitonRescue()) return;
-    if (s.rope && FALLS.has(cause) && rescue()) return;
-    if (s.shield && !FALLS.has(cause) && !['vulture', 'avalanche', 'oxygen'].includes(cause)) {
-      s.shield -= 1; s.invuln = SHIELD_INVULN; emit('shield', { left: s.shield }); return;
+    if (!opts.skipSpirit) {
+      if (s.axe && (cause === 'crumble' || cause === 'wind') && axeArrest(cause)) return;
+      if (world.mountain === 'k2' && getModifiers().pitonTether && !s.pitonUsedInSeg && FALLS.has(cause) && pitonRescue()) return;
+      if (s.rope && FALLS.has(cause) && rescue()) return;
+      if (s.shield && !FALLS.has(cause) && !['vulture', 'avalanche', 'oxygen'].includes(cause)) {
+        s.shield -= 1; s.invuln = SHIELD_INVULN; emit('shield', { left: s.shield }); return;
+      }
+      // K2 Climb Together: 5 s nearby Touch-Revive floating spirit when partner is connected within TOUCH_REVIVE_RANGE
+      const p = s.partner;
+      const pLaneInt = p ? (p.laneInt ?? Math.round(p.lane ?? 0)) : 0;
+      if (
+        world.mountain === 'k2'
+        && cause !== 'gate'
+        && cause !== 'summit'
+        && !s.reviveSpirit?.active
+        && p?.connected && !p.stale && !p.spirit
+        && Math.abs(pLaneInt - Math.round(s.lane)) <= TOUCH_REVIVE_RANGE
+      ) {
+        resetFlow();
+        s.riding = null; s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false;
+        s.queue = null; s.anchor = 0; s.anchorHeld = false; s.anchorAction = null; s.anchorUsed = false;
+        s.reviveSpirit = {
+          active: true,
+          remaining: TOUCH_REVIVE_WINDOW,
+          cause,
+          startLane: s.lane,
+          startX: s.x,
+          lane: s.lane,
+          x: s.x,
+          targetLane: p.lane ?? pLaneInt,
+          targetX: p.x ?? 0,
+        };
+        emit('revive_spirit_start', { lane: s.lane, x: s.x, cause, remaining: TOUCH_REVIVE_WINDOW });
+        getActionPrompt(s.t);
+        return;
+      }
     }
     resetFlow();
+    s.reviveSpirit = null;
     s.alive = false; s.cause = cause; s.deathT = s.t; s.riding = null; s.hop = -1;
     s.vaulting = false; s.hooking = false;
     emit('death', { cause, lane: s.lane, x: s.x, alt: altOf(s.maxLane) });
@@ -776,6 +962,12 @@ export function createSim(world, opts = {}) {
     if (s.pendingCamp) return;
     s.t += dt;
     if (!s.alive) return;
+    updatePartnerNear();
+    if (s.reviveSpirit?.active) {
+      stepReviveSpirit(dt);
+      return;
+    }
+    checkSharedCampfire();
     // Summit ending: both Everest & K2 wait for flag planting, then enter explorable summit plateau
     if (s.summited && !s.summitWait && !s.summitExplore) {
       const doneAt = s.summitPlanted ? s.summitPlantT + 2.6 : s.summitT + 3.5;
@@ -807,7 +999,8 @@ export function createSim(world, opts = {}) {
         emit('anchor_off', { used });
       }
     } else if (s.anchorCd > 0) {
-      s.anchorCd = Math.max(0, s.anchorCd - dt);
+      const rechargeMult = (world.mountain === 'k2' && s.partnerNear) ? PARTNER_RECHARGE_MULT : 1;
+      s.anchorCd = Math.max(0, s.anchorCd - dt * rechargeMult);
     }
 
     // Crumbling snow cornices (K2): once stepped on, collapse after CRUMBLE_TIME (slowed while anchored!)
@@ -951,7 +1144,7 @@ export function createSim(world, opts = {}) {
   function drain() { const e = s.events; s.events = []; return e; }
   return {
     state: s, laneT, input, setAnchor, triggerAction: setAnchor,
-    setStarterKit, getModifiers, getActionPrompt,
+    setPartner, setStarterKit, getModifiers, getActionPrompt,
     plantSummitFlag, startOnSummit, finishSummit, chooseCampCard, step, drain,
   };
 }

@@ -184,7 +184,7 @@ const KASYM_WARDROBE_FREE = new Set([
 export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
   onProfile, getRival, getSyncStatus, getThumb, onCampGiftFromResults, onCheckpoint, onHome,
-  sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap, onSummitCert,
+  sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap, onSummitCert, getTogether, onTogether,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
   const root = document.createElement('div');
@@ -312,6 +312,15 @@ export function createShell({
         <span class="k2-axe">⛏ ${desk ? '<kbd>Shift</kbd>/<kbd>E</kbd>' : 'кнопка'} — ледоруб</span>
       </div>` : '';
 
+    // «Вместе» (Climb Together, K2 only): a small switch + live room status, never connects on its own
+    const tg = isK2 ? getTogether?.() : null;
+    const tgRow = tg ? `<div class="tg-row t-ui">
+        <button type="button" class="tg-toggle${tg.on ? ' on' : ''}" data-a="together" role="switch" aria-checked="${tg.on}" title="Вместе: один маршрут K2 на двоих, видно друг друга в пути">
+          <span class="tg-track" aria-hidden="true"><i></i></span><span>Вместе</span>
+        </button>
+        <span class="tg-chip ${esc(tg.tone)}">${esc(tg.label)}</span>
+      </div>` : '';
+
     // one crisp record pill; the full journal (map, partner, badges) lives in the Stats modal
     const bestAlt = fmt(altitudeAt(bestLane, m));
     const recPill = `<button type="button" data-a="stats" class="rec-pill t-ui" aria-label="Рекорд ${bestAlt} м · открыть статистику" title="Рекорды, связка и значки">
@@ -351,6 +360,7 @@ export function createShell({
 
         <footer class="t-bottom">
           ${k2Note}
+          ${tgRow}
           <div class="t-start t-ui">
             <div class="cp-wrap">
               <button type="button" class="cp-pill" aria-haspopup="listbox" aria-expanded="false" title="Откуда стартовать">
@@ -450,6 +460,7 @@ export function createShell({
         return;
       }
       if (a === 'play') { e.stopPropagation(); startFromTitle(); return; }
+      if (a === 'together') { e.stopPropagation(); sfx?.('ui'); onTogether?.(!getTogether?.()?.on); title(); return; }
       if (a) {
         e.stopPropagation(); sfx?.('ui');
         if (a === 'tent') tent();
@@ -1113,8 +1124,16 @@ export function createShell({
     });
   }
 
+  // live room status update without re-rendering the title (keeps the camp map open)
+  function setTogether(info) {
+    if (currentScreen !== 'title' || !info) return;
+    const chip = root.querySelector('.tg-chip'), btn = root.querySelector('.tg-toggle');
+    if (chip) { chip.textContent = info.label; chip.className = `tg-chip ${info.tone}`; }
+    if (btn) { btn.classList.toggle('on', !!info.on); btn.setAttribute('aria-checked', info.on ? 'true' : 'false'); }
+  }
+
   function hide() { root.className = ''; root.innerHTML = ''; currentScreen = null; }
   const visible = () => root.classList.contains('on');
   const screen = () => currentScreen;
-  return { title, results, stats, tent, bag, settings, campChoice, campGift, starterKit, kitPick, chooseProfile, hide, visible, screen, isUnlocked };
+  return { title, results, stats, tent, bag, settings, campChoice, campGift, starterKit, kitPick, chooseProfile, setTogether, hide, visible, screen, isUnlocked };
 }

@@ -60,6 +60,12 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       <span class="it" id="hud-rope" title="Верёвка шерпа">🪢</span>
       <div class="hud-twists" id="hud-twists" aria-label="Помощь привала"></div>
     </div>
+    <div class="tg-edge" id="hud-partner-edge" aria-live="polite"></div>
+    <div class="tg-revive" id="hud-revive" aria-live="assertive"></div>
+    <div class="hud-together" id="hud-together">
+      <div class="tg-rest" id="hud-rest"></div>
+      <div class="tg-chirp" id="hud-chirp" title="Позвать напарника (C)"><kbd>C</kbd><span class="tg-wave" aria-hidden="true"><i></i><i></i><i></i></span><span>Позвать</span></div>
+    </div>
     <div class="pause-veil" id="hud-veil"><div>Пауза</div><small>нажми или Esc, чтобы продолжить</small></div>`;
   document.body.appendChild(el);
   const $ = (id) => el.querySelector('#' + id);
@@ -151,6 +157,12 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     nearEl.classList.remove('on'); void nearEl.offsetWidth; nearEl.classList.add('on');
     nearT = performance.now() + 900;
   }
+  // «Вместе»: soft pulse on the C badge (mine = warm gold, partner's = rose)
+  function chirpPulse(fromPartner = false) {
+    const b = $('hud-chirp');
+    b.classList.remove('pulse', 'from-partner'); void b.offsetWidth;
+    b.classList.add('pulse'); if (fromPartner) b.classList.add('from-partner');
+  }
   function radio(text, ms = 3600) {
     $('hud-radio-txt').textContent = text;
     $('hud-radio').classList.add('on');
@@ -161,6 +173,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     showGiftBanner,
     nearPop,
     radio,
+    chirpPulse,
     setActionPrompt,
     setPlayerPos(px, py) {
       const rpx = Math.round(px * 1000) / 1000;
@@ -235,8 +248,48 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'vulture_warn') toast('Бородач кружит…', 'не стой на месте', 1500);
       }
     },
-    update(state, world) {
+    update(state, world, tg = null) {
       const isK2 = world?.mountain === 'k2';
+      // ---------- «Вместе» (Climb Together) — only while the session is on, on K2 ----------
+      const tgOn = !!tg?.on && isK2;
+      set('tgon', tgOn, (v) => $('hud-together').classList.toggle('on', v));
+      const p = tgOn ? tg.partner : null;
+      const pName = p?.name || '';
+      // off-screen partner pill: above the camera window (> +9 lanes) or below it (< −6 lanes)
+      let edge = '';
+      if (p && !p.spirit) {
+        const pl = p.laneInt ?? Math.round(p.lane);
+        const dir = pl > state.lane + 9 ? 'up' : pl < state.lane - 6 ? 'down' : '';
+        if (dir) {
+          const alt = (n) => (world?.altitudeAt ? world.altitudeAt(n) : altitudeAt(n));
+          const dm = alt(Math.max(0, pl)) - alt(Math.max(0, state.lane));
+          const sign = dm >= 0 ? '+' : '−';
+          edge = `${dir}|♥ ${pName} · ${sign}${fmt(Math.abs(dm))} м ${dir === 'up' ? '↑' : '↓'}`;
+        }
+      }
+      set('tgedge', edge, (v) => {
+        const el = $('hud-partner-edge');
+        el.classList.toggle('on', !!v);
+        if (!v) return;
+        const [dir, txt] = v.split('|');
+        el.dataset.dir = dir; el.textContent = txt;
+      });
+      if (edge && tg.edgePx != null) set('tgedgex', Math.round(tg.edgePx / 4) * 4, (v) => $('hud-partner-edge').style.setProperty('--ex', `${v}px`));
+      // resting lantern label
+      const rest = p && p.resting ? (p.mode === 'camp' ? `🏮 ${pName} у костра` : `🏮 ${pName} отдыхает`) : '';
+      set('tgrest', rest, (v) => { const el = $('hud-rest'); el.textContent = v; el.classList.toggle('on', !!v); });
+      // 5 s touch-revive cue: my spirit drifting to the partner, or the partner's spirit drifting to me
+      const sp = tgOn ? state.reviveSpirit : null;
+      const acc = tg?.acc || pName;
+      const cue = sp?.active ? `self|✨ Коснись ${acc} · ${Math.max(0, sp.remaining).toFixed(1)} с` : (p?.spirit ? `partner|✨ Подхвати ${acc}!` : '');
+      set('tgcue', cue, (v) => {
+        const el = $('hud-revive');
+        el.classList.toggle('on', !!v);
+        if (!v) return;
+        const [who, txt] = v.split('|');
+        el.dataset.who = who; el.textContent = txt;
+      });
+      set('tgnear', tgOn && !!state.partnerNear, (v) => $('hud-anchor').classList.toggle('near', v));
       const o2From = world?.o2From ?? O2_FROM;
       const summitLane = world?.summitLane ?? SUMMIT_LANE;
       const target = world?.altitudeAt ? world.altitudeAt(state.maxLane) : altitudeAt(state.maxLane);

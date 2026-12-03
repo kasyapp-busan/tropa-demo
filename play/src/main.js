@@ -4,7 +4,8 @@ import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
 import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SOUTH_COL_LANE, SUMMIT_LANE, COLS, K2_CHAPTERS, isPlatformLane } from './world.js';
 import * as THREE from '../vendor/three.module.min.js';
-import { createSim, ANCHOR_CD } from './sim.js';
+import { createSim, ANCHOR_CD, HOP_TIME, VAULT_TIME, SLIDE_TIME } from './sim.js';
+import { createLiveSession, makeHopPacket, LIVE_NAMES } from './live.js';
 import { createView, SIGNS } from './view.js';
 import { createInput } from './input.js';
 import { createBot } from './bot.js';
@@ -320,6 +321,156 @@ async function boot() {
   }
   summitUI.setHandlers({ onFinish: () => { if (onSummitNow()) sim.finishSummit(); }, onPhoto: takePhoto });
   let qaFreeze = false, qaGod = false; // ?qa=1 only (window.__tropaQA)
+
+  // ---------- «Вместе» (Climb Together, K2 only): live partner session ----------
+  // Never connects on boot: the session is created and connected only when «Вместе» is switched on.
+  // ?qa=1 always binds NullLiveTransport (zero network, no Firebase SDK); QA injects a synthetic partner instead.
+  let live = null, togetherOn = false, liveStatus = 'off', qaPartner = null, partnerNow = null;
+  let lastHopSig = '', lastPlaced = null, lastSpiritSend = 0, outfitDirty = true;
+  const PARTNER_ACC = { kasym: 'Касыма', arailym: 'Арайлым' };   // коснись / подхвати кого
+  const PARTNER_INS = { kasym: 'Касымом', arailym: 'Арайлым' };  // с кем
+  const partnerFem = () => save.rival() !== 'kasym';
+  const togetherSeed = () => live?.getRoomSeed?.() || `k2-together-${new Date().toISOString().slice(0, 10)}`;
+  const togetherActive = () => togetherOn && world?.mountain === 'k2';
+  const liveUp = () => togetherActive() && !!live?.isConnected?.();
+  function ensureLive() {
+    if (live && live.playerId === save.profile()) return live;
+    if (live) { try { live.disconnect(); } catch { /* ignore */ } }
+    live = createLiveSession({
+      playerId: save.profile(), qaMode: QA_MODE,
+      onPartnerChirp: onPartnerChirp,
+      onStatusChange: (st) => {
+        liveStatus = st;
+        if (st === 'waiting' || st === 'live' || st === 'syncing') lastPlaced = null; // (re)announce where I stand
+        shell.setTogether?.(togetherInfo());
+      },
+    });
+    liveStatus = live.getStatus();
+    return live;
+  }
+  function togetherInfo() {
+    const name = LIVE_NAMES[save.rival()] || 'напарник';
+    if (!togetherOn) return { on: false, label: 'Соло', tone: 'solo' };
+    if (qaPartner || ((liveStatus === 'live' || liveStatus === 'syncing') && partnerNow?.connected)) return { on: true, label: `♥ ${name} в сети`, tone: 'live' };
+    if (liveStatus === 'live' || liveStatus === 'syncing') return { on: true, label: `♥ ${name} в сети`, tone: 'live' };
+    if (liveStatus === 'offline' || liveStatus === 'stale' || liveStatus === 'reconnecting') return { on: true, label: 'Офлайн', tone: 'off' };
+    return { on: true, label: 'Ждём напарника…', tone: 'wait' };
+  }
+  async function setTogether(on) {
+    on = !!on;
+    if (on === togetherOn) return;
+    togetherOn = on;
+    if (on) {
+      const s = ensureLive();
+      // Арайлым hosts the room; both sides use the same daily K2 seed, so chunks, ladders and forks match
+      s.connect({ mountain: 'k2', seed: togetherSeed(), isHost: save.profile() === 'arailym' }).then(() => {
+        outfitDirty = true; lastPlaced = null;
+        if (mode === 'title' && world?.mountain === 'k2' && !sim.state.started && runSeed !== togetherSeed()) { newRun({ mountain: 'k2', ignoreUrlLane: true }); moveTitleToBand(chosenStartBand('k2')); }
+        shell.setTogether?.(togetherInfo());
+      });
+    } else {
+      live?.disconnect();
+      qaPartner = null; partnerNow = null;
+      sim?.setPartner?.(null); view?.setPartner?.(null);
+    }
+    // the title's K2 world switches between the shared «Вместе» seed and a fresh solo one
+    if (mode === 'title' && world?.mountain === 'k2' && sim && !sim.state.started) { newRun({ mountain: 'k2', ignoreUrlLane: true }); moveTitleToBand(chosenStartBand('k2')); }
+    shell.setTogether?.(togetherInfo());
+  }
+  function liveResetRun() { lastHopSig = ''; lastPlaced = null; lastSpiritSend = 0; }
+  function liveModeNow() {
+    const s = sim?.state;
+    if (mode !== 'play' || !s) return mode === 'results' ? 'paused' : 'title';
+    if (s.reviveSpirit?.active) return 'spirit';
+    if (game.paused || campGiftPause || kitPick || !s.alive) return 'paused';
+    if (s.pendingCamp) return 'camp';
+    if (s.summited) return 'summit';
+    return 'climbing';
+  }
+  function sendPlacement(spirit = false) {
+    const s = sim.state;
+    const here = { ...s, fromLane: s.lane, toLane: s.lane, fromX: s.x, toX: s.x };
+    live.sendHop(makeHopPacket(world, here, { laneT: sim.laneT, dur: 0.05, mode: spirit ? 'spirit' : liveModeNow(), spirit }));
+    lastPlaced = `${s.lane}|${Math.round(s.x * 100)}`;
+  }
+  // after each sim substep: every new hop arc (walk, vault, hook, slide cell, gust push) → one compact packet;
+  // teleports (rope, piton, touch-revive, camp shortcut) → a zero-length placement hop
+  function liveTrack() {
+    if (!liveUp()) return;
+    const s = sim.state;
+    if (s.hop >= 0) {
+      const sig = `${s.fromLane}|${s.fromX}|${s.toLane}|${s.toX}`;
+      if (sig !== lastHopSig) {
+        lastHopSig = sig;
+        const dur = s.sliding ? SLIDE_TIME : s.vaulting ? VAULT_TIME : HOP_TIME;
+        live.sendHop(makeHopPacket(world, s, { laneT: sim.laneT, dur, mode: liveModeNow(), axe: s.anchorAction || null }));
+        lastPlaced = `${s.toLane}|${Math.round(s.toX * 100)}`;
+      }
+      return;
+    }
+    if (s.reviveSpirit?.active) {
+      const t = performance.now();
+      if (t - lastSpiritSend > 200) { lastSpiritSend = t; sendPlacement(true); }
+      return;
+    }
+    if (s.riding) return; // the ladder frame carries me; no packets while riding
+    if (lastPlaced !== `${s.lane}|${Math.round(s.x * 100)}`) sendPlacement(false);
+  }
+  // once per frame: clock/heartbeat, my mode & outfit, then the partner snapshot for sim, view and HUD
+  function liveFrame() {
+    if (!togetherOn || world?.mountain !== 'k2') {
+      if (partnerNow) { partnerNow = null; sim?.setPartner?.(null); view?.setPartner?.(null); }
+      if (live?.isConnected?.()) live.sendState({ mode: 'title', spirit: false });
+      live?.tick(performance.now());
+      return null;
+    }
+    const t = performance.now();
+    if (live) {
+      live.tick(t);
+      if (live.isConnected()) {
+        const patch = { mode: liveModeNow(), spirit: !!sim.state.reviveSpirit?.active };
+        if (outfitDirty) { patch.outfit = outfitForChar(save.get()) || { character: save.get().character }; outfitDirty = false; }
+        live.sendState(patch);
+      }
+    }
+    const p = qaPartner || (live ? live.samplePartner(world, t, sim.laneT) : null);
+    const show = p && p.connected && p.placed ? p : null;
+    if (!!show !== !!partnerNow) { partnerNow = show; shell.setTogether?.(togetherInfo()); }
+    partnerNow = show;
+    sim.setPartner(show);
+    view.setPartner(show);
+    return show;
+  }
+  function onPartnerChirp(c) {
+    if (!togetherActive() || mode !== 'play') return;
+    const p = partnerNow;
+    view.triggerChirp(c?.lane ?? p?.lane ?? sim.state.lane, c?.x ?? p?.x ?? 0, true);
+    audio.chirp(true);
+    hud.chirpPulse(true);
+  }
+  function chirp() {
+    if (!togetherActive() || mode !== 'play' || !sim?.state?.alive) return;
+    audio.unlock();
+    live?.sendChirp({ lane: sim.state.lane, x: sim.state.x });
+    view.triggerChirp(sim.state.lane, sim.state.x, false);
+    audio.chirp(false);
+    hud.chirpPulse(false);
+  }
+  // sim → «Вместе» moments (sound + warm words)
+  function togetherEvents(events) {
+    for (const e of events) {
+      if (e.type === 'touch_revive') {
+        audio.touchRevive();
+        const who = LIVE_NAMES[save.rival()];
+        hud.toast(`✨ ${who} ${partnerFem() ? 'подхватила' : 'подхватил'} тебя!`, 'держитесь рядом — дальше вместе', 2400);
+      }
+      if (e.type === 'revive_spirit_start') audio.play('radio');
+      if (e.type === 'shared_campfire') {
+        audio.campTogether();
+        hud.toast('🔥 Общий привал! +1 чай', `у костра вместе с ${PARTNER_INS[save.rival()] || 'напарником'}`, 2600);
+      }
+    }
+  }
   let kitPick = false; // Run 2+ K2 Base Camp starter-kit sheet is open
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyF' && !e.repeat && !e.metaKey && !e.ctrlKey && onSummitNow()) { e.preventDefault(); takePhoto(); }
@@ -412,7 +563,8 @@ async function boot() {
     const m = opts.mountain || (d.mountain === 'k2' ? 'k2' : 'everest');
     const isK2 = m === 'k2';
     const freshTag = Date.now() + '-' + Math.floor(Math.random() * 1e6);
-    const seed = params.get('seed') || (isK2 ? 'k2-' + freshTag : (d.mode === 'daily' ? dailySeed() : 'free-' + freshTag));
+    const shared = isK2 && togetherOn ? togetherSeed() : null;
+    const seed = params.get('seed') || shared || (isK2 ? 'k2-' + freshTag : (d.mode === 'daily' ? dailySeed() : 'free-' + freshTag));
     runSeed = seed;
     const incomingGifts = { ...(sync?.getIncomingGifts?.() || {}) };
     if (GIFT_DEMO) {
@@ -421,7 +573,7 @@ async function boot() {
       incomingGifts.everest_1 = demo;
       incomingGifts.k2_1 = demo;
     }
-    world = createWorld(seed, { mountain: m, nogate: NOGATE, pickupSeed: params.get('seed') ? null : seed + ':' + Date.now(), partnerGifts: incomingGifts });
+    world = createWorld(seed, { mountain: m, nogate: NOGATE, pickupSeed: (params.get('seed') || shared) ? null : seed + ':' + Date.now(), partnerGifts: incomingGifts });
     sky.setMountain(m);
     sim = createSim(world);
     runCps = checkpointLanes(world);
@@ -467,6 +619,7 @@ async function boot() {
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
     hud.setRun(sim.state, world);
     game.runs++; snapCam = true; runCounted = false; eggRun = new Set();
+    liveResetRun();
   }
 
   const game = { runs: 0, fps: 0, frames: 0, paused: false, get mode() { return mode; }, get state() { return sim?.state; }, get world() { return world; } };
@@ -552,6 +705,8 @@ async function boot() {
     k2Unlocked: () => isK2Unlocked(),
     onTheme: (t) => { applyTheme(t); },
     getMenuInfo,
+    getTogether: () => togetherInfo(),
+    onTogether: (on) => setTogether(on),
     onWardrobe: (slot) => wardrobe.open(slot),
     onCampGiftFromResults: (camp, run) => openCampGiftModal(camp, { returnTo: 'results', resultsRun: run }),
     onRouteMap: (slot, run, stageOpts) => {
@@ -574,6 +729,7 @@ async function boot() {
     getSyncStatus: () => sync?.status(),
     getThumb: (kind, id) => wardrobe?.getThumb(kind, id) || '',
     onProfile: (nextP) => {
+      if (togetherOn) setTogether(false); // the room belongs to the previous player
       save.setProfile(nextP);
       const d = save.get();
       if (d.mountain === 'k2' && !isK2Unlocked(d)) save.set({ mountain: 'everest' }, { silent: true });
@@ -583,8 +739,8 @@ async function boot() {
       newRun({ ignoreUrlLane: true });
       sync?.reloadProfile();
     },
-    onOutfit: (o) => player.setOutfit(o),
-    onCharacter: (c) => player.setCharacter(c),
+    onOutfit: (o) => { player.setOutfit(o); outfitDirty = true; },
+    onCharacter: (c) => { player.setCharacter(c); outfitDirty = true; },
     onSettings: (st) => {
       audio.setEnabled(st.sound);
       audio.setMusicEnabled(st.music !== false);
@@ -641,7 +797,7 @@ async function boot() {
   const wardrobe = createWardrobe({
     renderer, assetBase: './assets/voxel/', wardrobe: player.wardrobe, isUnlocked: shell.isUnlocked,
     sfx: (n) => { audio.unlock(); audio.play(n); },
-    onOutfit: (o) => player.setOutfit(o), onCharacter: (c) => player.setCharacter(c),
+    onOutfit: (o) => { player.setOutfit(o); outfitDirty = true; }, onCharacter: (c) => { player.setCharacter(c); outfitDirty = true; },
     onClose: () => { snapCam = true; shell.title(); }, onBag: () => shell.bag(),
     onEgg: (id) => { audio.unlock(); eggs.found(id); },
   });
@@ -924,6 +1080,7 @@ async function boot() {
     } else danceLog.length = 0;
   }, {
     isBlocked: inputBlocked,
+    onChirp: () => chirp(),
     // E / Shift: instant keydown 3-role Ice-Axe dispatch (crate → stabilize → vault / hook → anchor); keyup releases
     onAction: (held) => {
       if (!held) { sim?.triggerAction(false); return; }
@@ -1044,6 +1201,37 @@ async function boot() {
         const giftCamp = [...(world.camps || [])].reverse().find((c) => top >= c.lane) || null;
         shell.results(makeResultsRun({ m: mountain, maxLane: top, cause: summited ? 'summit' : cause, tokens: 9, litter: 1, summited, summitPlanted: summited, giftCamp }));
         return shell.screen();
+      },
+      // «Вместе» without network: a synthetic partner snapshot (NullLiveTransport stays bound under ?qa=1).
+      // opts: { off, laneOffset = 2, x, mode = 'climbing', spirit, selfSpirit, chirp, walk }
+      together: (opts = {}) => {
+        if (opts.off) { setTogether(false); return togetherInfo(); }
+        if (!togetherOn) setTogether(true);
+        const pid = save.rival();
+        const make = (lane, x) => ({
+          connected: true, stale: false, id: pid, name: LIVE_NAMES[pid], lane, laneInt: Math.round(lane), x, hopU: 1,
+          mode: opts.mode || 'climbing', axe: null, spirit: !!opts.spirit, chirpSeq: 0, outfit: null,
+          resting: ['paused', 'camp', 'title'].includes(opts.mode), hopSeq: 1, placed: true,
+        });
+        const s = sim.state;
+        const lane0 = Math.max(0, s.lane + (opts.laneOffset ?? 2));
+        qaPartner = make(lane0, opts.x ?? world.pathAt(lane0));
+        shell.setTogether?.(togetherInfo());
+        if (shell.screen() === 'title') shell.title();
+        if (opts.walk) {
+          let k = 0;
+          const iv = setInterval(() => {
+            if (!qaPartner || ++k > opts.walk) { clearInterval(iv); return; }
+            const ln = qaPartner.lane + 1;
+            qaPartner = make(ln, world.pathAt(ln));
+          }, 420);
+        }
+        if (opts.chirp) setTimeout(() => onPartnerChirp({ lane: qaPartner.lane, x: qaPartner.x }), 60);
+        if (opts.selfSpirit && s.alive && !s.reviveSpirit?.active) {
+          s.reviveSpirit = { active: true, remaining: typeof opts.selfSpirit === 'number' ? opts.selfSpirit : 5, cause: 'wind',
+            startLane: s.lane, startX: s.x, lane: s.lane, x: s.x, targetLane: qaPartner.lane, targetX: qaPartner.x };
+        }
+        return { ...togetherInfo(), partner: { lane: qaPartner.lane, x: qaPartner.x, mode: qaPartner.mode, spirit: qaPartner.spirit } };
       },
       waitForPrompt: (kind, ms = 6000) => new Promise((resolve) => {
         qaFreeze = false;
@@ -1257,6 +1445,12 @@ async function boot() {
 
   let last = performance.now(), fpsT = 0, fpsN = 0, camX = 0, camZ = 0, bellT = 0, rumbleT = 0, wasCovered = false;
   const projV = new THREE.Vector3(), apV = new THREE.Vector3();
+  // off-screen partner pill: horizontal screen position of the partner (clamped), from the live camera
+  function partnerEdgePx(p) {
+    if (!p) return null;
+    apV.set(p.x, 0.5, -p.lane).project(camera);
+    return Math.max(150, Math.min(window.innerWidth - 150, (apV.x * 0.5 + 0.5) * window.innerWidth));
+  }
   // [E / Shift] chip: resolved K2 action → screen pixels (clamped inside the viewport). The generic anchor stays silent.
   function projectActionPrompt() {
     const st = sim?.state;
@@ -1290,7 +1484,9 @@ async function boot() {
     } else {
       sim.state.t += dt; // keep the world moving behind menus
     }
+    liveTrack();
     const events = sim.drain();
+    togetherEvents(events);
     view.onEvents(events);
     hud.onEvents(events, sim.state, world);
     sound(events);
@@ -1313,6 +1509,7 @@ async function boot() {
     if (summitCamT > 0) summitCamT = Math.max(0, summitCamT - dt);
     if (panoT > 0 && !summitUI.isOpen()) { panoT = Math.max(0, panoT - dt); if (panoT === 0) view?.setPanorama(false); }
     summitUI.setExplore(onSummitNow() && !game.paused, save.get().summitFound || [], { desk: window.innerWidth >= 820, mountain: world?.mountain });
+    const partnerSnap = liveFrame();
     const steps = gdt > MAX_SUBSTEP ? Math.ceil(gdt / MAX_SUBSTEP) : 1;
     const subDt = gdt / steps;
     for (let i = 0; i < steps; i++) update(subDt);
@@ -1366,7 +1563,7 @@ async function boot() {
       const p3 = performance.now(); pf.upd += p1 - p0; pf.view += p2 - p1; pf.render += p3 - p2; pf.n++; pf.worst = Math.max(pf.worst, p3 - p0); pf.calls += renderer.info.render.calls; pf.tris += renderer.info.render.triangles;
       if (pf.n === 120) { const vp = view.perf; console.warn(`PERF upd ${(pf.upd / pf.n).toFixed(2)} view ${(pf.view / pf.n).toFixed(2)} render ${(pf.render / pf.n).toFixed(2)} worst ${pf.worst.toFixed(1)} calls ${(pf.calls / pf.n).toFixed(0)} tris ${(pf.tris / pf.n / 1000).toFixed(0)}k builds ${vp.builds} avgBuild ${(vp.buildMs / Math.max(1, vp.builds)).toFixed(2)} maxBuild ${vp.buildMax.toFixed(1)} geos ${renderer.info.memory.geometries} progs ${renderer.info.programs.length}`); Object.assign(pf, { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 }); Object.assign(vp, { builds: 0, buildMs: 0, buildMax: 0 }); }
     }
-    if (!covered) hud.update(sim.state, world);
+    if (!covered) hud.update(sim.state, world, togetherActive() && mode === 'play' ? { on: true, partner: partnerSnap, edgePx: partnerEdgePx(partnerSnap), acc: PARTNER_ACC[save.rival()] } : null);
     // music: menu theme in menus, trail loop lower down, «Icy Heights» higher up + dramatic altitude score layer!
     const ch = sim.state.chase;
     const climbFrac = Math.min(1, Math.max(0, sim.state.lane / world.summitLane));

@@ -141,7 +141,7 @@
     .pause-veil.on { display: flex; }
 
     /* Shell screens — theme tokens (alpine default; alpenglow / after_dark / aurora below). Everest = maroon, K2 = navy. */
-    body:not(.playing) #hud .hud-left, body:not(.playing) #hud .hud-right, body:not(.playing) #hud .hud-items, body:not(.playing) #hud .danger, body:not(.playing) #hud .wo-veil, body:not(.playing) #hud .night-cone, body:not(.playing) #hud .radio-bar, body:not(.playing) #hud .camp-gift-cta, body:not(.playing) #hud .summit-cta, body:not(.playing) #hud .gift-banner, body:not(.playing) #hud .act-prompt { opacity: 0 !important; pointer-events: none !important; }
+    body:not(.playing) #hud .hud-left, body:not(.playing) #hud .hud-right, body:not(.playing) #hud .hud-items, body:not(.playing) #hud .danger, body:not(.playing) #hud .wo-veil, body:not(.playing) #hud .night-cone, body:not(.playing) #hud .radio-bar, body:not(.playing) #hud .camp-gift-cta, body:not(.playing) #hud .summit-cta, body:not(.playing) #hud .gift-banner, body:not(.playing) #hud .act-prompt, body:not(.playing) #hud .hud-together, body:not(.playing) #hud .tg-edge, body:not(.playing) #hud .tg-revive { opacity: 0 !important; pointer-events: none !important; }
     #hud .hud-left, #hud .hud-right { transition: opacity .3s; }
     #shell { position: fixed; inset: 0; z-index: 6; display: none;
       --ui-bg: rgba(255,251,245,.94); --btn-bg: #FFFBF5; --btn-hi: #FFFFFF; --card-bg: #FAF6F0;
@@ -828,6 +828,47 @@
     /* summit windows: warm gold keyboard focus instead of the default blue */
     #sm-modal button:focus { outline: none; }
     #sm-modal .sm-sheet button:focus-visible, #sm-modal button:focus-visible { outline: 3px solid #E9A63B; outline-offset: 3px; }
+    /* ---------- «Вместе» (Climb Together): title switch + room chip ---------- */
+    .tg-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; border-radius: 999px; background: color-mix(in srgb, var(--ui-bg) 62%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+    .screen .tg-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 999px; font-size: 13.5px; font-weight: 800; background: var(--btn-bg); color: var(--ui-ink); box-shadow: 0 2px 0 var(--ui-edge); }
+    .tg-track { position: relative; width: 30px; height: 18px; border-radius: 999px; background: color-mix(in srgb, var(--ui-ink) 16%, transparent); transition: background-color .18s ease; flex: none; }
+    .tg-track i { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 2px rgba(24,39,68,.3); transition: transform .2s cubic-bezier(0.22, 1, 0.36, 1); }
+    .tg-toggle.on .tg-track { background: #E0577A; }
+    .tg-toggle.on .tg-track i { transform: translateX(12px); }
+    .tg-chip { font: 700 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ui-sub); white-space: nowrap; padding-right: 6px; }
+    .tg-chip.live { color: #C8375E; } .tg-chip.wait::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #E9A63B; animation: tgBlink 1.2s ease-in-out infinite; vertical-align: 1px; }
+    .tg-chip.off { color: color-mix(in srgb, var(--ui-sub) 80%, transparent); }
+    body[data-theme="after_dark"] .tg-chip.live, body[data-theme="aurora"] .tg-chip.live { color: #F48AA4; }
+    @keyframes tgBlink { 50% { opacity: .3; } }
+
+    /* ---------- «Вместе» in-game HUD: C badge, resting lantern, off-screen partner pill, touch-revive cue ---------- */
+    #hud .hud-together { position: absolute; left: 16px; bottom: max(16px, env(safe-area-inset-bottom)); display: none; flex-direction: column; align-items: flex-start; gap: 7px; }
+    #hud .hud-together.on { display: flex; }
+    .tg-chirp { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 5px; border-radius: 12px; background: var(--hb); color: var(--hi); box-shadow: 0 3px 0 var(--he); font: 800 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; opacity: .86; }
+    .tg-chirp kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 6px; background: #FFFBF5; color: #182744; box-shadow: inset 0 -2.5px 0 #D8C8B0, 0 0 0 1px rgba(24,39,68,.2); font: 800 11.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .tg-wave { display: inline-flex; align-items: center; gap: 2px; height: 12px; }
+    .tg-wave i { width: 2.5px; height: 5px; border-radius: 2px; background: #E9A63B; }
+    .tg-wave i:nth-child(2) { height: 9px; } .tg-wave i:nth-child(3) { height: 6px; }
+    .tg-chirp.pulse { animation: tgPulse .9s cubic-bezier(0.22, 1, 0.36, 1); opacity: 1; }
+    .tg-chirp.pulse .tg-wave i { animation: arWave .45s ease-in-out 2; }
+    .tg-chirp.from-partner .tg-wave i { background: #E0577A; }
+    @keyframes tgPulse { 0% { box-shadow: 0 3px 0 var(--he), 0 0 0 0 rgba(233,166,59,.55); } 100% { box-shadow: 0 3px 0 var(--he), 0 0 0 14px rgba(233,166,59,0); } }
+    .tg-chirp.from-partner.pulse { animation-name: tgPulseP; }
+    @keyframes tgPulseP { 0% { box-shadow: 0 3px 0 var(--he), 0 0 0 0 rgba(224,87,122,.55); } 100% { box-shadow: 0 3px 0 var(--he), 0 0 0 14px rgba(224,87,122,0); } }
+    .tg-rest { display: none; padding: 6px 11px; border-radius: 12px; background: rgba(255,236,196,.95); color: #6B3C08; box-shadow: 0 3px 0 #E0B24C; font: 800 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: nowrap; }
+    .tg-rest.on { display: block; }
+    #hud .tg-edge { position: absolute; left: var(--ex, 50%); transform: translateX(-50%); display: none; padding: 7px 13px; border-radius: 999px; background: rgba(200,55,94,.92); color: #FFF6F8;
+      box-shadow: 0 3px 0 rgba(122,20,48,.55), 0 10px 22px rgba(122,20,48,.2); font: 800 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; transition: left .25s ease-out; }
+    #hud .tg-edge.on { display: block; }
+    #hud .tg-edge[data-dir="up"] { top: calc(max(14px, env(safe-area-inset-top)) + 118px); }
+    #hud .tg-edge[data-dir="down"] { bottom: max(18px, env(safe-area-inset-bottom)); }
+    #hud .tg-revive { position: absolute; left: 50%; top: 31%; transform: translate(-50%, 0); display: none; padding: 9px 18px; border-radius: 999px; background: rgba(255,250,232,.96); color: #5A3A06;
+      box-shadow: 0 0 0 2px rgba(255,216,117,.9), 0 0 26px rgba(255,216,117,.75), 0 10px 24px rgba(13,25,51,.18); font: 800 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; animation: tgGlow 1.1s ease-in-out infinite alternate; }
+    #hud .tg-revive.on { display: block; }
+    #hud .tg-revive[data-who="partner"] { color: #7A1430; box-shadow: 0 0 0 2px rgba(240,138,164,.9), 0 0 26px rgba(240,138,164,.7), 0 10px 24px rgba(13,25,51,.18); }
+    @keyframes tgGlow { to { box-shadow: 0 0 0 2px rgba(255,216,117,.9), 0 0 38px rgba(255,216,117,.95), 0 10px 24px rgba(13,25,51,.18); } }
+    #hud .anchor-hud.near { box-shadow: 0 3px 0 var(--he), 0 0 0 2px rgba(224,87,122,.55), 0 0 14px rgba(224,87,122,.35); }
+    #hud .anchor-hud.near::after { content: '♥'; margin-left: -2px; font-size: 11px; color: #E0577A; }
     .tw-chip.kit { box-shadow: 0 3px 0 var(--he), inset 0 0 0 1.5px rgba(74,156,214,.6); }
 
     /* ---------- K2 camp map: chapter line + summit diamond ---------- */

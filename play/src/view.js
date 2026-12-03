@@ -11,6 +11,9 @@ import { k2SunriseColors } from './sky.js';
 import { K2_SUMMIT_POIS, K2_SUMMIT_LANE } from './summit.js';
 import { gustDriftOffset } from './k2actions.js';
 export { gustDriftOffset };
+import { defaultOutfitFor, PLAYER_VOXEL } from './player.js';
+import { compositeOutfit, buildVoxelGeometry } from './voxel.js';
+import { hopArcY } from './live.js';
 
 const DEFAULT_AHEAD = 10, BEHIND = 7;
 
@@ -1336,7 +1339,7 @@ export function createView(scene, world, sim, opts = {}) {
   // Pooled expanding 3D shockwave rings (tea shield save, Sherpa rescue, ice-axe arrest, special pickups)
   const waveRings = [];
   const ringGeo = new THREE.RingGeometry(0.32, 0.48, 24);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const mat = new THREE.MeshBasicMaterial({ color: '#F2C872', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
     const m = new THREE.Mesh(ringGeo, mat);
     m.rotation.x = -Math.PI / 2; m.visible = false; root.add(m);
@@ -1447,10 +1450,266 @@ export function createView(scene, world, sim, opts = {}) {
   }
   syncRivalGhostMeta();
 
+  // ---------- «Вместе» live partner: non-colliding warm avatar, footprints, resting lantern, revive spirit ----------
+  // Built lazily on the first setPartner(non-null) (or a local revive spirit), so Everest / solo runs never create it.
+  const PF_N = 24, PF_LIFE = 9;
+  const OUTFIT_SLOTS = ['outer', 'pants', 'shoes', 'ears', 'head', 'neck', 'eyes', 'hands', 'jewelry', 'bag'];
+  const pfAmber = new THREE.Color('#FFB04A'), pfTmp = new THREE.Color(), pfM4 = new THREE.Matrix4(), pfQ = new THREE.Quaternion(), pfS = new THREE.Vector3(1, 1, 1), pfV = new THREE.Vector3(), pfUp = new THREE.Vector3(0, 1, 0);
+  let partnerSnap = null, pfx = null;
+  function buildPartnerAvatar(id, outfit) {
+    const wardrobe = player.wardrobe;
+    if (!wardrobe?.outfits || !wardrobe.body) return null;
+    try {
+      const sel = { ...defaultOutfitFor(id, wardrobe.outfits) };
+      if (outfit && typeof outfit === 'object') for (const k of OUTFIT_SLOTS) if (typeof outfit[k] === 'string') sel[k] = outfit[k];
+      sel.hair = id === 'arailym' ? 'hair_long' : 'none';
+      const body = id === 'kasym' && wardrobe.bodyKasym ? wardrobe.bodyKasym : wardrobe.body;
+      const grid = compositeOutfit(body, wardrobe.outfits, wardrobe.itemsById, sel);
+      return new THREE.Mesh(buildVoxelGeometry(grid, PLAYER_VOXEL), pfx.avatarMat);
+    } catch { return null; }
+  }
+  function ensurePartnerFx() {
+    if (pfx) return pfx;
+    const grp = new THREE.Group(), body = new THREE.Group(); grp.add(body);
+    const avatarMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.84, emissive: new THREE.Color('#6A3626') });
+    const ghostMat = new THREE.MeshLambertMaterial({ color: '#F6B8A8', emissive: new THREE.Color('#5A2A20'), transparent: true, opacity: 0.62 });
+    const fallback = new THREE.Group();
+    const fb = (w, h, d, y) => { const m = new THREE.Mesh(sgeo(w, h, d), ghostMat); m.position.y = y; fallback.add(m); };
+    fb(0.42, 0.52, 0.30, 0.46); fb(0.30, 0.30, 0.30, 0.88); fb(0.36, 0.24, 0.24, 0.12);
+    body.add(fallback);
+    // soft rose-gold aura + boot ring + trailing scarf: never confused with your own climber
+    const auraMat = new THREE.SpriteMaterial({ map: hasDoc ? makeWarmGlowTex() : null, color: '#FFB6C8', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5, fog: false });
+    const aura = new THREE.Sprite(auraMat); aura.scale.set(1.45, 1.45, 1); aura.position.y = 0.62; grp.add(aura);
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#FFB0C4', transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.42, 24), ringMat); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; grp.add(ring);
+    const scarfMat = new THREE.MeshLambertMaterial({ color: '#F28CA6', emissive: new THREE.Color('#7A2A3E'), transparent: true, opacity: 0.9 });
+    const scarf = new THREE.Group(); scarf.position.set(0.1, 0.86, 0.16);
+    const tail1 = new THREE.Mesh(sgeo(0.08, 0.05, 0.26), scarfMat); tail1.position.z = 0.12;
+    const tail2 = new THREE.Mesh(sgeo(0.07, 0.04, 0.2), new THREE.MeshLambertMaterial({ color: '#F2C872', emissive: new THREE.Color('#6A4A1A'), transparent: true, opacity: 0.9 })); tail2.position.set(0.05, -0.05, 0.22);
+    scarf.add(tail1, tail2); grp.add(scarf);
+    grp.visible = false; root.add(grp);
+    // warm footprints (Death Stranding desire paths): one InstancedMesh, fade via additive instance colour
+    const fpMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const fpMesh = new THREE.InstancedMesh(printGeo, fpMat, PF_N);
+    fpMesh.frustumCulled = false; fpMesh.count = 0; fpMesh.visible = false;
+    for (let i = 0; i < PF_N; i++) fpMesh.setColorAt(i, pfTmp.setRGB(0, 0, 0));
+    root.add(fpMesh);
+    const prints2 = Array.from({ length: PF_N }, () => ({ x: 0, z: 0, rot: 0, t: PF_LIFE, alive: false }));
+    // resting lantern (paused / camp / title)
+    const lantern = new THREE.Group();
+    const lanternBody = new THREE.Mesh(sgeo(0.13, 0.17, 0.13), new THREE.MeshBasicMaterial({ color: '#FFD38A', transparent: true }));
+    const lanternCap = new THREE.Mesh(sgeo(0.17, 0.04, 0.17), new THREE.MeshLambertMaterial({ color: '#5B3A28', transparent: true }));
+    lanternCap.position.y = 0.105;
+    const lanternGlowMat = new THREE.SpriteMaterial({ map: hasDoc ? makeWarmGlowTex() : null, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, fog: false });
+    const lanternGlow = new THREE.Sprite(lanternGlowMat); lanternGlow.scale.set(1.3, 1.3, 1);
+    lantern.add(lanternBody, lanternCap, lanternGlow); lantern.visible = false; root.add(lantern);
+    // touch-revive spirit orbs (local = you fell, partner = they fell) + drifting tethers
+    const orbGeo = new THREE.SphereGeometry(0.15, 12, 10);
+    const tetherGeo = new THREE.BoxGeometry(0.035, 0.035, 1);
+    const makeOrb = (hex) => {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const glowMat = new THREE.SpriteMaterial({ map: hasDoc ? makeIceGlowTex() : null, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, fog: false });
+      const glow = new THREE.Sprite(glowMat); glow.scale.set(1.2, 1.2, 1);
+      g.add(new THREE.Mesh(orbGeo, mat), glow); g.visible = false; root.add(g);
+      const tMat = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const tether = new THREE.Mesh(tetherGeo, tMat); tether.visible = false; root.add(tether);
+      return { g, mat, glowMat, tether, tMat, k: 0 };
+    };
+    pfx = {
+      grp, body, avatar: null, avatarKey: '', avatarMat, ghostMat, fallback, aura, auraMat, ring, ringMat, scarf,
+      label: null, labelName: '', fpMesh, prints: prints2, printHead: 0, printSide: 0, lastPrintSeq: -1, fpDirty: false,
+      lantern, lanternBody, lanternCap, lanternGlowMat, lanternK: 0,
+      orbLocal: makeOrb('#DFF8FF'), orbPartner: makeOrb('#FFD6E2'),
+      yaw: Math.PI, lastX: null, lastLane: null, fade: 0,
+    };
+    return pfx;
+  }
+  function clearPartnerPrints() {
+    if (!pfx) return;
+    for (const pr of pfx.prints) { pr.alive = false; pr.t = PF_LIFE; }
+    pfx.fpMesh.count = 0; pfx.fpMesh.visible = false; pfx.lastPrintSeq = -1;
+  }
+  function hidePartnerFx() {
+    if (!pfx) return;
+    pfx.grp.visible = false; pfx.lantern.visible = false; pfx.lanternK = 0; pfx.fade = 0;
+    for (const o of [pfx.orbLocal, pfx.orbPartner]) { o.g.visible = false; o.tether.visible = false; o.k = 0; }
+    pfx.lastX = null; pfx.lastLane = null;
+    clearPartnerPrints();
+  }
+  function setPartner(partner) {
+    partnerSnap = partner && partner.id ? partner : null;
+    if (!partnerSnap) { hidePartnerFx(); return; }
+    ensurePartnerFx();
+  }
+  function dropPartnerPrint(x, lane) {
+    const P = pfx, pr = P.prints[P.printHead];
+    P.printHead = (P.printHead + 1) % PF_N;
+    P.printSide ^= 1;
+    pr.x = x + (P.printSide ? 0.08 : -0.08); pr.z = -lane + 0.1; pr.rot = (P.printSide ? 0.12 : -0.12); pr.t = 0; pr.alive = true;
+    P.fpDirty = true;
+  }
+  function placeTether(o, ax, ay, az, bx, by, bz, op) {
+    const len = Math.hypot(bx - ax, by - ay, bz - az);
+    if (len < 0.25) { o.tether.visible = false; return; }
+    o.tether.visible = true;
+    o.tether.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+    o.tether.scale.set(1, 1, len);
+    o.tether.lookAt(bx, by, bz);
+    o.tMat.opacity = op;
+  }
+  function driveOrb(o, on, x, y, z, t, dt, phase) {
+    o.k += ((on ? 1 : 0) - o.k) * Math.min(1, dt * 6);
+    o.g.visible = o.k > 0.02;
+    if (!o.g.visible) { o.tether.visible = false; return false; }
+    const dx = Math.sin(t * 1.3 + phase) * 0.12, dz = Math.cos(t * 1.1 + phase) * 0.1;
+    o.g.position.set(x + dx, y + Math.sin(t * 2.2 + phase) * 0.09, z + dz);
+    const pulse = 0.85 + 0.15 * Math.sin(t * 5 + phase);
+    o.mat.opacity = 0.75 * o.k * pulse; o.glowMat.opacity = 0.7 * o.k * pulse;
+    o.g.scale.setScalar(0.9 + 0.12 * Math.sin(t * 3.4 + phase));
+    return true;
+  }
+  function updatePartner(dt, t, laneF) {
+    const s = sim.state, p = partnerSnap;
+    const rs = s.reviveSpirit;
+    const localSpirit = !!rs?.active;
+    if (!pfx) { if (!p && !localSpirit) return; ensurePartnerFx(); }
+    const P = pfx;
+    const show = !!p && (p.connected || p.stale) && p.placed !== false;
+    let px = 0, pz = 0, py = 0;
+    if (show) {
+      const lane = Number.isFinite(p.lane) ? p.lane : 0;
+      px = Number.isFinite(p.x) ? p.x : 0; pz = -lane;
+      const u = Number.isFinite(p.hopU) ? p.hopU : 1;
+      py = hopArcY(u);
+      // avatar: voxel climber in the partner's outfit (falls back to a soft silhouette until the wardrobe is loaded)
+      const key = `${p.id}|${player.wardrobe ? 1 : 0}|${p.outfit ? JSON.stringify(p.outfit) : ''}`;
+      if (key !== P.avatarKey) {
+        P.avatarKey = key;
+        if (P.avatar) { P.body.remove(P.avatar); P.avatar.geometry.dispose(); P.avatar = null; }
+        P.avatar = buildPartnerAvatar(p.id, p.outfit);
+        if (P.avatar) P.body.add(P.avatar);
+        P.fallback.visible = !P.avatar;
+      }
+      if (hasDoc && p.name && p.name !== P.labelName) {
+        if (P.label) { P.grp.remove(P.label); P.label.material.map?.dispose(); P.label.material.dispose(); }
+        P.labelName = p.name;
+        P.label = labelSprite(`♥ ${p.name}`, { bg: 'rgba(122,42,62,0.55)', h: 0.26 });
+        P.label.position.y = 1.58; P.grp.add(P.label);
+      }
+      // face the way they hopped
+      if (P.lastX != null) {
+        const dx = px - P.lastX, dl = lane - P.lastLane;
+        if (Math.abs(dx) + Math.abs(dl) > 0.015 && Math.abs(dx) < 3 && Math.abs(dl) < 3) {
+          const want = Math.atan2(dx, -dl);
+          let d = want - P.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+          P.yaw += d * Math.min(1, dt * 14);
+        }
+      }
+      P.lastX = px; P.lastLane = lane;
+      const near = Math.abs(lane - laneF) < BEHIND + AHEAD + 4;
+      const targetFade = (p.stale ? 0.35 : 1) * (p.spirit ? 0.3 : 1);
+      P.fade += (targetFade - P.fade) * Math.min(1, dt * 6);
+      P.grp.visible = near && P.fade > 0.02;
+      P.grp.position.set(px, py, pz);
+      P.body.rotation.y = P.yaw;
+      const sq = u > 0 && u < 1 ? 1 + Math.sin(u * Math.PI) * 0.14 : 1 + Math.sin(t * 2.4) * 0.012;
+      P.body.scale.set(1, sq, 1);
+      P.avatarMat.opacity = 0.84 * P.fade; P.ghostMat.opacity = 0.62 * P.fade;
+      P.auraMat.opacity = (0.42 + 0.1 * Math.sin(t * 2.6)) * P.fade;
+      P.ringMat.opacity = (0.4 + 0.12 * Math.sin(t * 3.1)) * P.fade;
+      P.scarf.rotation.y = Math.sin(t * 3.3) * 0.35; P.scarf.rotation.x = Math.sin(t * 2.1) * 0.12;
+      if (P.label) P.label.material.opacity = 0.9 * Math.max(0.4, P.fade);
+      // footprints on each landed discrete hop (never on ladders/floes)
+      if (u >= 1 && p.hopSeq && p.hopSeq !== P.lastPrintSeq) {
+        P.lastPrintSeq = p.hopSeq;
+        const ln = world.getLane(Math.round(lane));
+        if (ln && !isPlatformLane(ln.type)) dropPartnerPrint(px, Math.round(lane));
+      }
+      // resting lantern
+      P.lanternK += ((p.resting && !p.spirit ? 1 : 0) - P.lanternK) * Math.min(1, dt * 4);
+    } else {
+      P.grp.visible = false; P.fade = 0; P.lastX = null;
+      P.lanternK += (0 - P.lanternK) * Math.min(1, dt * 6);
+    }
+    P.lantern.visible = P.lanternK > 0.02;
+    if (P.lantern.visible) {
+      P.lantern.position.set(px + 0.62, 0.78 + Math.sin(t * 1.8) * 0.06, pz + 0.1);
+      P.lantern.rotation.y = Math.sin(t * 0.9) * 0.3;
+      P.lanternBody.material.opacity = P.lanternK;
+      P.lanternCap.material.opacity = P.lanternK;
+      P.lanternGlowMat.opacity = (0.62 + 0.12 * Math.sin(t * 6.3) + 0.06 * Math.sin(t * 17)) * P.lanternK;
+    }
+    // footprints fade (24 pooled instances, 1 draw call)
+    let anyPrint = false;
+    for (let i = 0; i < PF_N; i++) {
+      const pr = P.prints[i];
+      if (pr.alive) { pr.t += dt; if (pr.t >= PF_LIFE) { pr.alive = false; P.fpDirty = true; } }
+      if (pr.alive) anyPrint = true;
+    }
+    if (anyPrint || P.fpDirty) {
+      for (let i = 0; i < PF_N; i++) {
+        const pr = P.prints[i];
+        const k = pr.alive ? Math.max(0, 1 - pr.t / PF_LIFE) * 0.85 : 0;
+        pfQ.setFromAxisAngle(pfUp, pr.rot);
+        pfM4.compose(pfV.set(pr.x, 0.008, pr.z), pfQ, pfS);
+        P.fpMesh.setMatrixAt(i, pfM4);
+        P.fpMesh.setColorAt(i, pfTmp.copy(pfAmber).multiplyScalar(k));
+      }
+      P.fpMesh.count = PF_N;
+      P.fpMesh.visible = anyPrint;
+      P.fpMesh.instanceMatrix.needsUpdate = true;
+      if (P.fpMesh.instanceColor) P.fpMesh.instanceColor.needsUpdate = true;
+      P.fpDirty = false;
+    }
+    // touch-revive spirits: yours drifts towards the partner; theirs is tethered to you
+    const meX = s.x, meZ = -laneF;
+    if (localSpirit) {
+      const sx = Number.isFinite(rs.x) ? rs.x : meX;
+      const sl = Number.isFinite(rs.laneF) ? rs.laneF : Number.isFinite(rs.lane) ? rs.lane : laneF;
+      if (driveOrb(P.orbLocal, true, sx, 0.95, -sl, t, dt, 0)) {
+        const tx = show ? px : (Number.isFinite(rs.targetX) ? rs.targetX : null);
+        const tl = show ? -pz : (Number.isFinite(rs.targetLane) ? rs.targetLane : null);
+        if (tx != null && tl != null) placeTether(P.orbLocal, P.orbLocal.g.position.x, P.orbLocal.g.position.y, P.orbLocal.g.position.z, tx, 0.7, -tl, (0.28 + 0.14 * Math.sin(t * 4)) * P.orbLocal.k);
+        else P.orbLocal.tether.visible = false;
+        if (!reduced && Math.random() < dt * 10) burst(P.orbLocal.g.position.x, P.orbLocal.g.position.y, P.orbLocal.g.position.z, Math.random() < 0.5 ? '#DFF8FF' : '#FFE6A8', 1, 0.35, 0.5, 0.5, 0.5);
+      }
+    } else driveOrb(P.orbLocal, false, 0, 0, 0, t, dt, 0);
+    const partnerSpirit = show && !!p.spirit;
+    if (driveOrb(P.orbPartner, partnerSpirit, px, 0.95, pz, t, dt, 1.7) && partnerSpirit) {
+      placeTether(P.orbPartner, P.orbPartner.g.position.x, P.orbPartner.g.position.y, P.orbPartner.g.position.z, meX, 0.7, meZ, (0.28 + 0.14 * Math.sin(t * 4 + 1)) * P.orbPartner.k);
+    } else if (!partnerSpirit) P.orbPartner.tether.visible = false;
+  }
+  // 3D chirp wave ring: warm gold for you, rose + cyan for your partner
+  function triggerChirp(lane, x, isPartner = false) {
+    if (!Number.isFinite(lane) || !Number.isFinite(x)) return;
+    const z = -lane;
+    if (isPartner) {
+      spawnRing(x, 0.12, z, '#FF9EB8', 3.3, 0.95);
+      spawnRing(x, 0.16, z, '#9EE8FF', 2.1, 0.7);
+      if (!reduced) burst(x, 1.0, z, '#FFC2D2', 4, 0.8, 1.6, 0.6, 0.7);
+    } else {
+      spawnRing(x, 0.12, z, '#F2C872', 3.0, 0.85);
+      if (!reduced) burst(x, 1.0, z, '#FFE6A8', 4, 0.8, 1.6, 0.6, 0.7);
+    }
+  }
+
   // ---------- events from sim ----------
   function onEvents(events) {
     const s = sim.state;
     for (const e of events) {
+      if (e.type === 'touch_revive' || e.type === 'shared_campfire') {
+        const ex = Number.isFinite(e.x) ? e.x : s.x, el = Number.isFinite(e.lane) ? e.lane : s.lane;
+        if (e.type === 'touch_revive') {
+          spawnRing(ex, 0.2, -el, '#BFF2FF', 3.6, 0.8); spawnRing(ex, 0.25, -el, '#F2C872', 2.4, 0.6);
+          burst(ex, 0.9, -el, '#DFF8FF', reduced ? 4 : 14, 2.0, 3.2, 0.8, 1.0); burst(ex, 0.9, -el, '#FFE6A8', reduced ? 3 : 10, 1.6, 2.8, 0.8, 0.9);
+        } else {
+          spawnRing(ex, 0.2, -el, '#FFB36B', 3.8, 0.9); spawnRing(ex, 0.25, -el, '#FF9EB8', 2.6, 0.7);
+          for (const hex of ['#FFB36B', '#F2C872', '#FF8A5C']) burst(ex, 0.5, -el, hex, reduced ? 3 : 9, 1.4, 3.4, 0.95, 0.9);
+        }
+        if (!reduced) hearts(ex, 1.0, -el, 12);
+        continue;
+      }
       if (e.type === 'land') {
         landSquash = 1;
         const z = -e.lane;
@@ -2229,6 +2488,8 @@ export function createView(scene, world, sim, opts = {}) {
       headlamp.material.opacity += (hlTarget - headlamp.material.opacity) * 0.1;
     }
 
+    updatePartner(dt, t, laneF);
+
     // camera shake offset (returned to caller)
     const off = shakeAmt > 0.001 ? { x: (Math.random() - 0.5) * shakeAmt, z: (Math.random() - 0.5) * shakeAmt } : { x: 0, z: 0 };
     shakeAmt *= Math.pow(0.002, dt);
@@ -2252,6 +2513,7 @@ export function createView(scene, world, sim, opts = {}) {
     for (const w of waveRings) { w.active = false; w.m.visible = false; }
     for (const f of fx) { f.p.visible = false; fxPool.push(f.p); } fx.length = 0;
     for (const p of prints) { p.p.visible = false; }
+    if (pfx) { clearPartnerPrints(); for (const o of [pfx.orbLocal, pfx.orbPartner]) { o.g.visible = false; o.tether.visible = false; o.k = 0; } }
     player.root.position.set(0, 0, 0); player.root.rotation.set(0, Math.PI, 0); player.body.position.set(0, 0, 0); player.body.scale.set(1, 1, 1); player.body.rotation.set(0, 0, 0);
   }
 
@@ -2278,6 +2540,7 @@ export function createView(scene, world, sim, opts = {}) {
     if (v) disposeLane(v);
   }
 
-  return { update, onEvents, onSimEvent, reset, relayout, rebuildAbove, rebuildAll, rebuildLane, celebrate, setWorld(w, si) { world = w; sim = si; restoreK2SunriseLights(); }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world),
-    throwLungta, summitHug, summitFound, setPanorama, hearts, spawnRing };
+  return { update, onEvents, onSimEvent, reset, relayout, rebuildAbove, rebuildAll, rebuildLane, celebrate, setWorld(w, si) { world = w; sim = si; restoreK2SunriseLights(); clearPartnerPrints(); }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world),
+    throwLungta, summitHug, summitFound, setPanorama, hearts, spawnRing,
+    setPartner, triggerChirp, partnerVisible: () => !!(pfx && (pfx.grp.visible || pfx.lantern.visible || pfx.fpMesh.visible || pfx.orbLocal.g.visible || pfx.orbPartner.g.visible)) };
 }

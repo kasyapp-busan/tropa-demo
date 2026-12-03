@@ -362,6 +362,31 @@ export function createAudio(base = './assets/audio/') {
       [293.66, 369.99, 440, 587.33].forEach((f, i) => tone(f, 2.1, { type: 'sine', gain: 0.044, attack: 0.32, delay: i * 0.14 }));
     },
     sunrise_break: () => sounds.k2_sunrise(),
+    // «Вместе» (Climb Together) procedural SFX — soft sine/triangle chimes, no samples, no AI audio.
+    // Chirp: a warm two-note call (root → fifth); the partner's answer sits a fifth higher so you can tell who called.
+    chirp: (isPartner = false) => {
+      const r = isPartner ? 587.33 : 392.0; // D5 partner / G4 you
+      tone(r, 0.42, { type: 'sine', gain: 0.06, attack: 0.012 });
+      tone(r * 2, 0.22, { type: 'sine', gain: 0.012, attack: 0.012 });
+      tone(r * 1.5, 0.6, { type: 'sine', gain: 0.055, attack: 0.02, delay: 0.13 });
+      tone(r * 0.5, 0.5, { type: 'triangle', gain: 0.018, attack: 0.03, delay: 0.13 });
+    },
+    // Touch-revive: radiant rising arpeggio with a soft air swell
+    touch_revive: () => {
+      duck(1.4);
+      noise(0.7, { freq: 1300, q: 0.6, gain: 0.07, attack: 0.25, decay: 0.7 });
+      [392, 493.88, 587.33, 783.99, 987.77].forEach((f, i) => tone(f, 0.55, { type: 'sine', gain: 0.052, attack: 0.015, delay: i * 0.07 }));
+      tone(196, 1.1, { type: 'triangle', gain: 0.04, attack: 0.08, delay: 0.05 });
+    },
+    // Shared campfire: crackle + cozy major chord that blooms into a sixth
+    shared_campfire: () => {
+      duck(1.8);
+      noise(0.22, { freq: 520, q: 1.1, gain: 0.1, attack: 0.02, decay: 0.22 });
+      noise(0.16, { freq: 760, q: 1.4, gain: 0.06, attack: 0.01, decay: 0.16 });
+      [261.63, 329.63, 392.0].forEach((f, i) => tone(f, 1.4, { type: 'sine', gain: 0.046, attack: 0.06, delay: 0.08 + i * 0.05 }));
+      tone(440, 1.0, { type: 'triangle', gain: 0.03, attack: 0.08, delay: 0.42 });
+      tone(523.25, 1.1, { type: 'sine', gain: 0.034, attack: 0.08, delay: 0.5 });
+    },
   };
 
   // Cinematic low timpani pulse for high altitude & avalanche tension (no white noise!)
@@ -420,6 +445,9 @@ export function createAudio(base = './assets/audio/') {
     snowShelfClear: () => play('snow_shelf_clear'),
     pitonSave: () => play('piton_save'),
     k2Sunrise: () => play('k2_sunrise'),
+    chirp: (isPartner = false) => play('chirp', !!isPartner),
+    touchRevive: () => play('touch_revive'),
+    campTogether: () => play('shared_campfire'),
     setEnabled(on) { enabled = on; if (master) master.gain.value = on ? 0.8 : 0; if (on && wantTier && !deathPaused) setMusic(wantTier, true); if (!on) stopMusic(); },
     setMusicEnabled(on) { musicOn = on; if (!on) stopMusic(); else if (wantTier && !deathPaused) setMusic(wantTier, true); },
     music: (key) => setMusic(key),
