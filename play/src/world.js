@@ -95,7 +95,7 @@ export const CHASE_LEN = 12;
 // Death Zone: an oxygen tank that runs down; bottles on the trodden route refill it.
 export const O2_FROM = GATE_LANE + 1;
 export const O2_BOTTLE = 0.45;                     // a bottle refills a bit under half the tank
-export const o2TankSeconds = (lane) => 50 - 8 * Math.max(0, Math.min(1, (lane - O2_FROM) / (SUMMIT_LANE - O2_FROM)));
+export const o2TankSeconds = (lane) => 40 - 8 * Math.max(0, Math.min(1, (lane - O2_FROM) / (SUMMIT_LANE - O2_FROM)));
 // Hillary Step: three stop-and-go queues of climbers on the fixed rope, a calm rope lane between each.
 export const QUEUE_LANES = new Set([588, 590, 592]);
 const QUEUE_GAPS = new Set([587, 589, 591, 593]);
@@ -156,7 +156,7 @@ const RECIPES = {
   lhotse: [['rope', 3], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1], ['slide', 1]],
   yellow_band: [['rope', 2], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
   // Death Zone: as hard as the Yellow Band (bot-measured), but with its own hazards: headlamp queues, chutes, wind, oxygen.
-  death_zone: [['rope', 2], ['safe', 2], ['headlamps', 4], ['falling_ice', 1], ['snowballs', 1], ['wind', 1], ['chute', 3], ['serac', 1]],
+  death_zone: [['rope', 2], ['safe', 2], ['headlamps', 4], ['falling_ice', 1], ['snowballs', 2], ['wind', 1], ['chute', 2], ['serac', 1]],
   // K2 & randomized Karakoram biomes (lively moving-enemy pacing; chutes/wind/seracs act as crisp accents)
   k2_base: [['safe', 2], ['porters', 3], ['yaks', 3], ['stream', 2], ['snowballs', 2], ['chute', 1]],
   abruzzi: [['rope', 2], ['falling_rock', 3], ['climbers', 3], ['snowballs', 2], ['safe_rock', 1], ['chute', 1], ['wind', 1]],
@@ -330,7 +330,8 @@ export function createWorld(seed, opts = {}) {
   const YETI_FROM = isK2 ? -1 : (((baseSeed >>> 3) & 1) ? 26 + ((baseSeed >>> 5) % 50) : -1);
   const AVAL_LANE = isK2 ? k2.avalancheLanes[0] : (64 + ((baseSeed >>> 7) % 24)); // calm lane where Icefall avalanche starts
   const DZ_AVAL_LANE = !isK2 ? (528 + ((baseSeed >>> 13) % 16)) : -1;            // second sprint: Death Zone night avalanche past Balcony
-  const avalancheLanes = isK2 ? k2.avalancheLanes : [AVAL_LANE, DZ_AVAL_LANE];
+  const DZ_AVAL_EARLY = !isK2 ? (457 + ((baseSeed >>> 17) % 12)) : -1;          // first Death Zone sprint, just past South Col
+  const avalancheLanes = isK2 ? k2.avalancheLanes : [AVAL_LANE, DZ_AVAL_EARLY, DZ_AVAL_LANE];
   const stormPhase = ((baseSeed >>> 11) % 1000) / 1000 * WEATHER_PERIOD;
   const storms = isK2 ? k2.storms : [{ from: STORM.from, to: STORM.to, phase: stormPhase }];
   // Guaranteed walkable column per safe lane (random walk) so static props never wall you in.
@@ -551,7 +552,7 @@ export function createWorld(seed, opts = {}) {
     }
     // Death Zone / Bottleneck: one oxygen bottle on the trodden route per block, on a random calm lane of the block
     if (calm && n >= o2From && n < summitLane) {
-      const o2Step = 10;
+      const o2Step = isK2 ? 10 : 12;
       const b0 = o2From + Math.floor((n - o2From) / o2Step) * o2Step;
       const from = b0 + makeRng(pickSeed ^ Math.imul(b0 + 3, 40503)).int(0, Math.min(5, o2Step - 2));
       let earlier = false; for (let m = from; m < n; m++) if (!DEADLY.has(getLane(m).type)) { earlier = true; break; }
