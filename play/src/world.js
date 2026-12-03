@@ -155,8 +155,8 @@ const RECIPES = {
   cwm: [['safe', 3], ['crevasse_wide', 3], ['sherpas', 2], ['climbers', 2], ['stream', 1], ['slide', 1]],
   lhotse: [['rope', 3], ['falling_ice', 3], ['crevasse', 1], ['climbers', 2], ['safe_ice', 1], ['slide', 1]],
   yellow_band: [['rope', 2], ['climbers', 3], ['falling_rock', 3], ['safe_rock', 2], ['serac', 1]],
-  // Death Zone: as hard as the Yellow Band (bot-measured), but with its own hazards: headlamp queues, chutes, wind, oxygen.
-  death_zone: [['rope', 2], ['safe', 2], ['headlamps', 4], ['falling_ice', 1], ['snowballs', 2], ['wind', 1], ['chute', 2], ['serac', 1]],
+  // Death Zone: the Yellow Band's mix with night climbers and sliding ice instead of rocks; oxygen and two slower avalanches make it harder.
+  death_zone: [['rope', 2], ['safe', 2], ['headlamps', 3], ['falling_ice', 3], ['serac', 1]],
   // K2 & randomized Karakoram biomes (lively moving-enemy pacing; chutes/wind/seracs act as crisp accents)
   k2_base: [['safe', 2], ['porters', 3], ['yaks', 3], ['stream', 2], ['snowballs', 2], ['chute', 1]],
   abruzzi: [['rope', 2], ['falling_rock', 3], ['climbers', 3], ['snowballs', 2], ['safe_rock', 1], ['chute', 1], ['wind', 1]],
@@ -419,7 +419,7 @@ export function createWorld(seed, opts = {}) {
     const prevL = lane > 0 ? getLane(lane - 1) : null;
     // Always alternate direction on consecutive moving lanes so adjacent streams never phase-lock into an impassable wall
     const dir = (prevL && prevL.movers && prevL.dir) ? -prevL.dir : (rng.chance(0.5) ? 1 : -1);
-    const spec = {
+    let spec = {
       yaks:        { kinds: ['yak', 'yak_light'], len: 1.5, gap: [2.5, 5.5], speed: [0.9, 1.6], group: [1, 3] },
       porters:     { kinds: ['porter'], len: 0.7, gap: [1.6, 3.6], speed: [0.7, 1.1], group: [1, 4] },
       trekkers:    { kinds: ['trekker_a', 'trekker_b', 'trekker_c'], len: 0.6, gap: [0.25, 0.4], speed: [0.65, 0.95], group: [3, 5], queue: true },
@@ -434,6 +434,8 @@ export function createWorld(seed, opts = {}) {
       crevasse_wide:{ kinds: ['ladder'], len: 3.0, gap: [1.8, 3.0], speed: [0.65, 1.0], group: [1, 1], platform: true },
     }[type];
     if (!spec) return null;
+    // Death Zone ice slides across like the Yellow Band rocks, tuned so its hazards alone match 7–8k (bot-measured); oxygen and avalanches add the rest
+    if (!isK2 && lane >= O2_FROM && type === 'falling_ice') spec = { ...spec, speed: [2.0, 3.0], gap: [5, 9], group: [1, 1] };
     const spMul = isK2 ? k2.speedMul : 1;
     const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d) * (spec.platform ? 1 : spMul); // keep platforms fair
     if (spec.platform) {

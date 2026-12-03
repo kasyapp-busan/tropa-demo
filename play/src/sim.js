@@ -20,6 +20,7 @@ export const ANCHOR_MAX = 1.5;      // seconds you can hold the active ice-axe a
 export const ANCHOR_CD = 3.2;       // cooldown before anchoring again
 // avalanche: rumbles for CHASE_WARN s, then rolls up from CHASE_START lanes behind at CHASE_SPEED lanes/s
 export const CHASE_WARN = 1.15, CHASE_START = 3.0, CHASE_SPEED = 1.55;
+const DZ_CHASE_SPEED = CHASE_SPEED * 0.6; // Everest Death Zone avalanches roll 40% slower
 const FALLS = new Set(['crevasse', 'stream', 'swept', 'wind', 'crumble']); // what the Sherpa rope catches
 
 export function createSim(world, opts = {}) {
@@ -437,7 +438,7 @@ export function createSim(world, opts = {}) {
     if (ch && ch.phase !== 'done') {
       if (ch.phase === 'warn' && s.t - ch.t0 >= CHASE_WARN) { ch.phase = 'run'; emit('avalanche_run'); }
       if (ch.phase === 'run') {
-        ch.front += CHASE_SPEED * dt;
+        ch.front += (world.mountain !== 'k2' && ch.start >= O2_FROM ? DZ_CHASE_SPEED : CHASE_SPEED) * dt;
         if (ch.front >= laneF() - 0.3) { die('avalanche'); return; }
       }
     }
