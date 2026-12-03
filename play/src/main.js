@@ -38,6 +38,10 @@ const SKIP_TITLE = !!AUTOPLAY || params.get('play') === '1' || CAMP_CARD_DEMO ||
 const MAX_SUBSTEP = 1 / 60;
 const PERF = params.get('perf') === '1';
 const pf = { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 };
+// ?qa=1 only: every-frame accumulator read by window.__tropaQA.perf() (headless profiler; no 120-frame wait)
+const QA_PERF = params.get('qa') === '1';
+const qaPf = { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 };
+let viewWarmed = false, lastEvictLane = 0;
 
 function showError(msg) { const el = document.getElementById('error'); el.textContent = msg; el.style.display = 'block'; }
 
@@ -392,6 +396,7 @@ async function boot() {
     const here = { ...s, fromLane: s.lane, toLane: s.lane, fromX: s.x, toX: s.x };
     live.sendHop(makeHopPacket(world, here, { laneT: sim.laneT, dur: 0.05, mode: spirit ? 'spirit' : liveModeNow(), spirit }));
     lastPlaced = `${s.lane}|${Math.round(s.x * 100)}`;
+    lastHopSig = ''; // a teleport (piton / rope / axe save) followed by the same hop as before must still be sent
   }
   // after each sim substep: every new hop arc (walk, vault, hook, slide cell, gust push) → one compact packet;
   // teleports (rope, piton, touch-revive, camp shortcut) → a zero-length placement hop
@@ -460,6 +465,7 @@ async function boot() {
   function togetherEvents(events) {
     for (const e of events) {
       if (e.type === 'touch_revive') {
+        if (liveUp()) sendPlacement(false); // announce where I came back, even if I landed on a ladder (riding)
         audio.touchRevive();
         const who = LIVE_NAMES[save.rival()];
         hud.toast(`✨ ${who} ${partnerFem() ? 'подхватила' : 'подхватил'} тебя!`, 'держитесь рядом — дальше вместе', 2400);
@@ -616,6 +622,8 @@ async function boot() {
       summitFound: () => save.get().summitFound || [], makePartner,
       oldSummitFlags: () => { const ts = save.get().summitPostcardAt; return ts ? `Твои флаги · ${fmtDate(ts)}` : null; } });
     else { view.reset(); view.setWorld(world, sim); }
+    if (!viewWarmed) { viewWarmed = true; view.warmup?.(renderer, camera); } // compile shader programs before the first frame
+    lastEvictLane = 0;
     bot = AUTOPLAY ? createBot(world, sim, AUTOPLAY === '1' ? 'average' : AUTOPLAY) : null;
     hud.setRun(sim.state, world);
     game.runs++; snapCam = true; runCounted = false; eggRun = new Set();
@@ -1154,6 +1162,24 @@ async function boot() {
       return at;
     }
     window.__tropaQA = {
+      // accumulated over every frame since resetPerf(): per-frame averages + worst frame + live memory counts
+      perf: () => {
+        const n = Math.max(1, qaPf.n), vp = view?.perfQA || { builds: 0, buildMs: 0, buildMax: 0 };
+        return {
+          n: qaPf.n, updMs: qaPf.upd / n, viewMs: qaPf.view / n, renderMs: qaPf.render / n, worstMs: qaPf.worst,
+          calls: qaPf.calls / n, trisK: qaPf.tris / n / 1000,
+          builds: vp.builds, avgBuildMs: vp.buildMs / Math.max(1, vp.builds), maxBuildMs: vp.buildMax,
+          geos: renderer.info.memory.geometries, progs: renderer.info.programs?.length ?? 0,
+          laneViews: view?.laneViews?.size ?? 0, worldCache: world?.cacheSize?.() ?? null,
+          heapMB: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
+        };
+      },
+      resetPerf: () => {
+        Object.assign(qaPf, { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 });
+        if (view?.perfQA) Object.assign(view.perfQA, { builds: 0, buildMs: 0, buildMax: 0 });
+        return true;
+      },
+      viewStats: () => view?.stats?.() ?? null,
       spots: Object.fromEntries(Object.entries(SPOTS).map(([k, v]) => [k, v[0]])),
       state: () => {
         const s = sim.state;
@@ -1513,6 +1539,18 @@ async function boot() {
     const steps = gdt > MAX_SUBSTEP ? Math.ceil(gdt / MAX_SUBSTEP) : 1;
     const subDt = gdt / steps;
     for (let i = 0; i < steps; i++) update(subDt);
+    // keep the world lane cache flat on long K2 climbs: drop lanes far below every 16 lanes climbed
+    if (world?.mountain === 'k2' && world.evictBefore && sim?.state) {
+      const ln = sim.state.lane;
+      if (ln < lastEvictLane) lastEvictLane = ln;
+      else if (ln - lastEvictLane >= 16) {
+        lastEvictLane = ln;
+        // keep a band around a placed «Вместе» partner cached so rendering them never regenerates lanes
+        const pl = togetherActive() && partnerNow?.connected && partnerNow?.placed ? partnerNow.laneInt : null;
+        if (pl != null) world.keepRange?.(pl - 6, pl + 6); else world.keepRange?.(null, null);
+        world.evictBefore(ln - 36);
+      }
+    }
     const p1 = performance.now();
     if (wardrobe.isOpen) { wardrobe.frame(dt); audio.resumeFromDeath('menu'); return; }
     // Results and Stats cover the trail with their own opaque full-bleed 3D stage: skip trail/HUD/sky updates & rendering underneath
@@ -1558,6 +1596,10 @@ async function boot() {
       hud.setPlayerPos(projV.x * 0.5 + 0.5, 0.5 - projV.y * 0.5);
       hud.setActionPrompt(menu ? null : projectActionPrompt());
       renderer.render(scene, camera);
+    }
+    if (QA_PERF) {
+      const p3 = performance.now(); qaPf.upd += p1 - p0; qaPf.view += p2 - p1; qaPf.render += p3 - p2; qaPf.n++; qaPf.worst = Math.max(qaPf.worst, p3 - p0);
+      if (!covered) { qaPf.calls += renderer.info.render.calls; qaPf.tris += renderer.info.render.triangles; }
     }
     if (PERF) {
       const p3 = performance.now(); pf.upd += p1 - p0; pf.view += p2 - p1; pf.render += p3 - p2; pf.n++; pf.worst = Math.max(pf.worst, p3 - p0); pf.calls += renderer.info.render.calls; pf.tris += renderer.info.render.triangles;

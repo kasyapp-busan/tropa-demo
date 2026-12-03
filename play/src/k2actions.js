@@ -303,19 +303,28 @@ function crateKindAt(lane, x) {
   return obs === 'ice_crate' ? 'cache' : 'supply';
 }
 
+function checkCrate(world, state, cl, cx) {
+  if (Math.abs(cx) > COLS || isCrateBroken(state, cl, cx)) return null;
+  const lane = world.getLane(cl);
+  return hasCrateAt(lane, cx) ? { lane: cl, x: cx, kind: crateKindAt(lane, cx) } : null;
+}
+
 function findAdjacentCrate(world, state, curLane, curX) {
   const [dl, dx] = DIR_DELTA[state.facing] || DIR_DELTA.up;
-  const candidates = [[curLane + dl, curX + dx]];
-  if (dl !== 1 || dx !== 0) candidates.push([curLane + 1, curX]);
+  let hit = checkCrate(world, state, curLane + dl, curX + dx);
+  if (hit) return hit;
+  if (dl !== 1 || dx !== 0) {
+    hit = checkCrate(world, state, curLane + 1, curX);
+    if (hit) return hit;
+  }
   // Also check immediate left/right tiles so off-line Frozen Cache dares beside the player are easy to smash
-  if (dl !== 0 || dx !== -1) candidates.push([curLane, curX - 1]);
-  if (dl !== 0 || dx !== 1) candidates.push([curLane, curX + 1]);
-
-  for (const [cl, cx] of candidates) {
-    if (Math.abs(cx) > COLS) continue;
-    if (isCrateBroken(state, cl, cx)) continue;
-    const lane = world.getLane(cl);
-    if (hasCrateAt(lane, cx)) return { lane: cl, x: cx, kind: crateKindAt(lane, cx) };
+  if (dl !== 0 || dx !== -1) {
+    hit = checkCrate(world, state, curLane, curX - 1);
+    if (hit) return hit;
+  }
+  if (dl !== 0 || dx !== 1) {
+    hit = checkCrate(world, state, curLane, curX + 1);
+    if (hit) return hit;
   }
   return null;
 }
@@ -339,7 +348,7 @@ function needsStabilize(lane, state, curLane, curX, t, mods) {
 // Resolve the single active contextual [E / Shift] action for K2.
 // Priority: Welcome Gate (0..26 pure WASD before axeSeen) -> Active Stabilize vs straight-ahead Supply Crate
 // -> Off-path/Side Crate -> Upcoming Platform Hook -> Pick-Vault -> Fallback Anchor.
-export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT = null) {
+export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT = null, precomputedMods = null) {
   if (!world || !state || !state.alive || world.mountain !== 'k2' || state.pendingCamp || state.reviveSpirit?.active) {
     return { ...EMPTY_ACTION };
   }
@@ -347,8 +356,8 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
   const curLane = state.lane;
   const curX = Math.round(state.x);
   const curLaneObj = world.getLane(curLane);
-  const mods = deriveModifiers(state);
-  const timeFor = typeof laneT === 'function' ? laneT : () => t;
+  const mods = precomputedMods || deriveModifiers(state);
+  const hasLaneT = typeof laneT === 'function';
   const welcomeGate = curLane < K2_PRACTICE_LANES.crateLead && !state.axeSeen;
 
   // Evaluate live Stabilize need BEFORE adjacent crates so off-path caches/side crates never steal E/Shift
@@ -378,7 +387,7 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
   const midLane = curLane + 1;
   const midLaneObj = world.getLane(midLane);
   if (!welcomeGate && midLaneObj && isPlatformLane(midLaneObj.type)) {
-    const hook = findHookPlatform(midLaneObj, state.x, timeFor(midLane), HOOK_REACH_TOL);
+    const hook = findHookPlatform(midLaneObj, state.x, hasLaneT ? laneT(midLane) : t, HOOK_REACH_TOL);
     if (hook) {
       return makePrompt('hook', midLane, hook.targetX, state);
     }
@@ -386,14 +395,11 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
 
   // 3b. Pick-Vault (2-lane leap over 1 blocking obstacle, fragile tile, or hazard row).
   // Suppresses vault on wind lanes between gusts so bracing slightly early never misfires a vault forward.
-  const curWindBetweenGusts = curLaneObj?.type === 'wind'
-    && !mods.blocksWind
-    && !mods.windSail
-    && !(state.crampons > 0)
-    && (() => {
-      const w = windState(curLaneObj, t);
-      return !w.warning && !w.blowing;
-    })();
+  let curWindBetweenGusts = false;
+  if (curLaneObj?.type === 'wind' && !mods.blocksWind && !mods.windSail && !(state.crampons > 0)) {
+    const w = windState(curLaneObj, t);
+    curWindBetweenGusts = !w.warning && !w.blowing;
+  }
   const maxTop = world.summitTop ?? (world.summitLane ?? K2_SUMMIT_LANE) + 6;
   const vaultTarget = curLane + 2;
   const midTileFragile = midLaneObj?.fragile?.has?.(curX)
@@ -414,7 +420,7 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
     if (!scan.clamped && scan.landLane === vaultTarget) {
       const destObj = world.getLane(vaultTarget);
       const blocked = isObstacleBlocking(destObj, vaultTarget, curX, state) || state.collapsed?.has?.(`${vaultTarget},${curX}`);
-      const platOk = !destObj || !isPlatformLane(destObj.type) || !!findHookPlatform(destObj, curX, timeFor(vaultTarget), 0.42);
+      const platOk = !destObj || !isPlatformLane(destObj.type) || !!findHookPlatform(destObj, curX, hasLaneT ? laneT(vaultTarget) : t, 0.42);
       if (!blocked && platOk) {
         return makePrompt('vault', vaultTarget, curX, state);
       }

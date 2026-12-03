@@ -3,7 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { COLS, DECO, WRAP, moverX, seracState, windState, chuteState, isPlatformLane, isDeadlyType, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving, SUMMIT_TOP, SUMMIT_POIS } from './world.js';
 import { HOP_TIME, CRUMBLE_TIME } from './sim.js';
 import { makePropMesh, getPropGeometry, FACES_PLUS_X, propMaterial } from './props.js';
-import { createBatch, placeMatrix } from './batch.js';
+import { createBatch, placeMatrix, batchStats } from './batch.js';
 import { altitudeAt, BIOMES, BASE_ALT, M_PER_LANE } from './world.js';
 import { PALETTE } from './palette.js';
 import { KASYM_BEST_LANE } from './personal.js';
@@ -16,6 +16,9 @@ import { compositeOutfit, buildVoxelGeometry } from './voxel.js';
 import { hopArcY } from './live.js';
 
 const DEFAULT_AHEAD = 10, BEHIND = 7;
+const NEAR_AHEAD = 7, NEAR_BEHIND = 3, FAR_BUILDS_PER_FRAME = 2;
+const GHOST_KEYS = ['pb', 'rival'];
+const LIGHT_GROUNDS = new Set(['snow', 'ice', 'blueice', 'glass']);
 
 // Ground colour sets: [top colours…] (per-cell variation), side tint
 const GROUNDS = {
@@ -138,25 +141,53 @@ function chuteRingGeo() {
   b.addBox(-0.43, 0.005,  0.36, 0.86, 0.02, 0.08, '#FFFFFF', false);
   b.addBox(-0.44, 0.005, -0.43, 0.08, 0.02, 0.86, '#FFFFFF', false);
   b.addBox( 0.36, 0.005, -0.43, 0.08, 0.02, 0.86, '#FFFFFF', false);
-  _chuteRingGeo = b.build().geometry;
+  _chuteRingGeo = b.build({ keepArrays: true }).geometry; // shared by every chute lane
   _chuteRingGeo.deleteAttribute('color');
   _chuteRingGeo.userData.shared = true;
   return _chuteRingGeo;
 }
 
+// Sign cloth textures are ref-counted and kept in a small idle LRU, so rebuilding a lane (restart, camp start,
+// window slide) never re-rasterises and re-uploads the same canvas texture.
+const _signCache = new Map(); // key → { mat, w, refs }
+const SIGN_IDLE_MAX = 16;
+function acquireSign(text, big) {
+  const key = `${big ? 1 : 0}|${text}`;
+  let e = _signCache.get(key);
+  if (!e) {
+    const baseW = Math.max(big ? 512 : 340, Math.min(640, text.length * 19 + 54));
+    const cv = document.createElement('canvas'); cv.width = baseW * 2; cv.height = 128;
+    const cx = cv.getContext('2d'); cx.scale(2, 2); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.94)'; cx.beginPath(); cx.roundRect(2, 6, baseW - 4, 52, 14); cx.fill();
+    cx.fillStyle = big ? '#FFFBF5' : '#182744'; cx.font = `700 ${big ? 28 : 25}px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, baseW / 2, 33);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    e = { mat: new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false }), w: (cv.width / cv.height) * 0.4, refs: 0 };
+  } else _signCache.delete(key); // re-insert below = most recently used
+  _signCache.set(key, e);
+  e.refs++;
+  return { key, e };
+}
+function releaseSign(key) {
+  const e = _signCache.get(key);
+  if (!e) return;
+  e.refs = Math.max(0, e.refs - 1);
+  let idle = 0;
+  for (const v of _signCache.values()) if (v.refs === 0) idle++;
+  if (idle <= SIGN_IDLE_MAX) return;
+  for (const [k, v] of _signCache) { // oldest idle first
+    if (v.refs !== 0) continue;
+    v.mat.map?.dispose(); v.mat.dispose(); _signCache.delete(k);
+    if (--idle <= SIGN_IDLE_MAX) break;
+  }
+}
 function signPost(text, x, color = '#F4F1EA', big = false) {
   const grp = new THREE.Group();
   const pole = new THREE.Mesh(sgeo(0.05, 1.3, 0.05), smat('#8C6A4A')); pole.position.y = 0.65;
   const cloth = new THREE.Mesh(sgeo(0.42, 0.26, 0.03), smat(color)); cloth.position.set(0.23, 1.12, 0);
   grp.add(pole, cloth);
-  const baseW = Math.max(big ? 512 : 340, Math.min(640, text.length * 19 + 54));
   if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
-    const cv = document.createElement('canvas'); cv.width = baseW * 2; cv.height = 128;
-    const cx = cv.getContext('2d'); cx.scale(2, 2); cx.fillStyle = big ? 'rgba(122,35,56,0.95)' : 'rgba(250,246,240,0.94)'; cx.beginPath(); cx.roundRect(2, 6, baseW - 4, 52, 14); cx.fill();
-    cx.fillStyle = big ? '#FFFBF5' : '#182744'; cx.font = `700 ${big ? 28 : 25}px -apple-system, Segoe UI, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, baseW / 2, 33);
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false })); sp.userData.ownTex = true;
-    const w = (cv.width / cv.height) * 0.4; sp.scale.set(w, 0.4, 1); sp.position.set(0.25, 1.7, 0); grp.add(sp);
+    const { key, e } = acquireSign(text, big);
+    const sp = new THREE.Sprite(e.mat); sp.userData.signKey = key;
+    sp.scale.set(e.w, 0.4, 1); sp.position.set(0.25, 1.7, 0); grp.add(sp);
   }
   grp.position.set(x, 0, 0);
   return grp;
@@ -300,6 +331,39 @@ export function createView(scene, world, sim, opts = {}) {
   const plainMat = new THREE.MeshLambertMaterial({ vertexColors: false });
   const c = new THREE.Color();
   const m4 = new THREE.Matrix4();
+  chuteRingGeo(); // build the shared ring now, never mid-lane (batches share scratch buffers)
+  // ---------- per-lane pools: walking 1,200 lanes creates no new materials or instanced buffers ----------
+  const matPools = new Map(), instPools = new Map();
+  const POOL_MAX = 48;
+  function takeMat(kind, make, reset) {
+    const p = matPools.get(kind);
+    const m = p && p.length ? p.pop() : make();
+    m.userData.poolKind = kind;
+    reset(m);
+    return m;
+  }
+  function giveMat(m) {
+    if (!m) return;
+    const k = m.userData.poolKind;
+    let p = k ? matPools.get(k) : null;
+    if (k && !p) matPools.set(k, p = []);
+    if (p && p.length < POOL_MAX) p.push(m); else m.dispose();
+  }
+  // InstancedMesh with its own instance buffers (+ optional own material) reused across lanes
+  function takeInst(kind, geo, makeMat, count, resetMat = null) {
+    const p = instPools.get(kind);
+    let m = p && p.length ? p.pop() : null;
+    if (!m) { m = new THREE.InstancedMesh(geo, makeMat(), count); m.userData.poolKind = kind; }
+    else { m.count = count; m.visible = true; m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.set(1, 1, 1); m.boundingSphere = null; m.boundingBox = null; }
+    if (resetMat) resetMat(m.material);
+    return m;
+  }
+  function giveInst(m) {
+    let p = instPools.get(m.userData.poolKind);
+    if (!p) instPools.set(m.userData.poolKind, p = []);
+    if (p.length < POOL_MAX) p.push(m);
+    else { m.dispose(); if (m.material !== blockMat) m.material.dispose(); }
+  }
 
   // ---------- instanced mover pools (1 draw call per active mover kind, instead of 1 per mover) ----------
   const moverPools = new Map(); // kind -> { mesh, cap, count, geo }
@@ -679,10 +743,12 @@ export function createView(scene, world, sim, opts = {}) {
 
   // ---------- lane construction ----------
   const perf = { builds: 0, buildMs: 0, buildMax: 0 };
+  const perfQA = { builds: 0, buildMs: 0, buildMax: 0 }; // separate counters for __tropaQA.perf() (?perf=1 resets `perf`)
   function buildLane(n) {
     const t0 = performance.now();
     const res = buildLaneInner(n);
     const dtb = performance.now() - t0; perf.builds++; perf.buildMs += dtb; perf.buildMax = Math.max(perf.buildMax, dtb);
+    perfQA.builds++; perfQA.buildMs += dtb; perfQA.buildMax = Math.max(perfQA.buildMax, dtb);
     return res;
   }
   function buildLaneInner(n) {
@@ -695,7 +761,7 @@ export function createView(scene, world, sim, opts = {}) {
     const gMap = calm ? CALM_GROUNDS : GROUNDS;
     const pal = gMap[lane.type === 'camp' && !lane.summitZone ? 'camp' : lane.ground] || gMap.snow;
     const cols = SPAN * 2 + 1;
-    const blocks = new THREE.InstancedMesh(blockGeo, blockMat, cols);
+    const blocks = takeInst(`blocks:${cols}`, blockGeo, () => blockMat, cols);
     blocks.receiveShadow = true;
     let i = 0;
     for (let x = -SPAN; x <= SPAN; x++) {
@@ -747,6 +813,7 @@ export function createView(scene, world, sim, opts = {}) {
         const cr2 = new THREE.Mesh(sgeo(0.55, 0.015, 0.045), smat('#4C76A8')); cr2.position.set(0.1, 0.008, 0.16); cr2.rotation.y = -0.5; fg.add(cr2);
         const rim = new THREE.Mesh(sgeo(0.94, 0.04, 0.06), smat('#FFFFFF')); rim.position.set(0, -0.01, 0.44); fg.add(rim);
         fg.userData.cracks = [cr1, cr2];
+        fg.userData.key = `${n},${fxCol}`; fg.userData.tileKey = `${n}:${fxCol}`;
         if (sim.state.clearedShelves?.has(n) || sim.state.clearedTiles?.has(`${n}:${fxCol}`)) { cr1.visible = cr2.visible = false; }
         fg.position.set(fxCol, 0, 0);
         if (sim.state.collapsed?.has(`${n},${fxCol}`)) fg.visible = false;
@@ -759,11 +826,11 @@ export function createView(scene, world, sim, opts = {}) {
     if (lane.type === 'chute' && lane.chutes) {
       view.extras.chutes = [];
       for (const ch of lane.chutes) {
-        const ringMat = new THREE.MeshBasicMaterial({ color: '#E87A4A', transparent: true, opacity: 0.36 });
+        const ringMat = takeMat('chuteRing', () => new THREE.MeshBasicMaterial({ transparent: true }), (m) => { m.color.set('#E87A4A'); m.opacity = 0.36; });
         const ring = new THREE.Mesh(chuteRingGeo(), ringMat);
         ring.position.set(ch.col, 0, 0);
         g.add(ring);
-        const shMat = new THREE.MeshBasicMaterial({ color: '#182744', transparent: true, opacity: 0 });
+        const shMat = takeMat('chuteShadow', () => new THREE.MeshBasicMaterial({ transparent: true }), (m) => { m.color.set('#182744'); m.opacity = 0; });
         const shadow = new THREE.Mesh(sgeo(0.75, 0.015, 0.75), shMat);
         shadow.position.set(ch.col, 0.01, 0);
         shadow.visible = false;
@@ -794,7 +861,7 @@ export function createView(scene, world, sim, opts = {}) {
       rope.position.set(0, 0.07, -0.32); g.add(rope);
     }
     if (lane.type === 'serac') {
-      const flagMat = new THREE.MeshLambertMaterial({ color: '#F4F1EA' }); view.extras.flagMat = flagMat;
+      const flagMat = takeMat('seracFlag', () => new THREE.MeshLambertMaterial(), (m) => m.color.set('#F4F1EA')); view.extras.flagMat = flagMat;
       const mk = (x) => { const pole = new THREE.Group(); const p = new THREE.Mesh(sgeo(0.06, 1.1, 0.06), smat('#F4F1EA')); p.position.y = 0.55; const f = new THREE.Mesh(sgeo(0.32, 0.2, 0.03), flagMat); f.position.set(0.17 * Math.sign(-x), 0.98, 0); pole.add(p, f); pole.position.set(x, 0, -0.38); g.add(pole); return f; };
       view.extras.flags = [mk(-COLS - 0.75), mk(COLS + 0.75)];
       const avalanche = new THREE.Group();
@@ -803,8 +870,8 @@ export function createView(scene, world, sim, opts = {}) {
       avalanche.visible = false; g.add(avalanche); view.extras.avalanche = avalanche;
     }
     if (lane.type === 'wind') {
-      const streakMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.22 }); view.extras.streakMat = streakMat;
-      const streakMesh = new THREE.InstancedMesh(sgeo(0.55, 0.032, 0.032), streakMat, 14);
+      const streakMesh = takeInst('windStreak', sgeo(0.55, 0.032, 0.032), () => new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true }), 14, (m) => { m.opacity = 0.22; });
+      view.extras.streakMat = streakMesh.material;
       streakMesh.frustumCulled = false;
       const streakPos = new Float32Array(14 * 3);
       const a = streakMesh.instanceMatrix.array;
@@ -831,8 +898,8 @@ export function createView(scene, world, sim, opts = {}) {
     }
     // Gust-drift subtle wind-streak cue on snowballs / stream floe lanes carrying lane.gustDrift
     if (lane.gustDrift && lane.type !== 'wind') {
-      const gMat = new THREE.MeshBasicMaterial({ color: '#E8F7FF', transparent: true, opacity: 0 });
-      const gMesh = new THREE.InstancedMesh(sgeo(0.48, 0.026, 0.026), gMat, 8);
+      const gMesh = takeInst('gustStreak', sgeo(0.48, 0.026, 0.026), () => new THREE.MeshBasicMaterial({ color: '#E8F7FF', transparent: true }), 8, (m) => { m.opacity = 0; });
+      const gMat = gMesh.material;
       gMesh.frustumCulled = false;
       const gPos = new Float32Array(8 * 3);
       const ga = gMesh.instanceMatrix.array;
@@ -918,9 +985,9 @@ export function createView(scene, world, sim, opts = {}) {
       view.extras.starlight = new Map();
       for (const sxCol of lane.starlight) {
         const sg = new THREE.Group();
-        const padMat = new THREE.MeshBasicMaterial({ color: '#FFE8A0', transparent: true, opacity: 0.72 });
+        const padMat = takeMat('starPad', () => new THREE.MeshBasicMaterial({ color: '#FFE8A0', transparent: true }), (m) => { m.opacity = 0.72; });
         const pad = new THREE.Mesh(sgeo(0.76, 0.04, 0.76), padMat); pad.position.y = 0.02;
-        const beamMat = new THREE.MeshBasicMaterial({ color: '#AEE8FF', transparent: true, opacity: 0.22, depthWrite: false });
+        const beamMat = takeMat('starBeam', () => new THREE.MeshBasicMaterial({ color: '#AEE8FF', transparent: true, depthWrite: false }), (m) => { m.opacity = 0.22; });
         const beam = new THREE.Mesh(sgeo(0.46, 1.4, 0.46), beamMat); beam.position.y = 0.72;
         const glow = new THREE.Sprite(glowMatFn()); glow.scale.set(1.2, 1.2, 1); glow.position.y = 0.25;
         sg.add(pad, beam, glow);
@@ -1153,13 +1220,23 @@ export function createView(scene, world, sim, opts = {}) {
     return view;
   }
 
+  const _pooledOut = [];
   function disposeLane(view) {
     root.remove(view.group);
-    view.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh && o.geometry && o.geometry !== blockGeo && !o.userData.shared && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isSprite && o.material.map && o.userData.ownTex) { o.material.map.dispose(); o.material.dispose(); } });
-    view.extras.flagMat?.dispose(); view.extras.streakMat?.dispose();
-    view.extras.gustStreaks?.mat?.dispose();
-    if (view.extras.chutes) for (const c of view.extras.chutes) { c.ringMat.dispose(); c.shMat.dispose(); }
-    if (view.extras.starlight) for (const st of view.extras.starlight.values()) { st.padMat.dispose(); st.beamMat.dispose(); }
+    _pooledOut.length = 0;
+    view.group.traverse((o) => {
+      if (o.isInstancedMesh) { if (o.userData.poolKind) _pooledOut.push(o); else o.dispose(); }
+      else if (o.isMesh && o.geometry && o.geometry !== blockGeo && !o.userData.shared && !o.geometry.userData.shared) o.geometry.dispose();
+      if (o.isSprite) {
+        if (o.userData.signKey) releaseSign(o.userData.signKey);
+        else if (o.material.map && o.userData.ownTex) { o.material.map.dispose(); o.material.dispose(); }
+      }
+    });
+    for (const m of _pooledOut) { m.removeFromParent(); giveInst(m); }
+    _pooledOut.length = 0;
+    giveMat(view.extras.flagMat);
+    if (view.extras.chutes) for (const c of view.extras.chutes) { giveMat(c.ringMat); giveMat(c.shMat); }
+    if (view.extras.starlight) for (const st of view.extras.starlight.values()) { giveMat(st.padMat); giveMat(st.beamMat); }
     laneViews.delete(view.n);
   }
 
@@ -1594,8 +1671,8 @@ export function createView(scene, world, sim, opts = {}) {
       if (hasDoc && p.name && p.name !== P.labelName) {
         if (P.label) { P.grp.remove(P.label); P.label.material.map?.dispose(); P.label.material.dispose(); }
         P.labelName = p.name;
-        P.label = labelSprite(`♥ ${p.name}`, { bg: 'rgba(122,42,62,0.55)', h: 0.26 });
-        P.label.position.y = 1.58; P.grp.add(P.label);
+        P.label = labelSprite(`♥ ${p.name}`, { bg: 'rgba(122,42,62,0.55)', h: 0.35 }); // ~1.35× for crisp 1440×900 legibility
+        P.label.position.y = 1.62; P.grp.add(P.label);
       }
       // face the way they hopped
       if (P.lastX != null) {
@@ -1621,7 +1698,7 @@ export function createView(scene, world, sim, opts = {}) {
       P.scarf.rotation.y = Math.sin(t * 3.3) * 0.35; P.scarf.rotation.x = Math.sin(t * 2.1) * 0.12;
       if (P.label) P.label.material.opacity = 0.9 * Math.max(0.4, P.fade);
       // footprints on each landed discrete hop (never on ladders/floes)
-      if (u >= 1 && p.hopSeq && p.hopSeq !== P.lastPrintSeq) {
+      if (near && u >= 1 && p.hopSeq && p.hopSeq !== P.lastPrintSeq) { // far-behind partners never touch world.getLane
         P.lastPrintSeq = p.hopSeq;
         const ln = world.getLane(Math.round(lane));
         if (ln && !isPlatformLane(ln.type)) dropPartnerPrint(px, Math.round(lane));
@@ -1938,15 +2015,26 @@ export function createView(scene, world, sim, opts = {}) {
   function setSky(key) { if (key === skyKey) return; skyKey = key; opts.onSky?.(key); }
 
   // ---------- per-frame update ----------
+  const _shake = { x: 0, z: 0 }, _upd = { laneF: 0, x: 0, shake: _shake };
   function update(dt, t) {
     const s = sim.state;
     const k = s.hop >= 0 ? Math.min(1, s.hop) : 1;
     const laneF = s.hop >= 0 ? s.fromLane + (s.toLane - s.fromLane) * k : s.lane;
 
     // stream lanes in/out of range
+    // Sliding window (≤ BEHIND + AHEAD + 2 lanes, i.e. ≤ 24 on 1440×900): evict first, then build.
+    // Rows near the climber are built at once; far rows ahead/behind (inside the fog) are capped per frame
+    // so a restart, camp start or resize never builds a whole window of lanes in one frame.
     const center = Math.round(laneF);
-    for (let n = center - BEHIND; n <= center + AHEAD; n++) if (!laneViews.has(n)) buildLane(n);
-    for (const v of laneViews.values()) if (v.n < center - BEHIND - 1 || v.n > center + AHEAD + 1) disposeLane(v);
+    for (const v of laneViews.values()) if (v.n < center - BEHIND - 1 || v.n > center + AHEAD) disposeLane(v);
+    // an empty window (new run / reset / QA jump) is filled at once so the first frame shows the full horizon
+    let farBudget = laneViews.size === 0 ? Infinity : FAR_BUILDS_PER_FRAME;
+    for (let d = 0, dMax = 2 * Math.max(AHEAD, BEHIND); d <= dMax; d++) { // nearest first: center, +1, −1, +2, −2 …
+      const n = d === 0 ? center : (d & 1) ? center + ((d + 1) >> 1) : center - (d >> 1);
+      if (n < center - BEHIND || n > center + AHEAD || laneViews.has(n)) continue;
+      if (n >= center - NEAR_BEHIND && n <= center + NEAR_AHEAD) buildLane(n);
+      else if (farBudget-- > 0) buildLane(n);
+    }
 
     // movers + lane extras
     for (const pool of moverPools.values()) pool.count = 0;
@@ -2005,10 +2093,10 @@ export function createView(scene, world, sim, opts = {}) {
       if (v.extras.fragile) {
         const laneCleared = !!sim.state.clearedShelves?.has(v.n);
         for (const [col, fg] of v.extras.fragile) {
-          const k = `${v.n},${col}`;
+          const k = fg.userData.key; // `${n},${col}` cached at build (no per-frame string keys)
           if (sim.state.collapsed?.has(k)) { fg.visible = false; continue; }
           fg.visible = true;
-          const tileCleared = laneCleared || !!sim.state.clearedTiles?.has(`${v.n}:${col}`);
+          const tileCleared = laneCleared || !!sim.state.clearedTiles?.has(fg.userData.tileKey);
           if (fg.userData.cracks) for (const cm of fg.userData.cracks) cm.visible = !tileCleared;
           if (tileCleared) { fg.position.x = col; fg.position.y = 0; continue; }
           const el = sim.state.crumble?.get(k);
@@ -2379,17 +2467,21 @@ export function createView(scene, world, sim, opts = {}) {
     if (s.guide && s.alive) {
       const g = s.guide;
       const side = s.x > 0 ? -1 : 1, ln = world.getLane(g.lane), px = Math.round(s.x);
-      const col = [side, -side, 2 * side, -2 * side].map((d) => px + d).find((c) => Math.abs(c) <= COLS && !ln?.obstacles?.has(c)) ?? px + side;
+      let col = px + side;
+      for (let gi = 0; gi < 4; gi++) {
+        const c2 = px + (gi === 0 ? side : gi === 1 ? -side : gi === 2 ? 2 * side : -2 * side);
+        if (Math.abs(c2) <= COLS && !ln?.obstacles?.has(c2)) { col = c2; break; }
+      }
       const wantX = col; // a free tile beside you on the row he holds
       guideX = guideX == null ? wantX : guideX + (wantX - guideX) * Math.min(1, dt * 8);
       guideL = guideL == null ? g.lane : guideL + (g.lane - guideL) * Math.min(1, dt * 10);
       guideGrp.visible = true;
       guideGrp.position.set(guideX, Math.abs(Math.sin(t * 9)) * 0.08, -guideL);
       holdMat.opacity += (0.22 - holdMat.opacity) * Math.min(1, dt * 6);
-      holdRows.forEach((m, i) => { m.visible = true; m.position.set(0, 0.03, -(g.lane - i)); });
+      for (let i = 0; i < holdRows.length; i++) { holdRows[i].visible = true; holdRows[i].position.set(0, 0.03, -(g.lane - i)); }
     } else {
       guideGrp.visible = false; guideX = guideL = null;
-      holdMat.opacity = 0; holdRows.forEach((m) => { m.visible = false; });
+      holdMat.opacity = 0; for (let i = 0; i < holdRows.length; i++) holdRows[i].visible = false;
     }
 
     // snow & birds (calm ambient snow by default; full 520 flakes only during real storms or avalanches)
@@ -2427,7 +2519,7 @@ export function createView(scene, world, sim, opts = {}) {
     // Racing Ghost Climbers (PB + live synced partner ghost)
     syncRivalGhostMeta();
     const gData = opts.getGhosts?.(t, laneF);
-    for (const key of ['pb', 'rival']) {
+    for (const key of GHOST_KEYS) {
       const gm = ghosts[key], gd = gData?.[key];
       if (gd && Math.abs(gd.lane - laneF) <= AHEAD + 3) {
         gm.visible = true;
@@ -2438,7 +2530,7 @@ export function createView(scene, world, sim, opts = {}) {
     // sky + night headlamp (active at night AND throughout After Dark / Aurora themes!)
     const lane = world.getLane(Math.max(0, Math.round(laneF)));
     // Adaptive foot-ring contrast: cool slate on bright snow/ice, warm cream on dark rock or night
-    const lightGround = ['snow', 'ice', 'blueice', 'glass'].includes(lane.ground);
+    const lightGround = LIGHT_GROUNDS.has(lane.ground);
     const theme = opts.getTheme?.() || 'alpine';
     const darkTheme = theme === 'after_dark' || theme === 'aurora';
     const darkScene = lane.sky === 'night' || darkTheme;
@@ -2491,9 +2583,62 @@ export function createView(scene, world, sim, opts = {}) {
     updatePartner(dt, t, laneF);
 
     // camera shake offset (returned to caller)
-    const off = shakeAmt > 0.001 ? { x: (Math.random() - 0.5) * shakeAmt, z: (Math.random() - 0.5) * shakeAmt } : { x: 0, z: 0 };
+    // reused result object (read immediately by main.js each frame): zero per-frame allocations
+    if (shakeAmt > 0.001) { _shake.x = (Math.random() - 0.5) * shakeAmt; _shake.z = (Math.random() - 0.5) * shakeAmt; } else { _shake.x = 0; _shake.z = 0; }
     shakeAmt *= Math.pow(0.002, dt);
-    return { laneF, x: s.x, shake: off };
+    _upd.laneF = laneF; _upd.x = s.x;
+    return _upd;
+  }
+
+  // ---------- shader warm-up: compile every program the climb can need before the first frame ----------
+  // Hidden pooled objects (rings, auras, avalanche, mover pools, guide, flare…) and per-lane variants
+  // (instanced streaks, coloured instances, sprites, transparent basics) would otherwise compile mid-climb
+  // the first time they appear — a 100+ ms hitch on software GL. Visibility is restored right after.
+  let warmed = 0;
+  function warmup(renderer, camera) {
+    if (!renderer?.compile || !camera) return 0;
+    const tmp = new THREE.Group();
+    const own = [];
+    const basic = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5 }); own.push(basic);
+    const basicDbl = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false }); own.push(basicDbl);
+    const add = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }); own.push(add);
+    const lam = new THREE.MeshLambertMaterial({ color: '#FFFFFF' }); own.push(lam);
+    const lamT = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, emissive: new THREE.Color('#202020') }); own.push(lamT);
+    const box = sgeo(0.2, 0.2, 0.2);
+    tmp.add(new THREE.Mesh(box, basic), new THREE.Mesh(box, basicDbl), new THREE.Mesh(box, add), new THREE.Mesh(box, lam));
+    const instB = new THREE.InstancedMesh(box, basic, 1); tmp.add(instB);
+    const instC = new THREE.InstancedMesh(box, add, 1); instC.setColorAt(0, c.set('#FFFFFF')); tmp.add(instC);
+    const instL = new THREE.InstancedMesh(box, lam, 1); instL.setColorAt(0, c.set('#FFFFFF')); tmp.add(instL);
+    const rock = getPropGeometry('rock_chunk');
+    if (rock) tmp.add(new THREE.Mesh(rock.geometry, propMaterial), new THREE.Mesh(rock.geometry, lamT));
+    if (hasDoc) tmp.add(new THREE.Sprite(glowMatFn()), new THREE.Sprite(warmGlowMatFn()));
+    tmp.position.set(player.root.position.x, -50, player.root.position.z);
+    root.add(tmp);
+    const hidden = [];
+    root.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    // Synchronous compile on purpose: compileAsync keeps polling every compiled material's program on a timer,
+    // so disposing the temporary sample materials below would crash that poll ('reading isReady').
+    try { renderer.compile(scene, camera); } catch { /* never block boot on warm-up */ }
+    for (const o of hidden) o.visible = false;
+    root.remove(tmp);
+    instB.dispose(); instC.dispose(); instL.dispose();
+    for (const m of own) m.dispose();
+    warmed++;
+    return renderer.info?.programs?.length ?? 0;
+  }
+  function stats() {
+    let partnerPrints = 0, poolMats = 0, poolInst = 0, signTex = 0, signIdle = 0;
+    if (pfx) for (const pr of pfx.prints) if (pr.alive) partnerPrints++;
+    for (const p of matPools.values()) poolMats += p.length;
+    for (const p of instPools.values()) poolInst += p.length;
+    for (const e of _signCache.values()) { signTex++; if (!e.refs) signIdle++; }
+    return {
+      laneViews: laneViews.size, window: BEHIND + AHEAD + 2, fxPool: fxPool.length, activeFx: fx.length, fxMats: Object.keys(fxMats).length,
+      partnerPrints, partnerPrintPool: pfx ? PF_N : 0, snowPrints: prints.length, waveRings: waveRings.length,
+      pooledMats: poolMats, pooledInstanced: poolInst, signTextures: signTex, signIdle,
+      builds: perf.builds, avgBuildMs: perf.builds ? perf.buildMs / perf.builds : 0, maxBuildMs: perf.buildMax,
+      batch: { ...batchStats }, warmed,
+    };
   }
 
   function reset() {
@@ -2542,5 +2687,5 @@ export function createView(scene, world, sim, opts = {}) {
 
   return { update, onEvents, onSimEvent, reset, relayout, rebuildAbove, rebuildAll, rebuildLane, celebrate, setWorld(w, si) { world = w; sim = si; restoreK2SunriseLights(); clearPartnerPrints(); }, laneViews, shake, egg, perf, setWeather, yetiLane: () => yetiLaneOf(world),
     throwLungta, summitHug, summitFound, setPanorama, hearts, spawnRing,
-    setPartner, triggerChirp, partnerVisible: () => !!(pfx && (pfx.grp.visible || pfx.lantern.visible || pfx.fpMesh.visible || pfx.orbLocal.g.visible || pfx.orbPartner.g.visible)) };
+    setPartner, triggerChirp, warmup, stats, perfQA, partnerVisible: () => !!(pfx && (pfx.grp.visible || pfx.lantern.visible || pfx.fpMesh.visible || pfx.orbLocal.g.visible || pfx.orbPartner.g.visible)) };
 }

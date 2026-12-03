@@ -152,18 +152,23 @@ export function createWorld(seed, opts = {}) {
   let partnerGifts = { ...(opts.partnerGifts || {}) };
 
   // Guaranteed walkable column per safe lane (random walk) so static props never wall you in.
-  // Iterative fill prevents stack overflow on cold jumps (e.g. Camp V start at lane 1014+).
-  const pathCol = new Map([[0, 0]]);
+  // Flat Int8Array avoids 1,200+ boxed Map entries and prevents stack overflow on cold jumps (Camp V 1014+).
+  let pathCols = new Int8Array(1280);
   let maxPathLane = 0;
   function pathAt(lane) {
     if (lane <= 0) return 0;
-    if (pathCol.has(lane)) return pathCol.get(lane);
+    if (lane <= maxPathLane) return pathCols[lane];
+    if (lane >= pathCols.length) {
+      const next = new Int8Array(Math.max(lane + 64, pathCols.length * 2));
+      next.set(pathCols);
+      pathCols = next;
+    }
     const maxC = COLS - 1;
-    let prev = pathCol.get(maxPathLane) ?? 0;
+    let prev = pathCols[maxPathLane];
     for (let m = maxPathLane + 1; m <= lane; m++) {
       const r = makeRng(baseSeed ^ Math.imul(m, 2654435761));
       prev = Math.max(-maxC, Math.min(maxC, prev + r.int(-1, 1)));
-      pathCol.set(m, prev);
+      pathCols[m] = prev;
     }
     maxPathLane = lane;
     return prev;
@@ -247,13 +252,52 @@ export function createWorld(seed, opts = {}) {
     return touched;
   }
 
+  const isK2 = adapter.id === 'k2';
+  let keepLo = null;
+  let keepHi = null;
+  function keepRange(lo, hi) {
+    if (lo == null || hi == null || !Number.isFinite(lo) || !Number.isFinite(hi)) {
+      keepLo = null;
+      keepHi = null;
+      return;
+    }
+    keepLo = Math.floor(Math.min(lo, hi));
+    keepHi = Math.ceil(Math.max(lo, hi));
+  }
+  const inKeepRange = (k) => keepLo != null && k >= keepLo && k <= keepHi;
+  function evictBefore(minLane) {
+    const cut = Math.floor(minLane);
+    if (!Number.isFinite(cut)) return 0;
+    let removed = 0;
+    for (const k of lanes.keys()) {
+      if (k < cut && !inKeepRange(k)) {
+        lanes.delete(k);
+        removed++;
+      }
+    }
+    return removed;
+  }
+  function autoEvictK2(curN) {
+    if (!isK2 || lanes.size <= 110) return;
+    const cut = curN - 44;
+    for (const k of lanes.keys()) {
+      if (k < cut && !inKeepRange(k)) lanes.delete(k);
+    }
+  }
+  function cacheSize() {
+    return lanes.size;
+  }
+
   const helpers = {
     lanes, baseSeed, pickSeed, pathAt, getLane, makeMovers, applyCampGift, campByLane,
+    autoEvict: isK2 ? autoEvictK2 : null,
     weightedPick, COLS, DECO, WRAP, CHASE_LEN, DEADLY, MOVING_TYPES, PASSIVE_HAZARDS, CALM_SAFE, PLATFORM,
   };
 
   function getLane(n) {
-    return adapter.generateLane(world, n, helpers);
+    const lane = adapter.generateLane(world, n, helpers);
+    if (isK2 && lanes.size > 110) autoEvictK2(n);
+    return lane;
   }
 
   const world = {
@@ -267,6 +311,9 @@ export function createWorld(seed, opts = {}) {
     queueLanes: adapter.queueLanes,
     chapters: adapter.chapters,
     getLane,
+    evictBefore,
+    keepRange,
+    cacheSize,
     pathAt,
     biomeAt: (n) => adapter.biomeAt(n),
     altitudeAt: (n) => adapter.altitudeAt(n),

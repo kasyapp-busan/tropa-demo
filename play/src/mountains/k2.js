@@ -1022,6 +1022,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
     return typeFor(world, m, r, k2.worldBiomeAt(m), helpers);
   }
 
+  const segVoidCache = new Map();
   function segmentHasVoid(world, n, helpers) {
     const { PLATFORM } = helpers;
     if (n >= K2_SUMMIT_LANE) return false;
@@ -1031,17 +1032,25 @@ export function createK2Adapter(baseSeed, opts = {}) {
       if (cl <= n) segStart = cl;
       else { segEnd = cl; break; }
     }
+    let ovMask = 0;
+    for (let i = 0; i < k2.forkOverrides.length; i++) {
+      if (n >= k2.forkOverrides[i].from) ovMask |= (1 << i);
+    }
+    const cacheKey = `${segStart}:${k2.forkOverrides.length}:${ovMask}`;
+    if (segVoidCache.has(cacheKey)) return segVoidCache.get(cacheKey);
     const seenBiomes = new Set();
+    let found = false;
     for (let m = Math.max(0, segStart); m < segEnd; m++) {
       const chSlot = k2.chunkMap.get(m);
-      if (chSlot && PLATFORM.has(chSlot.row.type)) return true;
+      if (chSlot && PLATFORM.has(chSlot.row.type)) { found = true; break; }
       const b = k2.segmentBiomeAt(m, n);
       if (b.camp || seenBiomes.has(b.id)) continue;
       seenBiomes.add(b.id);
       const recipe = recipeFor(b.id, m);
-      if (recipe.some(([t, w]) => w > 0 && PLATFORM.has(t))) return true;
+      if (recipe.some(([t, w]) => w > 0 && PLATFORM.has(t))) { found = true; break; }
     }
-    return false;
+    segVoidCache.set(cacheKey, found);
+    return found;
   }
 
   function generateLane(world, n, helpers) {
@@ -1056,7 +1065,10 @@ export function createK2Adapter(baseSeed, opts = {}) {
       let m = n - 1;
       while (m > 0 && !lanes.has(m - 1)) m--;
       for (; m < n; m++) {
-        if (!lanes.has(m)) generateLane(world, m, helpers);
+        if (!lanes.has(m)) {
+          generateLane(world, m, helpers);
+          helpers.autoEvict?.(m);
+        }
       }
     }
 
@@ -1232,7 +1244,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
     const above = n > 0 ? peekType(world, n + 1, helpers) : 'safe';
     const isBank = !PLATFORM.has(type) && n > 0 && (PLATFORM.has(below) || PLATFORM.has(above) || (type !== 'slide' && (below === 'slide' || above === 'slide')));
     if (isBank) {
-      for (const c of [...lane.obstacles.keys()]) if (Math.abs(c) <= COLS) lane.obstacles.delete(c);
+      for (const c of lane.obstacles.keys()) if (Math.abs(c) <= COLS) lane.obstacles.delete(c);
     }
 
     // Guarantee open bypass corridors on onboarding practice beats (pure WASD always works!)
@@ -1334,12 +1346,13 @@ export function createK2Adapter(baseSeed, opts = {}) {
     const prevL = n > 0 ? lanes.get(n - 1) : null;
     const prev2L = n > 1 ? lanes.get(n - 2) : null;
     const cellSolid = (L, col) => !!L && (L.platform || (Math.abs(col) <= COLS && !L.obstacles.has(col) && !L.fragile?.has(col)));
-    const mustStaySolid = new Set();
+    let mustStaySolid = null;
     if (!lane.platform && prevL && !prevL.platform && n >= 2) {
       for (let c = -COLS; c <= COLS; c++) {
         if (prevL.obstacles.has(c)) continue;
         const hasOtherSolidExit = cellSolid(prevL, c - 1) || cellSolid(prevL, c + 1) || cellSolid(prev2L, c);
         if (hasOtherSolidExit) continue;
+        if (!mustStaySolid) mustStaySolid = new Set();
         mustStaySolid.add(c);
         if (lane.obstacles.has(c) && (!forced?.practice || c !== path)) {
           lane.obstacles.delete(c);
@@ -1355,7 +1368,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
     if (allowFragile && (rowSpec?.fragile || (['abruzzi', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck', 'traverse_ridge'].includes(biome.id) && rng.chance(0.38)))) {
       for (let c = -COLS; c <= COLS; c++) {
         if (lane.obstacles.has(c)) continue;
-        if (c === path || c === prevPath || mustStaySolid.has(c)) continue; // baseline WASD corridor & predecessor escape stay 100% solid
+        if (c === path || c === prevPath || (mustStaySolid && mustStaySolid.has(c))) continue; // baseline WASD corridor & predecessor escape stay 100% solid
         if (!rng.chance(rowSpec?.fragile ? 0.36 : 0.25)) continue;
         // Never create a fragile-only dead-end exit for predecessor cell (n-1, c)
         if (prevL && !prevL.platform && !prevL.obstacles.has(c)) {
@@ -1528,9 +1541,10 @@ export function createK2Adapter(baseSeed, opts = {}) {
       if (bonusLane != null) k2.forkBonusLanes.add(bonusLane);
     }
 
+    segVoidCache.clear();
     const lanes = helpers?.lanes;
     if (lanes) {
-      for (const ln of [...lanes.keys()]) {
+      for (const ln of lanes.keys()) {
         if (ln >= invalidateFrom) lanes.delete(ln);
       }
     }

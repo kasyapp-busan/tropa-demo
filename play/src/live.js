@@ -248,6 +248,9 @@ export function createMockLiveHub({ now = () => 0, rttMs = 0, jitterMs = 0, seed
 }
 
 let firebaseImports = 0;
+// The RTDB app/socket is shared by every FirebaseLiveTransport instance; only the newest claimant may set it up,
+// remove /tropa/live/<me> or take the socket offline (a stale in-flight connect never touches a newer session).
+let fbOwnerToken = 0;
 export const getFirebaseImportCount = () => firebaseImports;
 const defaultImporter = (url) => import(/* @vite-ignore */ url);
 
@@ -259,18 +262,23 @@ export class FirebaseLiveTransport {
   }
   async connect({ playerId, partnerId } = {}) {
     if (!LIVE_PLAYERS.includes(playerId) || !LIVE_PLAYERS.includes(partnerId)) return false;
+    const token = ++fbOwnerToken;
+    this._token = token;
+    const stale = () => token !== fbOwnerToken || this._token !== token;
     try {
       firebaseImports++;
       const base = `https://www.gstatic.com/firebasejs/${this.version}`;
       const [appMod, dbMod] = await Promise.all([this.importer(`${base}/firebase-app.js`), this.importer(`${base}/firebase-database.js`)]);
       const name = 'tropa-live';
       const app = appMod.getApps?.().find((a) => a.name === name) || appMod.initializeApp({ databaseURL: this.dbUrl }, name);
+      if (stale()) return false;
       const db = dbMod.getDatabase(app);
       if (dbMod.goOnline) dbMod.goOnline(db);
       this._mod = dbMod; this._db = db;
       this._me = dbMod.ref(db, `tropa/live/${playerId}`);
       this._roomRef = dbMod.ref(db, 'tropa/room');
       await dbMod.onDisconnect(this._me).remove();
+      if (stale()) { this._me = null; return false; }
       const guard = (fn) => (...a) => { try { fn(...a); } catch { /* never let a callback break the socket */ } };
       this._unsubs.push(dbMod.onValue(dbMod.ref(db, `tropa/live/${partnerId}`), guard((snap) => this._partner?.(snap.val())), guard(() => this._fail())));
       this._unsubs.push(dbMod.onValue(this._roomRef, guard((snap) => this._room?.(snap.val())), guard(() => this._fail())));
@@ -282,7 +290,7 @@ export class FirebaseLiveTransport {
       this.connected = true;
       return true;
     } catch {
-      this._fail();
+      if (!stale()) this._fail();
       return false;
     }
   }
@@ -294,9 +302,18 @@ export class FirebaseLiveTransport {
   disconnect(silent = false) {
     for (const u of this._unsubs) { try { u(); } catch { /* ignore */ } }
     this._unsubs = [];
-    if (this._mod && this._me) {
-      try { this._mod.remove(this._me).catch(() => {}); } catch { /* ignore */ }
-      try { this._mod.goOffline?.(this._db); } catch { /* ignore */ }
+    const mod = this._mod, me = this._me, db = this._db;
+    const owned = !!this._token && this._token === fbOwnerToken;
+    this._token = 0;
+    if (owned) {
+      const released = ++fbOwnerToken; // invalidates any in-flight connect of this instance
+      if (mod && me) {
+        // let remove() reach the server before the socket goes offline (never race them)
+        Promise.resolve()
+          .then(() => mod.remove(me))
+          .catch(() => {})
+          .then(() => { if (fbOwnerToken === released) { try { mod.goOffline?.(db); } catch { /* ignore */ } } });
+      }
     }
     const was = this.connected;
     this.connected = false; this._me = null;
@@ -335,9 +352,10 @@ export function createLiveSession({
 } = {}) {
   const me = LIVE_PLAYERS.includes(playerId) ? playerId : null;
   const partnerId = partnerOf(me);
-  const offline = typeof navigator !== 'undefined' && navigator && navigator.onLine === false;
-  const forceNull = !!qaMode || !me || offline;
-  let tp = forceNull ? new NullLiveTransport() : (transport || new FirebaseLiveTransport({ dbUrl }));
+  const isOffline = () => typeof navigator !== 'undefined' && !!navigator && navigator.onLine === false;
+  const forceNull = !!qaMode || !me; // ?qa=1 (or no valid player) is Null forever; offline is re-checked on every connect()
+  let tp = forceNull || isOffline() ? new NullLiveTransport() : (transport || new FirebaseLiveTransport({ dbUrl }));
+  let connectGen = 0; // bumped by connect/disconnect/fallBack: a stale in-flight connect() tears itself down
   const clock = createClockSync({ now });
 
   let status = 'off', connected = false, room = null, isHost = false, wantRoom = null;
@@ -372,10 +390,16 @@ export function createLiveSession({
     write({ ping: { s: ping.s, t0: ping.t0 } });
   }
 
+  // partner (re)joins from scratch: forget their hop sequence and our clock-sync handshake state
+  function resetPartnerSession() {
+    pNode = null; hops = []; lastHopSeq = 0; lastChirpSeen = null;
+    lastPingServed = 0; lastPongSeen = 0; ping = null;
+    if (!isHost) clock.reset();
+  }
   function onPartnerNode(node) {
     const t3 = now();
     if (!node) { // partner left: onDisconnect removed the node
-      pNode = null; hops = []; lastChirpSeen = null;
+      resetPartnerSession();
       if (connected) setStatus('waiting');
       return;
     }
@@ -395,6 +419,11 @@ export function createLiveSession({
     }
     // hop buffer (packet carries from + to, so a missed packet never desyncs)
     const h = node.hop;
+    // seq went backwards: the partner hard-reloaded and overwrote the node before onDisconnect fired
+    if (h && isNum(h.seq) && h.seq < lastHopSeq) {
+      hops = []; lastHopSeq = 0;
+      if (!isHost) { clock.reset(); ping = null; lastPongSeen = 0; startPingBurst(); }
+    }
     if (h && isNum(h.seq) && h.seq > lastHopSeq && isNum(h.startT)) {
       lastHopSeq = h.seq;
       hops.push(h);
@@ -426,20 +455,29 @@ export function createLiveSession({
 
   async function connect({ mountain = 'k2', seed = null, isHost: host = false } = {}) {
     if (connected || status === 'connecting') return connected;
-    if (forceNull || tp.kind === 'null') { setStatus(qaMode ? 'qa' : 'off'); return false; }
+    if (forceNull) { setStatus(qaMode ? 'qa' : 'off'); return false; }
+    if (isOffline()) { setStatus('offline'); return false; }
+    // fresh transport per attempt (an injected test transport is reused); recovers after an earlier fallBack()
+    tp = transport || new FirebaseLiveTransport({ dbUrl });
+    const gen = ++connectGen, myTp = tp;
+    const live = (fn) => (...a) => { if (gen === connectGen) fn(...a); };
     setStatus('connecting');
     isHost = !!host;
     if (isHost) clock.setHost(); else clock.reset();
     wantRoom = isHost ? { host: me, mountain, seed: seed == null ? null : String(seed), ts: Date.now() } : null;
-    tp.onPartner(onPartnerNode);
-    tp.onRoom(onRoom);
-    tp.onStatus((s) => {
+    myTp.onPartner(live(onPartnerNode));
+    myTp.onRoom(live(onRoom));
+    myTp.onStatus(live((s) => {
       if (s === 'connected') { if (!connected) return; setStatus(pNode ? (isHost || clock.locked ? 'live' : 'syncing') : 'waiting'); }
       else if (s === 'disconnected') { if (connected) setStatus('reconnecting'); }
       else if (s === 'error') { fallBack(); }
-    });
+    }));
     let ok = false;
-    try { ok = await tp.connect({ playerId: me, partnerId }); } catch { ok = false; }
+    try { ok = await myTp.connect({ playerId: me, partnerId }); } catch { ok = false; }
+    if (gen !== connectGen) { // toggled off / profile switched / failed while connecting: publish nothing
+      if (ok) { try { myTp.disconnect(); } catch { /* ignore */ } }
+      return false;
+    }
     if (!ok) { fallBack(); return false; }
     connected = true;
     setStatus(pNode ? 'syncing' : 'waiting');
@@ -451,14 +489,17 @@ export function createLiveSession({
     return true;
   }
   function fallBack() {
+    connectGen++;
     try { tp.disconnect(); } catch { /* ignore */ }
-    tp = new NullLiveTransport();
-    connected = false; pNode = null; hops = []; ping = null;
+    tp = new NullLiveTransport(); // the next explicit connect() builds a fresh transport again
+    connected = false; resetPartnerSession();
     setStatus('offline');
   }
   function disconnect() {
-    if (connected) { try { tp.disconnect(); } catch { /* ignore */ } }
-    connected = false; pNode = null; hops = []; ping = null; lastChirpSeen = null;
+    const wasConnecting = status === 'connecting';
+    connectGen++;
+    if (connected || wasConnecting) { try { tp.disconnect(); } catch { /* ignore */ } }
+    connected = false; resetPartnerSession(); room = null;
     setStatus(forceNull ? (qaMode ? 'qa' : 'off') : 'off');
   }
 
@@ -532,7 +573,9 @@ export function createLiveSession({
     let lane = 0, x = 0, laneInt = 0, hopSeq = 0;
     if (h) {
       hopSeq = h.seq;
-      const fromObj = world?.getLane?.(h.fromLane), toObj = world?.getLane?.(h.toLane);
+      // only touch the world for ladder frames (a far-behind partner must not regenerate evicted lanes)
+      const fromObj = isNum(h.fromLadderRelX) ? world?.getLane?.(h.fromLane) : null;
+      const toObj = isNum(h.toLadderRelX) ? world?.getLane?.(h.toLane) : null;
       const fx = isNum(h.fromLadderRelX) ? resolveLadderWorldX(fromObj, h.fromLadderRelX, lt(h.fromLane)) : h.fromX;
       const tx = isNum(h.toLadderRelX) ? resolveLadderWorldX(toObj, h.toLadderRelX, lt(h.toLane)) : h.toX;
       const a = isNum(fx) ? fx : h.fromX, b = isNum(tx) ? tx : h.toX;

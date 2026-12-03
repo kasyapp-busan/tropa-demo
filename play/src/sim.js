@@ -90,6 +90,7 @@ export function createSim(world, opts = {}) {
     partner: null,        // live co-op partner snapshot from live.js (null in solo/offline)
     partnerNear: false,   // true when connected, non-stale partner is within 4 lanes
     reviveSpirit: null,   // { active, remaining, cause, startLane, startX, lane, x, targetLane, targetX }
+    reviveCd: 0,          // short anti-loop cooldown after a touch-revive
     sharedCamps: new Set(), // camp keys where shared campfire tea bonus already fired this run
   };
 
@@ -106,18 +107,65 @@ export function createSim(world, opts = {}) {
   function startGuide() { s.guide = { lane: s.lane + 1, end: s.lane + GUIDE_ROWS, wait: 0 }; s.guideDone = true; emit('guide', { rows: GUIDE_ROWS }); }
   const laneObj = (n) => world.getLane(n);
 
-  // Cached derived modifiers (recomputes only when twists, starterKit, or alpineFlow changes — GC-clean in step)
-  let modCacheKey = null;
+  // Cached derived modifiers (zero-alloc scalar comparison on hot path; recomputes only on change)
+  let cTLen = -1, cT0 = null, cT1 = null, cT2 = null, cKit = null, cFlow = false;
   const getModifiers = () => {
-    const kitId = typeof s.starterKit === 'string' ? s.starterKit : (s.starterKit?.id ?? '');
-    const nextKey = `${s.twists.join(',')}|${kitId}|${s.alpineFlow ? 1 : 0}`;
-    if (nextKey !== modCacheKey || !s.modifiers) {
-      modCacheKey = nextKey;
+    const tw = s.twists;
+    const len = tw.length;
+    const t0 = len > 0 ? tw[0] : null;
+    const t1 = len > 1 ? tw[1] : null;
+    const t2 = len > 2 ? tw[2] : null;
+    const kit = typeof s.starterKit === 'string' ? s.starterKit : (s.starterKit?.id ?? null);
+    const fl = !!s.alpineFlow;
+    if (!s.modifiers || len !== cTLen || t0 !== cT0 || t1 !== cT1 || t2 !== cT2 || kit !== cKit || fl !== cFlow) {
+      cTLen = len; cT0 = t0; cT1 = t1; cT2 = t2; cKit = kit; cFlow = fl;
       s.modifiers = deriveModifiers(s);
     }
     return s.modifiers;
   };
-  const getActionPrompt = (t = s.t) => { s.actionPrompt = resolveContextualAction(world, s, t, (n) => laneT(n, t)); return s.actionPrompt; };
+  const getActionPrompt = (t = s.t) => {
+    const ltFn = t === s.t ? laneT : (n) => laneT(n, t);
+    s.actionPrompt = resolveContextualAction(world, s, t, ltFn, getModifiers());
+    return s.actionPrompt;
+  };
+
+  // Prune per-lane Maps/Sets well behind s.maxLane (-40 lanes; BACK_LIMIT is 5) so 1,200-lane climbs stay O(1) memory.
+  let lastPruneLane = 0;
+  function pruneStrKeyed(col, sep, cut) {
+    if (!col.size) return;
+    for (const k of col.keys()) {
+      const idx = k.indexOf(sep);
+      const ln = idx > 0 ? +k.slice(0, idx) : +k;
+      if (ln < cut) col.delete(k);
+    }
+  }
+  function pruneNumKeyed(col, cut) {
+    if (!col.size) return;
+    for (const ln of col.keys()) {
+      if (ln < cut) col.delete(ln);
+    }
+  }
+  function maybePruneOldLaneState() {
+    if (s.maxLane < lastPruneLane + 20) return;
+    lastPruneLane = s.maxLane;
+    const cut = s.maxLane - 40;
+    if (cut <= 0) return;
+    pruneStrKeyed(s.collapsed, ',', cut);
+    pruneStrKeyed(s.crumble, ',', cut);
+    pruneStrKeyed(s.collected, ',', cut);
+    pruneStrKeyed(s.starlightUsed, ',', cut);
+    pruneStrKeyed(s.brokenCrates, ':', cut);
+    pruneStrKeyed(s.crateHits, ':', cut);
+    pruneStrKeyed(s.clearedTiles, ':', cut);
+    pruneNumKeyed(s.clearedShelves, cut);
+    pruneNumKeyed(s.windGust, cut);
+    pruneNumKeyed(s.nearMissLanes, cut);
+    if (s.hold.size) {
+      for (const [ln, h] of s.hold) {
+        if (ln < cut && h.since == null) s.hold.delete(ln);
+      }
+    }
+  }
 
   function applyStarterKitGear(kitId) {
     const id = typeof kitId === 'string' ? kitId : (kitId?.id ?? null);
@@ -520,6 +568,7 @@ export function createSim(world, opts = {}) {
 
     if (s.lane > s.maxLane) {
       s.maxLane = s.lane;
+      maybePruneOldLaneState();
       if (s.crampons > 0 && --s.crampons === 0) emit('crampons_off');
       emit('progress', { lane: s.lane, alt: altOf(s.lane), biome: lane.biome });
 
@@ -736,14 +785,14 @@ export function createSim(world, opts = {}) {
   function addTea() { s.shield = Math.min(TEA_MAX, (s.shield || 0) + 1); }
 
   function findSafeReviveSpot(targetLaneInt, targetX) {
-    const baseLane = Math.max(0, Math.min(summitLane, Math.round(targetLaneInt)));
-    const want = Math.max(-COLS, Math.min(COLS, Math.round(targetX)));
     const minSafeLane = Math.max(0, s.maxLane - BACK_LIMIT + 1);
+    const baseLane = Math.max(minSafeLane, Math.min(summitLane, Math.round(targetLaneInt)));
+    const want = Math.max(-COLS, Math.min(COLS, Math.round(targetX)));
     const candidateLanes = baseLane - 1 < minSafeLane
-      ? [baseLane, baseLane + 1, baseLane - 1]
+      ? [baseLane, baseLane + 1]
       : [baseLane, baseLane - 1, baseLane + 1];
     for (const ln of candidateLanes) {
-      if (ln < 0 || ln > summitLane) continue;
+      if (ln < minSafeLane || ln > summitLane) continue;
       const L = laneObj(ln);
       if (isPlatformLane(L.type)) continue;
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
@@ -764,7 +813,16 @@ export function createSim(world, opts = {}) {
         return { lane: baseLane, x: cx, onPlatform: true, plat, rideOffset: cx - (moverX(pLaneObj, plat, lt) + drift) };
       }
     }
-    for (let ln = baseLane; ln >= Math.max(0, baseLane - 4); ln--) {
+    for (let ln = baseLane; ln >= minSafeLane; ln--) {
+      const L = laneObj(ln);
+      if (isPlatformLane(L.type)) continue;
+      for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const col = want + dx;
+        if (Math.abs(col) > COLS || isObstacleBlocking(L, ln, col, s) || s.collapsed.has(`${ln},${col}`)) continue;
+        return { lane: ln, x: col, onPlatform: false };
+      }
+    }
+    for (let ln = baseLane + 1; ln <= Math.min(summitLane, baseLane + 4); ln++) {
       const L = laneObj(ln);
       if (isPlatformLane(L.type)) continue;
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
@@ -821,8 +879,12 @@ export function createSim(world, opts = {}) {
       s.riding = spot.onPlatform ? spot.plat : null;
       s.rideOffset = spot.onPlatform ? spot.rideOffset : 0;
       s.invuln = ROPE_INVULN;
+      s.reviveCd = 2.0;
       s.idle = 0;
       s.vultureWarned = false;
+      if (s.chase && s.chase.phase !== 'done') {
+        s.chase.front = Math.min(s.chase.front, s.lane - CHASE_START);
+      }
       if (s.lane >= o2From && !s.summited) {
         s.o2 = Math.max(s.o2, 0.35);
         if (s.o2 >= 0.28) s.o2Low = false;
@@ -863,6 +925,7 @@ export function createSim(world, opts = {}) {
         world.mountain === 'k2'
         && cause !== 'gate'
         && cause !== 'summit'
+        && s.reviveCd <= 0
         && !s.reviveSpirit?.active
         && p?.connected && !p.stale && !p.spirit
         && Math.abs(pLaneInt - Math.round(s.lane)) <= TOUCH_REVIVE_RANGE
@@ -967,6 +1030,7 @@ export function createSim(world, opts = {}) {
       stepReviveSpirit(dt);
       return;
     }
+    maybePruneOldLaneState();
     checkSharedCampfire();
     // Summit ending: both Everest & K2 wait for flag planting, then enter explorable summit plateau
     if (s.summited && !s.summitWait && !s.summitExplore) {
@@ -974,6 +1038,7 @@ export function createSim(world, opts = {}) {
       if (s.t >= doneAt) { s.alive = false; s.cause = 'summit'; s.deathT = s.t; emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) }); return; }
     }
     if (s.invuln > 0) s.invuln -= dt;
+    if (s.reviveCd > 0) s.reviveCd = Math.max(0, s.reviveCd - dt);
     if (s.coldBuf > 0) s.coldBuf = Math.max(0, s.coldBuf - dt);
     if (s.o2Pause > 0) s.o2Pause = Math.max(0, s.o2Pause - dt);
     if (s.squallT > 0) s.squallT = Math.max(0, s.squallT - dt);
