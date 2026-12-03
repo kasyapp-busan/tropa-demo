@@ -1,6 +1,7 @@
 // Lightweight cloud sync over Firebase Realtime Database REST API (zero SDK dependencies, offline-safe).
 // Preserves 100% of existing localStorage progress while syncing real ghosts, records & backups between Arailym and Kasym.
 import { KASYM_BEST_LANE } from './personal.js';
+import { wipeK2, k2Fresh, parseBackup } from './k2reset.js';
 
 export const SYNC_DB_URL = 'https://tropa-climb-2026-default-rtdb.firebaseio.com';
 const RIVAL_CACHE_PREFIX = 'tropa.rival.v1.';
@@ -115,14 +116,14 @@ const union = (a, b) => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.i
 // Safe monotonic merge: NEVER drops local progress, restores full cloud backup on a brand-new device!
 export function mergeSaveWithCloud(local, cloud) {
   if (!cloud || typeof cloud !== 'object') return { merged: null, shouldPush: hasMeaningfulProgress(local) };
-  let bk = null;
-  if (typeof cloud.backup === 'string' && cloud.backup) {
-    try { bk = JSON.parse(cloud.backup); } catch { bk = null; }
-  }
+  let bk = parseBackup(cloud);
+  // a record from before the latest K2 reset: its K2 progress no longer counts, and we push our wiped save over it
+  const k2Stale = !k2Fresh(bk);
+  if (bk && k2Stale) bk = wipeK2({ ...bk });
   const cloudBest = Math.max(Number(cloud.best) || 0, Number(bk?.best) || 0);
-  const cloudBestK2 = Math.max(Number(cloud.bestK2) || 0, Number(bk?.bestK2) || 0);
+  const cloudBestK2 = k2Stale ? 0 : Math.max(Number(cloud.bestK2) || 0, Number(bk?.bestK2) || 0);
   const cloudGhostE = decodeGhost(cloud.ghostEverest);
-  const cloudGhostK2 = decodeGhost(cloud.ghostK2);
+  const cloudGhostK2 = cloudBestK2 > 0 ? decodeGhost(cloud.ghostK2) : null;
 
   const localEmpty = (local.best || 0) === 0 && (local.bestK2 || 0) === 0 && (local.runs || 0) === 0
     && (local.tokens || 0) === 0 && !(local.unlocked?.length) && !(local.badges?.length);
@@ -137,7 +138,7 @@ export function mergeSaveWithCloud(local, cloud) {
         k2: cloudGhostK2 || local.ghost?.k2 || null,
       },
     };
-    return { merged: patch, shouldPush: false };
+    return { merged: patch, shouldPush: k2Stale, clearK2Ghost: k2Stale };
   }
 
   const patch = {};
@@ -173,16 +174,17 @@ export function mergeSaveWithCloud(local, cloud) {
     || (local.badges?.length || 0) > (bk?.badges?.length || 0)
     || (local.eggs?.length || 0) > (bk?.eggs?.length || 0)
     || (!!local.ghost?.everest && !cloud.ghostEverest)
-    || (!!local.ghost?.k2 && !cloud.ghostK2);
+    || (!!local.ghost?.k2 && !cloud.ghostK2)
+    || (k2Stale && ((Number(cloud.bestK2) || 0) > 0 || !!cloud.ghostK2 || !!bk));
 
-  return { merged: changed ? patch : null, shouldPush: localAhead };
+  return { merged: changed ? patch : null, shouldPush: localAhead, clearK2Ghost: k2Stale };
 }
 
 function hasMeaningfulProgress(d) {
   return (d.best || 0) > 0 || (d.bestK2 || 0) > 0 || (d.runs || 0) > 0 || (d.tokens || 0) > 0 || (d.unlocked?.length || 0) > 0 || (d.badges?.length || 0) > 0;
 }
 
-function buildPayload(d) {
+function buildPayload(d, { clearK2Ghost = false } = {}) {
   const { ghost, ...rest } = d;
   const payload = {
     best: Math.max(0, Math.min(620, Math.round(d.best || 0))),
@@ -194,6 +196,7 @@ function buildPayload(d) {
   const gK = encodeGhost(ghost?.k2);
   if (gE) payload.ghostEverest = gE;
   if (gK) payload.ghostK2 = gK;
+  else if (clearK2Ghost) payload.ghostK2 = null; // PATCH null deletes a K2 ghost left over from before a K2 reset
   return payload;
 }
 
@@ -362,10 +365,10 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
         return {
           ...base,
           best: Math.max(base.best, Number(parsed.best) || 0),
-          bestK2: Number(parsed.bestK2) || 0,
+          bestK2: k2Fresh(parseBackup(parsed)) ? Number(parsed.bestK2) || 0 : 0,
           ghost: {
             everest: decodeGhost(parsed.ghostEverest),
-            k2: decodeGhost(parsed.ghostK2),
+            k2: k2Fresh(parseBackup(parsed)) ? decodeGhost(parsed.ghostK2) : null,
           },
           updatedAt: Number(parsed.updatedAt) || 0,
           fromCloud: true,
@@ -383,14 +386,14 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
     return res.json();
   }
 
-  async function pushMine(d = save.get()) {
+  async function pushMine(d = save.get(), opts = {}) {
     if (qaMode || !hasMeaningfulProgress(d)) return false;
     const me = save.profile();
     try {
       const res = await fetch(`${dbUrl}/tropa/players/${me}.json`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPayload(d)),
+        body: JSON.stringify(buildPayload(d, opts)),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state = 'synced';
@@ -419,12 +422,12 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
       const [myCloud, rivCloud] = await Promise.all([fetchNode(me), fetchNode(rivalId)]);
       if (epoch !== profileEpoch || save.profile() !== me) return rivalData;
       // 1. Safe merge for current player (never drops local progress; restores on fresh device)
-      const { merged, shouldPush } = mergeSaveWithCloud(save.get(), myCloud);
+      const { merged, shouldPush, clearK2Ghost } = mergeSaveWithCloud(save.get(), myCloud);
       if (merged) {
         save.set(merged, { silent: true });
         onMerged?.(merged);
       }
-      if (shouldPush && !qaMode) await pushMine(save.get());
+      if (shouldPush && !qaMode) await pushMine(save.get(), { clearK2Ghost });
       if (epoch !== profileEpoch || save.profile() !== me) return rivalData;
 
       // 2. Update rival data & cache offline copy
@@ -435,10 +438,10 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
         rivalData = {
           ...meta,
           best: Math.max(fallbackEverest, Number(rivCloud.best) || 0),
-          bestK2: Number(rivCloud.bestK2) || 0,
+          bestK2: k2Fresh(parseBackup(rivCloud)) ? Number(rivCloud.bestK2) || 0 : 0, // rival's K2 counts only after the reset
           ghost: {
             everest: decodeGhost(rivCloud.ghostEverest),
-            k2: decodeGhost(rivCloud.ghostK2),
+            k2: k2Fresh(parseBackup(rivCloud)) ? decodeGhost(rivCloud.ghostK2) : null,
           },
           updatedAt: Number(rivCloud.updatedAt) || 0,
           fromCloud: true,

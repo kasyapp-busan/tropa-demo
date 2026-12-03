@@ -1,6 +1,8 @@
 // Persistent per-device state (localStorage, always wrapped in try/catch).
 // Arailym (default) keeps the original 'tropa.v1' key so existing progress is 100% preserved.
 // Kasym gets an isolated 'tropa.v1.kasym' slot so switching profiles never clobbers her save.
+import { K2_RESET_KEY, wipeK2 } from './k2reset.js';
+
 const PROFILE_KEY = 'tropa.me';
 const VALID_PROFILES = ['arailym', 'kasym'];
 const keyFor = (p) => (p === 'kasym' ? 'tropa.v1.kasym' : 'tropa.v1');
@@ -56,16 +58,9 @@ function loadProfile(p) {
   } catch { /* private mode etc. */ }
   // migrate: the owner's flag egg was once keyed 'kass' (his name is Касым)
   if (Array.isArray(d.eggs)) d.eggs = d.eggs.map((e) => (e === 'kass' ? 'kasym' : e));
-  // one-time wipe of pre-3600m K2 stats so old browser caches never re-push test K2 progress
-  if (!d.k2ResetV1) {
-    const k2Badges = new Set(['k2_abruzzi', 'k2_pyramid', 'k2_bottleneck', 'k2_summit', 'fork_explorer', 'wind_shelter', 'ice_axe_master']);
-    d.bestK2 = 0;
-    d.mountain = 'everest';
-    d.checkpointsK2 = null;
-    if (d.startCp && typeof d.startCp === 'object') d.startCp = { ...d.startCp, k2: 0 };
-    if (d.ghost && typeof d.ghost === 'object') d.ghost = { ...d.ghost, k2: null };
-    if (Array.isArray(d.badges)) d.badges = d.badges.filter((b) => !k2Badges.has(b));
-    d.k2ResetV1 = 1;
+  // one-time K2 progress wipes (see k2reset.js) so old browser caches never re-push wiped K2 progress
+  if (!d[K2_RESET_KEY]) {
+    wipeK2(d);
     try { localStorage.setItem(keyFor(p), JSON.stringify(d)); } catch { /* ignore */ }
   }
   return d;
