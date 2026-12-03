@@ -102,7 +102,15 @@ async function boot() {
   let runTrace = [], runNewBadges = [], radioSent = new Set(), runStartLane = 0, resultsTimer = 0, hitStopT = 0, runJustUnlockedK2 = false;
   let runRivalLane = 0, runRivalPassed = true, campGiftPause = false, giftModalReturn = null;
   const danceLog = [];
+  // ♪ button / M key: skip to another piece that fits the current part of the climb
+  function nextMusic() {
+    audio.unlock();
+    if (!audio.musicOn) { hud.toast('♪ Музыка выключена', 'включи её в настройках', 1400); return; }
+    const name = audio.nextTrack();
+    if (name) { const [who, piece] = name.split(' — '); hud.toast('♪ ' + (piece || who), piece ? who : '', 1800); }
+  }
   const hud = createHud({
+    onMusic: nextMusic,
     onPause: () => togglePause(),
     onAnchor: (held) => { if (mode === 'play' && !game.paused && !campGiftPause && !sim?.state?.pendingCamp) sim?.setAnchor(held); },
     onPlantFlag: () => { if (mode === 'play' && sim?.state?.summitWait) { audio.unlock(); sim.plantSummitFlag(); } },
@@ -583,6 +591,7 @@ async function boot() {
       }
       return false;
     },
+    onMusic: nextMusic,
     onRestart: () => {
       // Safe R retry: instant on Results, after a fall, or while Paused (never discards an active live climb next to E)
       if (shell.screen() === 'camp_choice' || shell.screen() === 'camp_gift') return;

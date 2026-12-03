@@ -7,7 +7,7 @@ import { PROFILES } from './sync.js';
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
-export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
+export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic }) {
   const el = document.createElement('div');
   el.id = 'hud';
   el.innerHTML = `
@@ -24,6 +24,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
     </div>
     <div class="hud-right">
       <div class="tokens"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i><span id="hud-tokens">0</span></div>
+      <button id="hud-music" type="button" aria-label="Другая музыка" title="Другая музыка (M)">♪</button>
       <button id="hud-pause" type="button" aria-label="Пауза" title="Пауза (Esc)"><i></i><i></i></button>
     </div>
     <div class="toast" id="hud-toast"></div>
@@ -47,6 +48,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift }) {
   document.body.appendChild(el);
   const $ = (id) => el.querySelector('#' + id);
   $('hud-pause').addEventListener('click', (e) => { e.stopPropagation(); onPause(); });
+  $('hud-music').addEventListener('click', (e) => { e.stopPropagation(); onMusic?.(); });
   $('hud-veil').addEventListener('click', () => onPause());
   $('hud-summit-cta').addEventListener('click', (e) => { e.stopPropagation(); onPlantFlag?.(); });
   $('hud-camp-gift').addEventListener('click', (e) => { e.stopPropagation(); onCampGift?.(); });

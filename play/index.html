@@ -75,6 +75,8 @@
     .flag { display: inline-flex; gap: 1px; } .flag b { width: 3px; height: 12px; display: block; border-radius: 1px; }
     .flag b:nth-child(1){background:#5B8FD0}.flag b:nth-child(2){background:#F4F1EA}.flag b:nth-child(3){background:#D4574E}.flag b:nth-child(4){background:#6BA368}.flag b:nth-child(5){background:#E9C24F}
     #hud-pause { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 40px; height: 40px; border: 0; border-radius: 14px; background: var(--hb); box-shadow: 0 3px 0 var(--he), var(--hglow); color: var(--hi); cursor: pointer; transition: transform .14s cubic-bezier(0.22, 1, 0.36, 1), background-color .14s ease; }
+    #hud-music { pointer-events: auto; width: 40px; height: 40px; border: 0; border-radius: 14px; background: var(--hb); box-shadow: 0 3px 0 var(--he), var(--hglow); color: var(--hi); cursor: pointer; font: 700 20px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: inline-flex; align-items: center; justify-content: center; }
+    #hud-music:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--he); }
     #hud-pause i { width: 4px; height: 14px; border-radius: 2px; background: currentColor; display: block; }
     #hud-pause:hover { transform: translateY(-1px); }
     #hud-pause:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--he); }

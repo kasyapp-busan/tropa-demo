@@ -43,6 +43,10 @@ export function createInput(el, onDir, opts = {}) {
       if (!e.repeat && opts.onPause) { e.preventDefault(); opts.onPause(e.code === 'Escape'); }
       return;
     }
+    if (e.code === 'KeyM') {
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && opts.onMusic) { e.preventDefault(); opts.onMusic(); }
+      return;
+    }
     if (e.code === 'KeyR') {
       if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && opts.onRestart) { e.preventDefault(); opts.onRestart(); }
       return;

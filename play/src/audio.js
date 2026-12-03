@@ -15,6 +15,13 @@ const MUSIC_TIERS = {
   high: ['high_summer.mp3', 'high_bald.mp3', 'high_mars.mp3'],
 };
 const TIER_ALIAS = { trail: 'low', heights: 'mid' };
+// Short names shown when the player skips to another piece (♪ button / M key)
+const TRACK_NAMES = {
+  'menu.mp3': 'Сати — Гимнопедия № 1', 'menu_chopin.mp3': 'Шопен — Ноктюрн ми-бемоль мажор', 'menu_moonlight1.mp3': 'Бетховен — «Лунная соната», I',
+  'trail.mp3': 'Сметана — «Влтава»', 'low_morning.mp3': 'Григ — «Утро»', 'low_spring.mp3': 'Вивальди — «Весна»',
+  'heights.mp3': 'Григ — «В пещере горного короля»', 'mid_beethoven5.mp3': 'Бетховен — Симфония № 5, III', 'mid_moonlight3.mp3': 'Бетховен — «Лунная соната», III',
+  'high_summer.mp3': 'Вивальди — «Лето», Presto', 'high_bald.mp3': 'Мусоргский — «Ночь на Лысой горе»', 'high_mars.mp3': 'Холст — «Марс»',
+};
 const MUSIC_VOL = 0.36;
 
 export function createAudio(base = './assets/audio/') {
@@ -212,6 +219,18 @@ export function createAudio(base = './assets/audio/') {
     if (key) wantTier = normTier(key);
     if (wantTier) setMusic(wantTier, true);
   }
+  // Skip to another piece of the same mood tier (crossfade). Returns its name, or null when music can't play now.
+  let lastPick = null;
+  function nextTrack() {
+    if (!ctx || !musicOn || !enabled || deathPaused || !wantTier) return null;
+    const tier = wantTier;
+    tierResume.delete(tier);
+    const nxt = nextFileFor(tier, lastPick || current?.file || null);
+    if (!nxt) return null;
+    lastPick = nxt;
+    startTrack(tier, nxt, 0, 0.9);
+    return TRACK_NAMES[nxt] || null;
+  }
   function stopMusic() {
     saveCurrentPos();
     playToken++;
@@ -343,6 +362,8 @@ export function createAudio(base = './assets/audio/') {
     setEnabled(on) { enabled = on; if (master) master.gain.value = on ? 0.8 : 0; if (on && wantTier && !deathPaused) setMusic(wantTier, true); if (!on) stopMusic(); },
     setMusicEnabled(on) { musicOn = on; if (!on) stopMusic(); else if (wantTier && !deathPaused) setMusic(wantTier, true); },
     music: (key) => setMusic(key),
+    nextTrack,
+    get musicOn() { return musicOn && enabled; },
     pauseAtDeath,
     resumeFromDeath,
     stats: () => ({ sfx: buffers.size, current: current?.file || null, tier: current?.tier || null, state: ctx?.state || 'none', dur: current?.dur }),
