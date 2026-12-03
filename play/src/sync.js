@@ -5,6 +5,7 @@ import { wipeK2, k2Fresh, parseBackup } from './k2reset.js';
 
 export const SYNC_DB_URL = 'https://tropa-climb-2026-default-rtdb.firebaseio.com';
 const RIVAL_CACHE_PREFIX = 'tropa.rival.v1.';
+const MINE_CACHE_PREFIX = 'tropa.mine.v1.';
 const GIFT_CACHE_PREFIX = 'tropa.gifts.v1.';
 const GIFT_SEEN_THANKED_PREFIX = 'tropa.gifts.thanked.v1.';
 
@@ -121,7 +122,8 @@ export function mergeSaveWithCloud(local, cloud) {
   const k2Stale = !k2Fresh(bk);
   if (bk && k2Stale) bk = wipeK2({ ...bk });
   const cloudBest = Math.max(Number(cloud.best) || 0, Number(bk?.best) || 0);
-  const cloudBestK2 = k2Stale ? 0 : Math.max(Number(cloud.bestK2) || 0, Number(bk?.bestK2) || 0);
+  // the top-level bestK2 can only go up (database rule), so after a K2 reset the backup holds the real K2 record
+  const cloudBestK2 = k2Stale ? 0 : Number(bk?.bestK2) || 0;
   const cloudGhostE = decodeGhost(cloud.ghostEverest);
   const cloudGhostK2 = cloudBestK2 > 0 ? decodeGhost(cloud.ghostK2) : null;
 
@@ -184,11 +186,11 @@ function hasMeaningfulProgress(d) {
   return (d.best || 0) > 0 || (d.bestK2 || 0) > 0 || (d.runs || 0) > 0 || (d.tokens || 0) > 0 || (d.unlocked?.length || 0) > 0 || (d.badges?.length || 0) > 0;
 }
 
-function buildPayload(d, { clearK2Ghost = false } = {}) {
+function buildPayload(d, { clearK2Ghost = false, k2Floor = 0 } = {}) {
   const { ghost, ...rest } = d;
   const payload = {
     best: Math.max(0, Math.min(620, Math.round(d.best || 0))),
-    bestK2: Math.max(0, Math.min(540, Math.round(d.bestK2 || 0))),
+    bestK2: Math.max(0, Math.min(540, Math.max(Math.round(d.bestK2 || 0), k2Floor))), // never below the cloud value: the rule only lets it rise
     backup: JSON.stringify(rest).slice(0, 15800),
     updatedAt: Date.now(),
   };
@@ -365,7 +367,7 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
         return {
           ...base,
           best: Math.max(base.best, Number(parsed.best) || 0),
-          bestK2: k2Fresh(parseBackup(parsed)) ? Number(parsed.bestK2) || 0 : 0,
+          bestK2: k2Fresh(parseBackup(parsed)) ? Number(parseBackup(parsed).bestK2) || 0 : 0,
           ghost: {
             everest: decodeGhost(parsed.ghostEverest),
             k2: k2Fresh(parseBackup(parsed)) ? decodeGhost(parsed.ghostK2) : null,
@@ -379,6 +381,9 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
   }
 
   let rivalData = loadCachedRival(save.rival());
+  function loadCachedMine() {
+    try { return JSON.parse(localStorage.getItem(MINE_CACHE_PREFIX + save.profile()) || 'null'); } catch { return null; }
+  }
 
   async function fetchNode(playerId) {
     const res = await fetch(`${dbUrl}/tropa/players/${playerId}.json`, { cache: 'no-store' });
@@ -386,6 +391,7 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
     return res.json();
   }
 
+  let cloudK2Floor = Number(loadCachedMine()?.bestK2) || 0; // last seen top-level bestK2 of my own cloud record
   async function pushMine(d = save.get(), opts = {}) {
     if (qaMode || !hasMeaningfulProgress(d)) return false;
     const me = save.profile();
@@ -393,7 +399,7 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
       const res = await fetch(`${dbUrl}/tropa/players/${me}.json`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPayload(d, opts)),
+        body: JSON.stringify(buildPayload(d, { k2Floor: cloudK2Floor, ...opts })),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state = 'synced';
@@ -421,6 +427,8 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
     try {
       const [myCloud, rivCloud] = await Promise.all([fetchNode(me), fetchNode(rivalId)]);
       if (epoch !== profileEpoch || save.profile() !== me) return rivalData;
+      cloudK2Floor = Number(myCloud?.bestK2) || 0;
+      try { localStorage.setItem(MINE_CACHE_PREFIX + me, JSON.stringify({ bestK2: cloudK2Floor })); } catch { /* ignore */ }
       // 1. Safe merge for current player (never drops local progress; restores on fresh device)
       const { merged, shouldPush, clearK2Ghost } = mergeSaveWithCloud(save.get(), myCloud);
       if (merged) {
@@ -438,7 +446,7 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
         rivalData = {
           ...meta,
           best: Math.max(fallbackEverest, Number(rivCloud.best) || 0),
-          bestK2: k2Fresh(parseBackup(rivCloud)) ? Number(rivCloud.bestK2) || 0 : 0, // rival's K2 counts only after the reset
+          bestK2: k2Fresh(parseBackup(rivCloud)) ? Number(parseBackup(rivCloud).bestK2) || 0 : 0, // rival's K2 comes from the backup; counts only after the reset
           ghost: {
             everest: decodeGhost(rivCloud.ghostEverest),
             k2: k2Fresh(parseBackup(rivCloud)) ? decodeGhost(rivCloud.ghostK2) : null,
@@ -475,6 +483,7 @@ export function createSync(save, { dbUrl = SYNC_DB_URL, qaMode = false, onRivalU
       profileEpoch++;
       clearTimeout(pushTimer);
       rivalData = loadCachedRival(save.rival());
+      cloudK2Floor = Number(loadCachedMine()?.bestK2) || 0;
       incomingGifts = loadGiftCache(save.profile());
       sentGifts = loadGiftCache(save.rival());
       lastFetch = 0;
