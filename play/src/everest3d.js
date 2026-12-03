@@ -308,6 +308,30 @@ function skyTexture(stops) {
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; return tex;
 }
 
+// Route-map marker: a white stem with a big round head in the marker colour (white rim, always drawn on top so
+// the "now" beacon or the mountain never hides it) and a matching ring on the trail at the exact spot.
+function pinMarker(color, h) {
+  const g = new THREE.Group();
+  const top = { depthTest: false, depthWrite: false, transparent: true };
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.45, h, 0.45), new THREE.MeshBasicMaterial({ color: '#FFFFFF' }));
+  stem.position.y = h / 2;
+  const headMat = new THREE.MeshBasicMaterial({ color, ...top });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(2.2, 20, 14), headMat);
+  head.position.y = h; head.renderOrder = 7;
+  const rim = new THREE.Mesh(new THREE.SphereGeometry(2.8, 20, 14), new THREE.MeshBasicMaterial({ color: '#FFFFFF', side: THREE.BackSide, ...top }));
+  rim.renderOrder = 6; head.add(rim);
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 8), new THREE.MeshBasicMaterial({ color: '#FFFFFF', ...top }));
+  eye.position.z = 1.75; eye.renderOrder = 8; head.add(eye);
+  const ringMat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, ...top });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.5, 32).rotateX(-Math.PI / 2), ringMat);
+  ring.position.y = 0.3; ring.renderOrder = 5;
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(1.0, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#FFFFFF', side: THREE.DoubleSide, ...top }));
+  dot.position.y = 0.32; dot.renderOrder = 5;
+  g.add(stem, head, ring, dot);
+  g.userData = { head, headMat, ringMat, h, headY: h };
+  return g;
+}
+
 function flagMesh(color, h = 4) {
   const g = new THREE.Group();
   const pole = new THREE.Mesh(new THREE.BoxGeometry(0.3, h, 0.3), new THREE.MeshLambertMaterial({ color: '#5C4632' })); pole.position.y = h / 2;
@@ -815,9 +839,8 @@ export function createRouteMap() {
   function setMarker(id, alt, color, mountain, h = 6.2) {
     let mk = markers.get(id);
     if (alt == null) { if (mk) mk.visible = false; return; }
-    if (!mk) { mk = flagMesh(color, h); mk.scale.setScalar(1.34); mk.userData.h = h; markers.set(id, mk); root.add(mk); }
-    const cm = mk.userData?.cloth?.material;
-    if (cm) { cm.color.set(color); cm.emissive?.set(color); cm.emissiveIntensity = 0.35; }
+    if (!mk) { mk = pinMarker(color, h); markers.set(id, mk); root.add(mk); }
+    mk.userData.headMat.color.set(color); mk.userData.ringMat.color.set(color);
     const [u, v] = routeUV(alt, mountain);
     mk.position.copy(surfacePoint(u, v, 0.7, mountain));
     mk.visible = true;
@@ -945,10 +968,11 @@ export function createRouteMap() {
     }
 
     // on Stats the gold beacon itself marks the record, so the record flag steps aside
-    setMarker('best', !statsOnly && clampedBest > minAlt + 20 ? clampedBest : null, MARK_BEST, mountain, 6.2);
+    // staggered heights (record mid, partner low, the run's beacon highest) so markers on nearby spots never stack
+    setMarker('best', !statsOnly && clampedBest > minAlt + 20 ? clampedBest : null, MARK_BEST, mountain, 6.5);
     const rivAlt = rival ? rival.alt : (mountain === 'everest' ? kasym : null);
     const rivCol = rival?.color || '#4A90E2';
-    setMarker('rival', rivAlt != null ? Math.max(minAlt, Math.min(maxAlt, rivAlt)) : null, rivCol, mountain, 5.5);
+    setMarker('rival', rivAlt != null ? Math.max(minAlt, Math.min(maxAlt, rivAlt)) : null, rivCol, mountain, 3.6);
 
     tintBeacon(statsOnly ? MARK_BEST : MARK_NOW, dark);
     const [u, v] = routeUV(clampedRun, mountain);
@@ -995,7 +1019,7 @@ export function createRouteMap() {
     const out = { now: projectPoint(you.position.x, you.position.y + GEM_Y, you.position.z, W, H), best: null, rival: null };
     for (const id of ['best', 'rival']) {
       const mk = markers.get(id);
-      if (mk?.visible) out[id] = projectPoint(mk.position.x, mk.position.y + (mk.userData.h || 6) * mk.scale.y - 0.4, mk.position.z, W, H);
+      if (mk?.visible) out[id] = projectPoint(mk.position.x, mk.position.y + mk.userData.headY, mk.position.z, W, H);
     }
     return out;
   }
@@ -1026,7 +1050,7 @@ export function createRouteMap() {
       r.scale.setScalar(1 + k * 3.2);
       r.material.opacity = 0.9 * (1 - k);
     }
-    for (const mk of markers.values()) mk.userData.cloth.rotation.y = Math.sin(t * 3 + mk.position.x) * 0.3;
+    for (const mk of markers.values()) { const hd = mk.userData.head; hd.position.y = mk.userData.h + Math.sin(t * 2.4 + mk.position.x) * 0.25; hd.lookAt(camera.position); }
     // Twinkling warm camp lanterns
     for (const l of lanternSprites) {
       const pulse = 0.85 + 0.2 * Math.sin(t * 3.4 + l.userData.phase);

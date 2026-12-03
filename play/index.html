@@ -353,9 +353,8 @@
     .route-canvas.dragging { cursor: grabbing; }
     .os-mist { position: absolute; left: 0; right: 0; bottom: 0; height: 24vh; pointer-events: none; background: linear-gradient(180deg, rgba(var(--os-mist), 0), rgba(var(--os-mist), .8) 80%); }
     .os-leads { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-    .os-leads line { stroke: var(--c); stroke-width: 2; stroke-linecap: round; }
-    .os-leads line.dash { stroke-dasharray: 3 5; }
-    .os-leads circle { fill: #FFFFFF; stroke: var(--c); stroke-width: 3; }
+    .os-leads line { stroke: var(--c); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 1.5px rgba(255,255,255,.9)); }
+    .os-leads circle { fill: none; stroke: none; }
     .os-pins { position: absolute; inset: 0; pointer-events: none; }
     .os-pin { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 6px 13px 6px 7px; border-radius: 999px; white-space: nowrap;
       background: var(--os-glass); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: var(--os-shadow), inset 0 0 0 1.5px var(--os-rim);
