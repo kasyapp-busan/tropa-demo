@@ -903,6 +903,12 @@ export function createView(scene, world, sim, opts = {}) {
     const gl = new THREE.Sprite(warmGlowMatFn()); gl.scale.set(2.8, 2.8, 1); gl.position.set(0, 0.7, 0); guideGrp.add(gl);
   }
   guideGrp.visible = false; root.add(guideGrp);
+  // warm lantern light on the two rows the Sherpa is holding still
+  const holdMat = new THREE.MeshBasicMaterial({ color: '#FFC46B', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const holdGeo = new THREE.PlaneGeometry(WRAP, 0.96);
+  const holdRows = [new THREE.Mesh(holdGeo, holdMat), new THREE.Mesh(holdGeo, holdMat)];
+  for (const m of holdRows) { m.rotation.x = -Math.PI / 2; m.visible = false; root.add(m); }
+  let guideX = null, guideL = null;
 
   const summitFlagsGrp = new THREE.Group();
   const sfMesh = makePropMesh('summit_flags');
@@ -1126,7 +1132,9 @@ export function createView(scene, world, sim, opts = {}) {
     let glowCount = 0;
     const camCenterX = s.x * 0.55;
     const visHalfX = opts.getSpan ? Math.max(4.8, opts.getSpan() - 2.0) : 6.0;
+    const tG = t;
     for (const v of laneViews.values()) {
+      const t = sim.laneT ? sim.laneT(v.n, tG) : tG; // a row held by the Lantern Sherpa keeps its own stopped clock
       const lane = v.lane;
       if (v.movers.length) {
         const stepperMov = lane.stepper ? queueMoving(lane, t) : false;
@@ -1434,14 +1442,21 @@ export function createView(scene, world, sim, opts = {}) {
       }
     }
     // Lantern Sherpa Guide jogging 2.5 lanes ahead on the safe path!
-    if (s.guideUntil > s.lane && s.alive) {
+    // Lantern Sherpa crossing guard: stands on the row ahead, a column beside you, lantern raised over the held rows
+    if (s.guide && s.alive) {
+      const g = s.guide;
+      const side = s.x > 0 ? -1 : 1, ln = world.getLane(g.lane), px = Math.round(s.x);
+      const col = [side, -side, 2 * side, -2 * side].map((d) => px + d).find((c) => Math.abs(c) <= COLS && !ln?.obstacles?.has(c)) ?? px + side;
+      const wantX = col; // a free tile beside you on the row he holds
+      guideX = guideX == null ? wantX : guideX + (wantX - guideX) * Math.min(1, dt * 8);
+      guideL = guideL == null ? g.lane : guideL + (g.lane - guideL) * Math.min(1, dt * 10);
       guideGrp.visible = true;
-      const targetL = Math.min(s.guideUntil, laneF + 2.6);
-      const l0 = Math.floor(targetL), l1 = Math.ceil(targetL), f = targetL - l0;
-      const gx = world.pathAt(l0) * (1 - f) + world.pathAt(l1) * f;
-      guideGrp.position.set(gx, Math.abs(Math.sin(t * 9)) * 0.08, -targetL);
+      guideGrp.position.set(guideX, Math.abs(Math.sin(t * 9)) * 0.08, -guideL);
+      holdMat.opacity += (0.22 - holdMat.opacity) * Math.min(1, dt * 6);
+      holdRows.forEach((m, i) => { m.visible = true; m.position.set(0, 0.03, -(g.lane - i)); });
     } else {
-      guideGrp.visible = false;
+      guideGrp.visible = false; guideX = guideL = null;
+      holdMat.opacity = 0; holdRows.forEach((m) => { m.visible = false; });
     }
 
     // snow & birds (calm ambient snow by default; full 520 flakes only during real storms or avalanches)

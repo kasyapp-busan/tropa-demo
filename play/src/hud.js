@@ -148,7 +148,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'near_miss') nearPop('✨ Близко! +1');
         if (e.type === 'golden_yak') toast('✨ Золотой як!', '+3 флажка и горячий чай', 2200);
         if (e.type === 'starlight') nearPop('✦ Звёздный свет · O₂ пауза');
-        if (e.type === 'balcony') toast('🔥 Балкон · 8 400 м', 'кислород 100%, шерпа с фонарём ведёт вперёд!', 2800);
+        if (e.type === 'balcony') toast('🔥 Балкон · 8 400 м', 'кислород снова 100%', 2400);
+        if (e.type === 'guide') toast('🏮 Шерпа с фонарём', 'иди за ним: ряды под фонарём замирают', 2600);
         if (e.type === 'summit_plant') toast('🏔 Флаги на вершине!', '8 848 м · открытка с вершины сохранена', 2800);
         if (e.type === 'thermos_brew') nearPop('☕ Чай заварен!');
         if (e.type === 'camp_pick' && e.card) toast(`${e.card.icon} ${e.card.name}`, e.jumped ? 'короткая тропа вывела выше в снежный заряд' : '', 1900);

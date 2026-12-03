@@ -19,6 +19,7 @@ export const CRUMBLE_TIME = 0.90;   // seconds a fragile snow cornice holds befo
 export const ANCHOR_MAX = 1.5;      // seconds you can hold the active ice-axe anchor (K2)
 export const ANCHOR_CD = 3.2;       // cooldown before anchoring again
 // avalanche: rumbles for CHASE_WARN s, then rolls up from CHASE_START lanes behind at CHASE_SPEED lanes/s
+export const GUIDE_ROWS = 10, GUIDE_PACE = 1.4; // Lantern Sherpa: rows he holds, max seconds he waits per row
 export const CHASE_WARN = 1.15, CHASE_START = 3.0, CHASE_SPEED = 1.55;
 const DZ_CHASE_SPEED = CHASE_SPEED * 0.6; // Everest Death Zone avalanches roll 40% slower
 const FALLS = new Set(['crevasse', 'stream', 'swept', 'wind', 'crumble']); // what the Sherpa rope catches
@@ -37,7 +38,8 @@ export function createSim(world, opts = {}) {
     anchor: 0, anchorCd: 0, anchorHeld: false, // active K2 ice-axe anchor (Shift/E)
     nearMissCd: 0, nearMisses: 0, nearMissLanes: new Set(), // close-call bonus cooldown, count & once-per-lane guard
     starlightCount: 0, starlightUsed: new Set(), // Everest Death Zone Starlight Stepping Stones
-    balconyDone: false, guideUntil: 0, // Everest Balcony campfire + Sherpa lantern guide
+    balconyDone: false, // Everest Balcony campfire
+    guide: null, guideDone: false, hold: new Map(), // Lantern Sherpa crossing guard: { lane, end, wait }; held rows -> { off, since }
     goldenYakCaught: false, // Geneva Spur clear-window Golden Sherpa Yak bonus
     summitWait: false, summitPlanted: false, summitPlantT: 0, // interactive Everest summit flag planting
     chase: null,          // { phase: 'warn' | 'run' | 'done', front (lane float), t0, start }
@@ -54,6 +56,16 @@ export function createSim(world, opts = {}) {
   };
 
   const emit = (type, data = {}) => s.events.push({ type, t: s.t, ...data });
+  // Lantern Sherpa (crossing guard): the row he stands on and the one behind it stand still while you follow him.
+  // Each row keeps its own clock; a held row's clock stops, so movers freeze in place and resume where they were.
+  const laneT = (n, t = s.t) => { const h = s.hold.get(n); return h ? t - h.off - (h.since != null ? s.t - h.since : 0) : t; };
+  const isHeld = (n) => s.hold.get(n)?.since != null;
+  const setHeld = (n, on) => {
+    let h = s.hold.get(n);
+    if (on) { if (!h) s.hold.set(n, h = { off: 0, since: null }); if (h.since == null) h.since = s.t; }
+    else if (h && h.since != null) { h.off += s.t - h.since; h.since = null; }
+  };
+  function startGuide() { s.guide = { lane: s.lane + 1, end: s.lane + GUIDE_ROWS, wait: 0 }; s.guideDone = true; emit('guide', { rows: GUIDE_ROWS }); }
   const laneObj = (n) => world.getLane(n);
   const hasTwist = (id) => s.twists.includes(id);
 
@@ -146,12 +158,12 @@ export function createSim(world, opts = {}) {
       emit('crumble_warn', { lane: s.lane, x: Math.round(s.x) });
     }
     if (isPlatformLane(lane.type)) {
-      const p = platformAt(lane, s.x, s.t, LAND_TOL);
+      const p = platformAt(lane, s.x, laneT(s.lane), LAND_TOL);
       if (!p) return die(lane.type === 'stream' ? 'stream' : 'crevasse');
-      const [a, b] = platformSpan(lane, p, s.t);
+      const [a, b] = platformSpan(lane, p, laneT(s.lane));
       s.x = Math.max(a + 0.2, Math.min(b - 0.2, s.x)); // pulled safely onto it
       s.riding = p;
-      s.rideOffset = s.x - moverX(lane, p, s.t);
+      s.rideOffset = s.x - moverX(lane, p, laneT(s.lane));
     }
     if (s.lane > s.maxLane) {
       s.maxLane = s.lane;
@@ -176,7 +188,6 @@ export function createSim(world, opts = {}) {
       if (lane.special === 'balcony' && !s.balconyDone) {
         s.balconyDone = true;
         s.o2 = 1; s.o2Low = false; s.o2Pause = Math.max(s.o2Pause, 2.0);
-        s.guideUntil = s.lane + 20;
         emit('balcony', { lane: s.lane, x: lane.balconyStoveX ?? s.x });
       }
       const avLanes = world.avalancheLanes || [world.avalancheLane];
@@ -191,7 +202,7 @@ export function createSim(world, opts = {}) {
       // K2 Campfire 1-of-3 Choice Cards: triggers once per K2 camp (Camp I..IV) when climbing in
       if (world.mountain === 'k2' && lane.campEntry && !opts.noCampCards && !s.campCardsDone.has(lane.campBand)) {
         s.campCardsDone.add(lane.campBand);
-        if (hasTwist('sherpa_scout')) s.guideUntil = Math.max(s.guideUntil, s.lane + 34);
+        if (hasTwist('sherpa_scout')) startGuide();
         const cards = rollCampCards(s, world);
         s.pendingCamp = { band: lane.campBand, lane: s.lane, name: lane.campName, key: lane.campKey, cards };
         s.queue = null;
@@ -257,7 +268,7 @@ export function createSim(world, opts = {}) {
     }
     // Close call ("Близко!"): reward bold forward timing once per lane (prevents sideways farming)
     if (s.started && s.alive && s.facing === 'up' && s.nearMissCd <= 0 && !wasSliding && !s.nearMissLanes.has(s.lane)) {
-      const nm = nearMissAt(lane, s.x, s.t);
+      const nm = isHeld(s.lane) ? null : nearMissAt(lane, s.x, laneT(s.lane));
       if (nm) {
         s.nearMissLanes.add(s.lane);
         s.nearMissCd = 1.05;
@@ -353,7 +364,7 @@ export function createSim(world, opts = {}) {
     } else if (card.id === 'spare_rope') {
       s.rope = 1; s.axe = 1; s.anchorCd = 0;
     } else if (card.id === 'sherpa_scout') {
-      s.guideUntil = Math.max(s.guideUntil, s.lane + 34);
+      startGuide();
     } else if (card.id === 'bold_shortcut') {
       const target = findSafeShortcutTarget(world, s.lane);
       if (target) {
@@ -418,17 +429,28 @@ export function createSim(world, opts = {}) {
       if (s.hop >= 1) land();
     } else if (s.riding) {
       const lane = laneObj(s.lane);
-      s.x = moverX(lane, s.riding, s.t) + s.rideOffset;
+      s.x = moverX(lane, s.riding, laneT(s.lane)) + s.rideOffset;
       if (Math.abs(s.x) > COLS + 0.55) die('swept');
     }
     if (!s.alive) return;
+
+    // Lantern Sherpa: appears in a few Everest runs (and from the K2 scout card), walks a row ahead for GUIDE_ROWS rows.
+    // He steps up shortly after you reach his row, or after GUIDE_PACE s anyway, so you have to keep his rhythm.
+    if (world.guideLane >= 0 && !s.guideDone && s.started && s.lane >= world.guideLane && s.lane < summitLane - GUIDE_ROWS) startGuide();
+    if (s.guide) {
+      const g = s.guide; g.wait += dt;
+      if ((s.lane >= g.lane && g.wait >= 0.35) || g.wait >= GUIDE_PACE) { g.lane++; g.wait = 0; }
+      if (g.lane > g.end) { s.guide = null; emit('guide_end'); }
+    }
+    for (const n of s.hold.keys()) if (!s.guide || (n !== s.guide.lane && n !== s.guide.lane - 1)) setHeld(n, false);
+    if (s.guide) { setHeld(s.guide.lane, true); setHeld(s.guide.lane - 1, true); }
 
     // Hazards on the lane we're (mostly) in
     // forgiving: you count as being in the new lane only near the end of the hop
     const curLane = s.hop >= 0 && s.hop > 0.8 ? s.toLane : (s.hop >= 0 ? s.fromLane : s.lane);
     const lane = laneObj(curLane);
     if (s.invuln <= 0) {
-      const h = hazardAt(lane, s.x, s.t);
+      const h = hazardAt(lane, s.x, laneT(curLane), isHeld(curLane));
       if (h) die(h === 'serac' ? 'serac' : lane.type === 'queue' ? 'queue' : 'hit:' + h);
     }
     if (!s.alive) return;
@@ -468,7 +490,7 @@ export function createSim(world, opts = {}) {
     }
 
     // Wind gusts push you one column (Death Zone & K2 ridges). Crampons, grip twist, cold buffer, active anchor, or standing leeward of a boulder shields you!
-    if (lane.type === 'wind' && s.hop < 0 && !(s.crampons > 0) && !hasTwist('grip_crampons') && !(s.coldBuf > 0)) {
+    if (lane.type === 'wind' && s.hop < 0 && !isHeld(curLane) && !(s.crampons > 0) && !hasTwist('grip_crampons') && !(s.coldBuf > 0)) {
       const w = windState(lane, s.t);
       const gustId = Math.floor((s.t + lane.phase) / lane.period);
       if (w.blowing && s.windGust.get(curLane) !== gustId) {
@@ -493,5 +515,5 @@ export function createSim(world, opts = {}) {
   }
 
   function drain() { const e = s.events; s.events = []; return e; }
-  return { state: s, input, setAnchor, plantSummitFlag, chooseCampCard, step, drain };
+  return { state: s, laneT, input, setAnchor, plantSummitFlag, chooseCampCard, step, drain };
 }

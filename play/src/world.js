@@ -330,6 +330,7 @@ export function createWorld(seed, opts = {}) {
   const YETI_FROM = isK2 ? -1 : (((baseSeed >>> 3) & 1) ? 26 + ((baseSeed >>> 5) % 50) : -1);
   const AVAL_LANE = isK2 ? k2.avalancheLanes[0] : (64 + ((baseSeed >>> 7) % 24)); // calm lane where Icefall avalanche starts
   const DZ_AVAL_LANE = !isK2 ? (528 + ((baseSeed >>> 13) % 16)) : -1;            // second sprint: Death Zone night avalanche past Balcony
+  const GUIDE_LANE = !isK2 && ((baseSeed >>> 19) % 100) < 10 ? 110 + ((baseSeed >>> 9) % 440) : -1; // Lantern Sherpa shows up in ~1 run in 10
   const DZ_AVAL_EARLY = !isK2 ? (457 + ((baseSeed >>> 17) % 12)) : -1;          // first Death Zone sprint, just past South Col
   const avalancheLanes = isK2 ? k2.avalancheLanes : [AVAL_LANE, DZ_AVAL_EARLY, DZ_AVAL_LANE];
   const stormPhase = ((baseSeed >>> 11) % 1000) / 1000 * WEATHER_PERIOD;
@@ -835,7 +836,7 @@ export function createWorld(seed, opts = {}) {
     mountain, baseAlt, summitAlt, summitLane, o2From, queueLanes,
     getLane, pathAt, biomeAt: worldBiomeAt, altitudeAt: worldAltAt, o2TankSeconds: worldO2Sec, segmentHasVoid,
     summitOpen, seed: baseSeed, yetiFrom: YETI_FROM,
-    avalancheLane: AVAL_LANE, avalancheLanes, stormPhase, storms,
+    avalancheLane: AVAL_LANE, avalancheLanes, guideLane: GUIDE_LANE, stormPhase, storms,
     checkpointSpecs: isK2 ? k2.checkpointSpecs : null,
     camps, attachPartnerGifts,
     signs,
@@ -866,7 +867,7 @@ function stepDisp(st, t) {
 export const queueMoving = (lane, t) => ((((t + lane.stepper.phase) % lane.stepper.period) + lane.stepper.period) % lane.stepper.period) < lane.stepper.move;
 
 // Deadly overlap with moving things at column-float x (player half-width 0.32)
-export function hazardAt(lane, x, t) {
+export function hazardAt(lane, x, t, moversOnly = false) {
   if (!lane) return null;
   const half = 0.30;
   if (lane.movers && !lane.platform) {
@@ -878,6 +879,7 @@ export function hazardAt(lane, x, t) {
       if (x + half > a + 0.08 && x - half < b - 0.08) return m.kind;
     }
   }
+  if (moversOnly) return null; // a row held by the Lantern Sherpa: stopped climbers still block, seracs and boulders wait
   if (lane.type === 'serac') {
     const s = seracState(lane, t);
     if (s.sweeping && Math.abs(x - s.x) < 1.1) return 'serac';
