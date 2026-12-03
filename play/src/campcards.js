@@ -1,6 +1,7 @@
 // K2 Campfire 1-of-3 Choice Cards & Partner Camp Gift presets.
 // Plain, warm Russian copy — zero numbers or stat spreadsheets on cards.
 import { findSafeShortcutTarget } from './world.js';
+import { activeModifierIds } from './k2actions.js';
 
 export const MAX_TWISTS = 3;
 
@@ -82,8 +83,9 @@ export const CAMP_CARDS = [
 export const CARD_BY_ID = new Map(CAMP_CARDS.map((c) => [c.id, c]));
 
 export function rollCampCards(state, world, rand = Math.random) {
-  const owned = new Set(state.twists || []);
-  const canAddTwist = owned.size < MAX_TWISTS;
+  const owned = activeModifierIds(state);
+  const twistCount = Array.isArray(state?.twists) ? state.twists.length : 0;
+  const canAddTwist = twistCount < MAX_TWISTS;
   const pickOne = (arr) => arr[Math.floor(rand() * arr.length)];
   const canShortcut = !!findSafeShortcutTarget(world, state.lane || 0);
 

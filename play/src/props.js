@@ -128,6 +128,84 @@ const FALLBACK = {
     box(l, 6, 4, 12, 4, 2, 1, '#E9C24F'); // small brass memorial plaque
     box(l, 7, 11, 7, 1, 8, 1, '#8C6A4A'); box(l, 8, 16, 7, 4, 2, 1, '#5B8FD0'); // prayer flag
   },
+  // K2 breakable Frozen Supply Crate & shimmering off-line Frozen Cache dare
+  frozen_crate(l) {
+    box(l, 2, 0, 2, 12, 10, 12, '#A67A4B'); // timber crate body
+    box(l, 2, 0, 2, 12, 2, 12, '#5E6B82');  // lower steel frame
+    box(l, 2, 8, 2, 12, 2, 12, '#5E6B82');  // upper steel frame
+    box(l, 7, 2, 1, 2, 6, 14, '#7A8BA3');   // center iron strap
+    box(l, 1, 2, 7, 14, 6, 2, '#7A8BA3');
+    box(l, 3, 10, 3, 10, 2, 10, '#C9E8FA'); // frost crust cap
+    box(l, 5, 12, 5, 6, 1, 6, '#EEF8FF');
+    box(l, 6, 5, 13, 4, 2, 1, '#F2C872');   // brass clasp
+  },
+  ice_crate(l) {
+    box(l, 2, 0, 2, 12, 10, 12, '#5BA8D6'); // crystalline glacier chest
+    box(l, 3, 1, 3, 10, 8, 10, '#8FD4F4');
+    box(l, 2, 0, 2, 12, 2, 12, '#3B6E9C');  // dark ice trim
+    box(l, 2, 8, 2, 12, 2, 12, '#F2C872');  // golden rim
+    box(l, 6, 4, 13, 4, 4, 1, '#FFF3B8');   // gleaming clasp
+    box(l, 3, 10, 3, 10, 2, 10, '#E3F5FF'); // faceted snow/ice top
+    box(l, 5, 12, 5, 6, 2, 6, '#FFFFFF');
+  },
+  // K2 3D Meso-Weenie Chapter Landmarks (placed off playable columns -4..4)
+  k2_baltoro_arch(l) {
+    box(l, 2, 0, 2, 12, 8, 12, '#7C828E');  // moraine cairn base
+    box(l, 3, 8, 3, 10, 9, 10, '#9197A3');
+    box(l, 4, 17, 4, 8, 7, 8, '#6B7280');
+    box(l, 5, 24, 5, 6, 2, 6, '#F2F6FB');   // snow cap
+    box(l, 7, 26, 7, 2, 12, 2, '#8C6A4A');  // prayer pole spire
+    box(l, 9, 34, 7, 5, 3, 1, '#5B8FD0');   // fluttering prayer pennants
+    box(l, 9, 30, 7, 5, 3, 1, '#D4574E');
+    box(l, 9, 26, 7, 4, 2, 1, '#E9C24F');
+  },
+  k2_chimney_slab(l) {
+    box(l, 1, 0, 1, 12, 18, 14, '#4B5468'); // lower granite cliff slab
+    box(l, 2, 18, 2, 10, 14, 12, '#5D677E');
+    box(l, 3, 32, 3, 8, 10, 10, '#3D4559');
+    box(l, 2, 17, 12, 9, 2, 3, '#EBF3FA');  // snow ledges
+    box(l, 3, 42, 3, 8, 2, 10, '#F5F9FD');
+    box(l, 12, 4, 7, 1, 34, 1, '#D4574E');  // fixed climbing rope along slab face
+    box(l, 11, 14, 6, 2, 2, 3, '#C9D2DC');  // steel piton anchors
+    box(l, 11, 28, 6, 2, 2, 3, '#C9D2DC');
+  },
+  k2_basalt_spire(l) {
+    box(l, 1, 0, 1, 14, 14, 14, '#262C3D'); // dark obsidian-basalt base
+    box(l, 2, 14, 2, 12, 12, 12, '#343C52');
+    box(l, 4, 26, 3, 8, 12, 9, '#222838');
+    box(l, 6, 38, 5, 5, 10, 6, '#3C455E');  // razor pinnacle
+    box(l, 6, 48, 5, 4, 2, 5, '#EBF3FA');
+    box(l, 3, 12, 13, 4, 14, 1, '#DCE8F5'); // wind-carved snow streak
+    box(l, 9, 24, 11, 3, 12, 1, '#EEF5FC');
+  },
+  k2_serac_wall(l) {
+    box(l, 1, 0, 1, 14, 16, 14, '#5A9FD4'); // deep turquoise glacier wall
+    box(l, 2, 16, 2, 12, 14, 12, '#7FC0EA');
+    box(l, 3, 30, 3, 10, 10, 10, '#B5DCF5');
+    box(l, 4, 40, 4, 8, 4, 8, '#F2FAFF');   // sunlit snow cornice top
+    box(l, 12, 6, 3, 4, 18, 4, '#9AD0F0');  // faceted ice pillar
+    box(l, 12, 24, 3, 4, 2, 4, '#FFFFFF');
+  },
+  k2_bottleneck_arch(l) {
+    box(l, 0, 0, 1, 12, 24, 14, '#4789C2'); // towering glacier column
+    box(l, 1, 24, 2, 14, 14, 12, '#6EB4E4');
+    box(l, 2, 38, 2, 20, 10, 12, '#9AD1F2'); // dramatic overhanging turquoise ice brow
+    box(l, 4, 48, 3, 18, 3, 10, '#EAF6FF');
+    // Hanging icicle fangs under the overhang
+    box(l, 16, 32, 4, 2, 6, 2, '#D7F0FF');
+    box(l, 20, 30, 8, 2, 8, 2, '#E8F7FF');
+    box(l, 14, 34, 10, 2, 4, 2, '#C7E7FA');
+  },
+  k2_summit_beacon(l) {
+    box(l, 2, 0, 2, 12, 6, 12, '#5E687E');  // summit stone cairn
+    box(l, 4, 6, 4, 8, 6, 8, '#7A859C');
+    box(l, 5, 12, 5, 6, 2, 6, '#FFFFFF');
+    box(l, 6, 14, 6, 2, 22, 2, '#E6EDF5');  // main beacon mast
+    box(l, 8, 29, 6, 7, 4, 1, '#F2C872');   // golden sunrise pennant
+    box(l, 8, 24, 6, 6, 3, 1, '#E87A9E');
+    box(l, 8, 20, 6, 6, 3, 1, '#5B8FD0');
+    box(l, 5, 36, 5, 4, 3, 4, '#FFE699');   // gleaming brass crown
+  },
 };
 
 export function getPropGeometry(kind) {

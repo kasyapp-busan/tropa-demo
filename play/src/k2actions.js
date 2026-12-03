@@ -3,6 +3,7 @@
 // Pure logic (no Three.js or DOM) so it can be unit-tested in Node and shared by sim/view/hud/main.
 import {
   COLS,
+  K2_SUMMIT_LANE,
   isPlatformLane,
   isSlideLane,
   isDeadlyType,
@@ -49,10 +50,17 @@ const EMPTY_ACTION = Object.freeze({
   active: false,
 });
 
-// Detect a frozen supply crate on a lane tile (supports both dedicated lane.crates and obstacle entries).
+// Detect an unsmashed frozen supply crate on a lane tile.
+// When lane.crates is an Array with an entry at x, its smashed state is authoritative
+// (never falls through to stale lane.obstacles entries).
 export function hasCrateAt(lane, x) {
   if (!lane) return false;
-  if (lane.crates && typeof lane.crates.has === 'function' && lane.crates.has(x)) return true;
+  if (Array.isArray(lane.crates)) {
+    const entry = lane.crates.find((c) => c && c.x === x);
+    if (entry) return !entry.smashed;
+  } else if (lane.crates && typeof lane.crates.has === 'function' && lane.crates.has(x)) {
+    return true;
+  }
   const obs = lane.obstacles?.get?.(x);
   return obs === 'frozen_crate' || obs === 'ice_crate';
 }
@@ -232,6 +240,19 @@ function findAdjacentCrate(world, state, curLane, curX) {
   return null;
 }
 
+function isObstacleBlocking(lane, laneN, x, state) {
+  if (!lane?.obstacles?.has?.(x)) return false;
+  const kind = lane.obstacles.get(x);
+  if (kind === 'frozen_crate' || kind === 'ice_crate') {
+    if (state?.brokenCrates?.has?.(`${laneN},${x}`)) return false;
+    if (Array.isArray(lane.crates)) {
+      const entry = lane.crates.find((c) => c && c.x === x);
+      if (entry?.smashed) return false;
+    }
+  }
+  return true;
+}
+
 function needsStabilize(lane, state, curLane, curX, t, mods) {
   if (state.sliding) return true;
   if (!lane) return false;
@@ -239,7 +260,9 @@ function needsStabilize(lane, state, curLane, curX, t, mods) {
   if (state.crumble?.has?.(`${curLane},${curX}`) || lane.fragile?.has?.(curX)) return true;
   if (lane.type === 'wind' && !(state.crampons > 0) && !mods.blocksWind && !(state.coldBuf > 0)) {
     const w = windState(lane, t);
-    if ((w.warning || w.blowing) && !lane.obstacles?.has?.(curX - w.dir)) return true;
+    const blockedUpwind = isObstacleBlocking(lane, curLane, curX - w.dir, state);
+    const blockedDownwind = isObstacleBlocking(lane, curLane, curX + w.dir, state);
+    if ((w.warning || w.blowing) && !blockedUpwind && !blockedDownwind) return true;
   }
   return false;
 }
@@ -284,10 +307,10 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0) {
     }
   }
 
-  const maxTop = world.summitTop ?? (world.summitLane ?? 520) + 6;
+  const maxTop = world.summitTop ?? (world.summitLane ?? K2_SUMMIT_LANE) + 6;
   const vaultTarget = curLane + 2;
   const worthVaulting = !!midLaneObj && (
-    midLaneObj.obstacles?.has?.(curX)
+    isObstacleBlocking(midLaneObj, midLane, curX, state)
     || midLaneObj.fragile?.has?.(curX)
     || isPlatformLane(midLaneObj.type)
     || isDeadlyType(midLaneObj.type)
@@ -296,7 +319,7 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0) {
     const scan = scanCrossedLanes(world, curLane, vaultTarget);
     if (!scan.clamped && scan.landLane === vaultTarget) {
       const destObj = world.getLane(vaultTarget);
-      const blocked = destObj?.obstacles?.has?.(curX) || state.collapsed?.has?.(`${vaultTarget},${curX}`);
+      const blocked = isObstacleBlocking(destObj, vaultTarget, curX, state) || state.collapsed?.has?.(`${vaultTarget},${curX}`);
       const platOk = !destObj || !isPlatformLane(destObj.type) || !!platformAt(destObj, curX, t, 0.42);
       if (!blocked && platOk) {
         return makePrompt('vault', vaultTarget, curX, state);

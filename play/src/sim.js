@@ -36,7 +36,7 @@ export function createSim(world, opts = {}) {
     shield: 0, invuln: 0, idle: 0, queue: null, events: [], windGust: new Map(), vultureWarned: false,
     started: false, collected: new Set(), deathT: 0, summited: false,
     sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false, o2Pause: 0, coldBuf: 0,
-    anchor: 0, anchorCd: 0, anchorHeld: false, anchorAction: null, // active K2 ice-axe anchor/action (Shift/E)
+    anchor: 0, anchorCd: 0, anchorHeld: false, anchorAction: null, anchorUsed: false, // active K2 ice-axe anchor/action (Shift/E)
     nearMissCd: 0, nearMisses: 0, nearMissLanes: new Set(), // close-call bonus cooldown, count & once-per-lane guard
     starlightCount: 0, starlightUsed: new Set(), // Everest Death Zone Starlight Stepping Stones
     balconyDone: false, // Everest Balcony campfire
@@ -82,7 +82,15 @@ export function createSim(world, opts = {}) {
     if (!s.alive || s.pendingCamp) return;
     if (s.summitWait) { plantSummitFlag(); return; }
     s.started = true;
-    if (s.anchor > 0) { s.anchor = 0; s.anchorHeld = false; s.anchorAction = null; emit('anchor_off', { cancelled: true }); }
+    if (s.anchor > 0) {
+      const used = s.anchorUsed;
+      s.anchor = 0;
+      s.anchorHeld = false;
+      s.anchorAction = null;
+      s.anchorUsed = false;
+      if (used) s.anchorCd = Math.max(s.anchorCd, ANCHOR_CD * getModifiers().axeCooldownScale);
+      emit('anchor_off', { cancelled: true, used });
+    }
     if (s.hop >= 0) { s.queue = dir; return; } // buffer one input during a hop
     startHop(dir);
   }
@@ -120,14 +128,17 @@ export function createSim(world, opts = {}) {
       s.started = true;
       s.anchor = ANCHOR_MAX + mods.anchorDurationBonus;
       s.anchorAction = action.kind || 'anchor';
+      s.anchorUsed = false;
       if (s.sliding) {
         // Immediately brake a glassy slide cleanly onto the target/current cell
         s.sliding = false; s.hop = -1; s.lane = s.toLane; s.x = Math.round(s.toX); s.queue = null;
+        s.anchorUsed = true;
       }
       emit('anchor_on', { lane: s.lane, x: s.x, action: s.anchorAction, onPlatform: isPlatformLane(laneObj(s.lane).type) });
     } else if (!held && s.anchor > 0) {
       s.anchor = 0;
       s.anchorAction = null;
+      s.anchorUsed = false;
       s.anchorCd = ANCHOR_CD * mods.axeCooldownScale;
       emit('anchor_off');
     }
@@ -180,7 +191,25 @@ export function createSim(world, opts = {}) {
     const wasSliding = s.sliding;
     if (s.toLane > s.fromLane + 1) {
       const scan = scanCrossedLanes(world, s.fromLane, s.toLane);
-      if (scan.clamped) s.toLane = scan.landLane;
+      if (scan.clamped) {
+        s.toLane = scan.landLane;
+        const clampedLane = laneObj(s.toLane);
+        if (!isPlatformLane(clampedLane.type)) {
+          const rx = Math.max(-COLS, Math.min(COLS, Math.round(s.toX)));
+          if (clampedLane.obstacles.has(rx) || s.collapsed.has(`${s.toLane},${rx}`)) {
+            for (let d = 1; d <= COLS * 2; d++) {
+              let freeCol = null;
+              for (const cand of [rx - d, rx + d]) {
+                if (Math.abs(cand) <= COLS && !clampedLane.obstacles.has(cand) && !s.collapsed.has(`${s.toLane},${cand}`)) {
+                  freeCol = cand;
+                  break;
+                }
+              }
+              if (freeCol != null) { s.toX = freeCol; break; }
+            }
+          }
+        }
+      }
     }
     s.hop = -1; s.x = s.toX; s.lane = s.toLane; s.sliding = false;
     const lane = laneObj(s.lane);
@@ -232,7 +261,7 @@ export function createSim(world, opts = {}) {
         s.chase.phase = 'done'; s.chase.t0 = s.t; s.chasesDone.add(s.chase.start); s.tokens += 5;
         emit('avalanche_end', { bonus: 5 });
       }
-      // K2 Campfire 1-of-3 Choice Cards: triggers once per K2 camp (Camp I..IV) when climbing in
+      // K2 Campfire 1-of-3 Choice Cards: triggers once per K2 camp (Camp I..V) when climbing in
       if (world.mountain === 'k2' && lane.campEntry && !opts.noCampCards && !s.campCardsDone.has(lane.campBand)) {
         s.campCardsDone.add(lane.campBand);
         if (getModifiers().sherpaScout) startGuide();
@@ -440,6 +469,7 @@ export function createSim(world, opts = {}) {
       if (s.anchor <= 0 || !s.anchorHeld) {
         s.anchor = 0;
         s.anchorAction = null;
+        s.anchorUsed = false;
         s.anchorCd = ANCHOR_CD * getModifiers().axeCooldownScale;
         emit('anchor_off');
       }
@@ -450,6 +480,7 @@ export function createSim(world, opts = {}) {
     // Crumbling snow cornices (K2): once stepped on, collapse after CRUMBLE_TIME (slowed while anchored!)
     if (s.crumble.size > 0) {
       const rate = s.anchor > 0 ? 0.35 : 1;
+      if (s.anchor > 0 && s.hop < 0 && s.crumble.has(`${s.lane},${Math.round(s.x)}`)) s.anchorUsed = true;
       for (const [k, elapsed] of s.crumble) {
         const next = elapsed + dt * rate;
         if (next >= CRUMBLE_TIME) {
@@ -539,6 +570,7 @@ export function createSim(world, opts = {}) {
         s.windGust.set(curLane, gustId);
         const curX = Math.round(s.x);
         if (s.anchor > 0) {
+          s.anchorUsed = true;
           emit('wind_shelter', { lane: curLane, x: curX, anchored: true });
         } else if (lane.obstacles.has(curX - w.dir)) {
           emit('wind_shelter', { lane: curLane, x: curX });

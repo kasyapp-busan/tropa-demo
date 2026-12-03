@@ -24,6 +24,7 @@ const GROUNDS = {
   scree: ['#9C948C', '#8C8279', '#A8A097', '#E3ECF8', '#857D76'],
   camp: ['#B9B2A8', '#AFA597', '#C9C1B4', '#FFFBF5'],
   glass: ['#66C2F0', '#58B6EA', '#78CCF4', '#4FAEE6', '#88D4F6'],
+  traverse: ['#647496', '#586788', '#7484A6', '#4E5D7D', '#DCE8F6'],
 };
 // Calm Focus ground palettes: cohesive low-contrast surface tones so hazards, pickups & character pop effortlessly
 const CALM_GROUNDS = {
@@ -39,6 +40,7 @@ const CALM_GROUNDS = {
   scree: ['#9B938B', '#938B83', '#A39B93', '#8D857D'],
   camp: ['#BEB6AC', '#B6AEA3', '#C6BEB4', '#B0A79C'],
   glass: ['#66C2F0', '#5CB9EB', '#72C9F3', '#54B3E7'],
+  traverse: ['#627294', '#5A698A', '#6D7D9F', '#536282'],
 };
 const SKIES = {
   day: ['#89BCE8', '#CBE0F5', '#F7DEE6'],
@@ -75,8 +77,8 @@ const makeWarmGlowTex = () => _warmGlowTex || (_warmGlowTex = (() => {
 let _warmGlowMat = null;
 const warmGlowMatFn = () => _warmGlowMat || (_warmGlowMat = new THREE.SpriteMaterial({ map: makeWarmGlowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.72, fog: false }));
 
-const DROP_BIOMES = new Set(['lhotse', 'yellow_band', 'south_col', 'death_zone', 'abruzzi', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck']);
-const ICE_CLIFF_BIOMES = new Set(['icefall', 'blue_glacier', 'serac_field', 'lhotse']);
+const DROP_BIOMES = new Set(['lhotse', 'yellow_band', 'south_col', 'death_zone', 'abruzzi', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck', 'traverse_ridge']);
+const ICE_CLIFF_BIOMES = new Set(['icefall', 'blue_glacier', 'serac_field', 'lhotse', 'traverse_ridge']);
 function isDropCell(lane, x) {
   if (lane.summitVoid) return true; // past the top of Everest: only sky and the sea of clouds
   if (lane.movers || lane.type === 'serac') return false; // keep solid snow under cross-moving climbers & seracs
@@ -140,7 +142,7 @@ function signPost(text, x, color = '#F4F1EA', big = false) {
 }
 
 // Small non-blocking ground details so no cell looks empty (stones, snow tufts, cracks, route wands, cairns)
-const TRACK = { moraine: '#968C82', snow: '#E4E8EF', ice: '#C3D8EA', blueice: '#AFCBE3', deepice: '#6DAAD9', obsidian: '#6A7389', granite: '#99A1B3', pass: '#B6A58D', yellowrock: '#BBA67A', scree: '#8A827B' };
+const TRACK = { moraine: '#968C82', snow: '#E4E8EF', ice: '#C3D8EA', blueice: '#AFCBE3', deepice: '#6DAAD9', obsidian: '#6A7389', granite: '#99A1B3', pass: '#B6A58D', yellowrock: '#BBA67A', scree: '#8A827B', traverse: '#8596B8' };
 const STONES = { moraine: ['#8C8279', '#9C948C', '#7A7068'], scree: ['#857D76', '#6E6862'], obsidian: ['#3A4154', '#4B5368', '#788299'], granite: ['#596073', '#6E7588', '#A5ADC0'], pass: ['#A3937D', '#8C7B66', '#E8DFD1'], yellowrock: ['#B9A274', '#A58F63'], snow: ['#87A1C1', '#9CB0CC'], ice: ['#8FBDDF', '#A9CDE8'], blueice: ['#7FAAD3', '#94BBDD'], deepice: ['#5A96C7', '#79B4DF', '#D6ECFA'], camp: ['#8C8279', '#9C948C'] };
 function addDetails(batch, lane, n, platform, span = DECO, calmView = true) {
   const opts = { calmView };
@@ -601,8 +603,9 @@ export function createView(scene, world, sim, opts = {}) {
       c.set(hex).offsetHSL(0, outer && calm && !drop ? -0.14 : 0, (hash2(x, n * 3) - 0.5) * (calm && !outer ? 0.012 : 0.03) + (outer && calm && !drop ? -0.14 : 0));
       if (lane.summitZone && !drop) {
         // the summit dome: bright wind-packed snow that falls away at the edges (cornice rim)
+        const sTop = world.summitTop ?? SUMMIT_TOP;
         c.set(outer ? '#E9EEF6' : r < 0.5 ? '#FBFCFF' : '#F2F6FB');
-        y = -0.17 - (Math.abs(x) > COLS ? (Math.abs(x) - COLS) * 0.22 : 0) - Math.max(0, n - SUMMIT_TOP + 2) * 0.05 * Math.abs(x) / COLS;
+        y = -0.17 - (Math.abs(x) > COLS ? (Math.abs(x) - COLS) * 0.22 : 0) - Math.max(0, n - sTop + 2) * 0.05 * Math.abs(x) / COLS;
       }
       if (lane.summitVoid) m4.makeScale(0.0001, 0.0001, 0.0001);
       else m4.makeTranslation(x, y, 0);
@@ -711,7 +714,7 @@ export function createView(scene, world, sim, opts = {}) {
       batch.addGeometry(e.geometry, placeMatrix(x, y, 0, rot, scale));
     };
     for (const [x, kind] of lane.obstacles) {
-      if (kind === 'tent_mess_tail' || kind === 'snowman' || kind.startsWith('summit_')) continue;
+      if (kind === 'tent_mess_tail' || kind === 'snowman' || kind === 'frozen_crate' || kind === 'ice_crate' || kind.startsWith('summit_')) continue;
       const rot = (hash2(n, x * 5) < 0.5 ? 0 : Math.PI / 2) * (kind.startsWith('tent') ? 1 : hash2(x, n));
       place(kind, kind === 'tent_mess' ? x + 0.5 : x, 1, kind === 'tent_mess' ? 0 : rot);
     }
@@ -728,34 +731,43 @@ export function createView(scene, world, sim, opts = {}) {
       if (hash2(n * 7 + 3, x) < (calm ? 0.16 : 0.45)) { const kind = lane.deco[Math.floor(hash2(x, n * 13) * lane.deco.length)].kind; place(kind, x + (hash2(n, x) - 0.5) * 0.3, 0.85 + hash2(x, n) * 0.35, hash2(x * 7, n) * Math.PI * 2); }
     }
     // Sculpted indie cliffs, glacial ice spires & snowdrift corridor rims along the unplayable sides (merged into lane batch = 0 extra draw calls)
+    // Keyed by both biome AND lane.silhouette so consecutive K2 encounter chunks read with unmistakable 3D edge contrast!
     const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac';
     if (!platform && !hasCrossTraffic) {
-      const iceWall = ICE_CLIFF_BIOMES.has(lane.biome);
+      const sil = lane.silhouette || null;
+      const silIce = sil === 'serac_sweep' || sil === 'bottleneck_arch' || sil === 'crevasse_bridge' || sil === 'ice_slide' || sil === 'snow_shelf';
+      const silBasalt = sil === 'chimney_slot' || sil === 'basalt_spire' || sil === 'chute_cascade' || sil === 'cornice_ridge';
+      const silLow = sil === 'prayer_arch' || sil === 'caravan' || sil === 'welcome_trail';
+      const iceWall = silIce || (!silBasalt && ICE_CLIFF_BIOMES.has(lane.biome));
       const cliffCols = iceWall
         ? ['#B8D9F0', '#9DC7E8', '#E5F2FB']
         : lane.biome === 'yellow_band'
         ? ['#B29A6D', '#9B8458', '#F2EEE6']
-        : ['abruzzi', 'black_pyramid', 'karakoram_ridge', 'bottleneck'].includes(lane.biome)
+        : silBasalt || ['abruzzi', 'black_pyramid', 'karakoram_ridge', 'bottleneck'].includes(lane.biome)
         ? ['#3D4559', '#2F3647', '#DCE7F4']
+        : silLow
+        ? ['#8B847B', '#787168', '#F4F0EA']
         : ['#768399', '#626F85', '#EFF4FA'];
+      const heightBoost = silBasalt ? 1.32 : silIce ? 1.2 : silLow ? 0.65 : 1.0;
+      const rimDensity = silBasalt ? 0.78 : silLow ? 0.34 : 0.68;
       // Soft snowdrift ridge banks right along the outer rim so the 9-column trail feels sculpted into the mountain
       for (const side of [-1, 1]) {
         const rx = side * (COLS + 0.72);
         if (!isDropCell(lane, side * (COLS + 1))) {
-          const rh = 0.16 + hash2(n, side * 5) * 0.14 + (n % 4) * 0.02;
-          batch.addBox(rx - 0.22, 0.04, -0.46, 0.44, rh, 0.92, cliffCols[2]);
+          const rh = (0.16 + hash2(n, side * 5) * 0.14 + (n % 4) * 0.02) * (silBasalt ? 1.45 : 1.0);
+          batch.addBox(rx - 0.22, 0.04, -0.46, 0.44, rh, 0.92, silBasalt ? cliffCols[0] : cliffCols[2]);
         }
         // Stepped cliff walls & glacial spires rising away from the playable trail
         for (let step = 2; step <= Math.min(SPAN - COLS, 5); step++) {
           const cx = side * (COLS + step);
           if (isDropCell(lane, cx)) continue;
           const rnd = hash2(n * 5 + step, side * 19);
-          if (rnd < (step === 2 ? 0.42 : 0.68)) {
-            const baseH = (step - 1) * (iceWall ? 0.62 : 0.48) + rnd * 0.75;
+          if (rnd < (step === 2 ? (silBasalt ? 0.62 : 0.42) : rimDensity)) {
+            const baseH = ((step - 1) * (iceWall ? 0.62 : 0.48) + rnd * 0.75) * heightBoost;
             const w = 0.92 + (rnd * 0.28);
             batch.addBox(cx - w / 2, 0.0, -0.5, w, baseH, 1.0, cliffCols[step % 2]);
             batch.addBox(cx - w * 0.46, baseH, -0.46, w * 0.92, 0.14, 0.92, cliffCols[2]); // crisp snow cap!
-            if (iceWall && rnd > 0.6) batch.addBox(cx - 0.24, baseH + 0.14, -0.24, 0.48, 0.55, 0.48, '#EAF5FD');
+            if (iceWall && rnd > 0.55) batch.addBox(cx - 0.24, baseH + 0.14, -0.24, 0.48, 0.58 * heightBoost, 0.48, '#EAF5FD');
           }
         }
       }
@@ -824,8 +836,46 @@ export function createView(scene, world, sim, opts = {}) {
     if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
     if (lane.special === 'summit' && world.mountain === 'k2') place('summit_tripod', 0.5, 1.2);
     if (lane.summitZone) buildSummitLane(g, batch, lane, n, view);
-    if (lane.landmark === 'resting_climber') place('resting_climber', -(COLS + 1.1), 1.05, 0.25);
-    if (lane.landmark === 'memorial_cairn') place('memorial_cairn', COLS + 1.1, 1.05, -0.2);
+    if (lane.landmark === 'resting_climber' && !platform && !hasCrossTraffic) place('resting_climber', -(COLS + 1.1), 1.05, 0.25);
+    if (lane.landmark === 'memorial_cairn' && !platform && !hasCrossTraffic) place('memorial_cairn', COLS + 1.1, 1.05, -0.2);
+    // K2 3D Meso-Weenie Chapter Landmarks (merged into lane static batch = 0 extra draw calls; guarded against platform/mover clipping & outside -4..4)
+    if (!platform && !hasCrossTraffic) {
+      if (lane.landmark === 'k2_baltoro_arch') {
+        place('k2_baltoro_arch', -(COLS + 1.35), 1.15, 0.15);
+        place('k2_baltoro_arch', COLS + 1.35, 1.15, -0.15);
+        const y0 = 2.45, x0 = -(COLS + 1.25), x1 = COLS + 1.25, N = 22;
+        for (let k = 0; k <= N; k++) {
+          const u = k / N, fx = x0 + (x1 - x0) * u, fy = y0 - Math.sin(u * Math.PI) * 0.35;
+          batch.addBox(fx - 0.25, fy - 0.015, -0.18, 0.5, 0.03, 0.03, '#8C6A4A', false);
+          if (k > 0 && k < N) batch.addBox(fx - 0.14, fy - 0.28, -0.17, 0.28, 0.26, 0.02, PALETTE.prayerFlags[k % 5], false);
+        }
+      }
+      if (lane.landmark === 'k2_chimney_slab') {
+        place('k2_chimney_slab', -(COLS + 1.3), 1.22, 0.08);
+        place('k2_chimney_slab', COLS + 1.3, 1.22, Math.PI - 0.08);
+        place('rope_anchor', -(COLS + 0.65), 1.05, 0);
+        place('rope_anchor', COLS + 0.65, 1.05, Math.PI);
+      }
+      if (lane.landmark === 'k2_basalt_spire') {
+        place('k2_basalt_spire', -(COLS + 1.55), 1.35, 0.12);
+        if (!isDropCell(lane, COLS + 2)) place('k2_basalt_spire', COLS + 1.75, 0.92, -0.4);
+      }
+      if (lane.landmark === 'k2_serac_wall') {
+        place('k2_serac_wall', -(COLS + 1.5), 1.3, 0.1);
+        if (!isDropCell(lane, COLS + 2)) place('serac_tall', COLS + 1.65, 1.15, -0.2);
+      }
+      if (lane.landmark === 'k2_bottleneck_arch') {
+        place('k2_bottleneck_arch', -(COLS + 1.55), 1.35, 0);
+        if (!isDropCell(lane, COLS + 2)) place('k2_serac_wall', COLS + 1.65, 1.05, Math.PI);
+      }
+      if (lane.landmark === 'k2_summit_beacon') {
+        const bx = lane.special === 'summit' ? -(COLS + 0.8) : COLS + 1.2;
+        place('k2_summit_beacon', bx, lane.special === 'summit' ? 1.2 : 1.05, 0.1);
+      }
+    }
+    if (lane.snowShelf && !platform && !lane.summitVoid) {
+      batch.addBox(-COLS - 0.45, 0.015, -0.48, COLS * 2 + 0.9, 0.08, 0.14, '#EFF7FD', false);
+    }
     if (lane.special === 'fork' && lane.fork) {
       // Glowing left/right fork floor markers leading into each branch
       for (let c = -COLS; c <= -1; c++) batch.addBox(c - 0.42, 0.015, -0.42, 0.84, 0.02, 0.84, '#6FB7E8', false);
@@ -854,6 +904,37 @@ export function createView(scene, world, sim, opts = {}) {
       const mesh = makePropMesh(kind); if (!mesh) continue;
       mesh.castShadow = false;
       mesh.position.set(x, 0.12, 0); g.add(mesh); view.pickups.set(x, mesh);
+    }
+    // K2 breakable Frozen Supply Crates & shimmering off-line Frozen Cache dares
+    const crateEntries = [];
+    const seenCrateX = new Set();
+    if (Array.isArray(lane.crates)) {
+      for (const cr of lane.crates) { crateEntries.push(cr); seenCrateX.add(cr.x); }
+    }
+    for (const [cx, kind] of lane.obstacles) {
+      if ((kind === 'frozen_crate' || kind === 'ice_crate') && !seenCrateX.has(cx)) {
+        crateEntries.push({ x: cx, kind: kind === 'ice_crate' ? 'cache' : 'supply', hits: 0, smashed: false });
+      }
+    }
+    if (crateEntries.length) {
+      view.extras.crates = [];
+      for (const cr of crateEntries) {
+        const cg = new THREE.Group();
+        const meshKind = cr.kind === 'cache' ? 'ice_crate' : 'frozen_crate';
+        const cm = makePropMesh(meshKind);
+        if (cm) cg.add(cm);
+        let halo = null;
+        if ((cr.kind === 'cache' || lane.practice === 'crate') && typeof document.createElement === 'function') {
+          halo = new THREE.Sprite(cr.kind === 'cache' ? glowMatFn() : warmGlowMatFn());
+          halo.scale.set(cr.kind === 'cache' ? 1.85 : 1.5, cr.kind === 'cache' ? 1.85 : 1.5, 1);
+          halo.position.set(0, 0.55, 0);
+          cg.add(halo);
+        }
+        cg.position.set(cr.x, 0, 0);
+        cg.visible = !cr.smashed && !sim.state.brokenCrates?.has?.(`${n},${cr.x}`);
+        g.add(cg);
+        view.extras.crates.push({ cr, grp: cg, mesh: cm, halo });
+      }
     }
     // Partner Camp Gift parcel sitting glowing right beside the path
     if (lane.partnerGift && !sim.state.giftsClaimed?.has(lane.partnerGift.key)) {
@@ -1381,7 +1462,7 @@ export function createView(scene, world, sim, opts = {}) {
         }
       }
       if (v.extras.chutes) {
-        const brightLantern = !!sim.state.twists?.includes('bright_lantern');
+        const brightLantern = !!(sim.state.modifiers?.highlightsHazards ?? sim.state.modifiers?.brightLantern ?? sim.state.twists?.includes('bright_lantern'));
         for (const co of v.extras.chutes) {
           const st = chuteState(co.ch, t);
           const earlyWarn = brightLantern && !st.falling && chuteState(co.ch, t + 0.45).warning;
@@ -1482,6 +1563,16 @@ export function createView(scene, world, sim, opts = {}) {
           pg.mesh.rotation.y = Math.sin(t * 1.4) * 0.25;
         }
       }
+      if (v.extras.crates) {
+        for (const item of v.extras.crates) {
+          const alive = !item.cr.smashed && !sim.state.brokenCrates?.has?.(`${v.n},${item.cr.x}`);
+          item.grp.visible = alive;
+          if (alive && item.halo) {
+            const pulse = (item.cr.kind === 'cache' ? 1.85 : 1.5) * (0.9 + 0.15 * Math.sin(t * 3.8 + item.cr.x));
+            item.halo.scale.set(pulse, pulse, 1);
+          }
+        }
+      }
       if (v.extras.sparkles) {
         for (const sp of v.extras.sparkles.values()) {
           if (!sp.visible) continue;
@@ -1497,7 +1588,7 @@ export function createView(scene, world, sim, opts = {}) {
         if (hug > 0) { pt.userData.hugT = Math.max(0, hug - dt); pt.position.y = Math.abs(Math.sin(hug * 11)) * 0.3; }
         else pt.position.y = Math.abs(Math.sin(t * 2.2)) * 0.03; // shifts from foot to foot in the cold
       }
-      const flagHuntGold = !!sim.state.twists?.includes('flag_hunt') && isDeadlyType(lane.type);
+      const flagHuntGold = !!(sim.state.modifiers?.goldRiskyFlags ?? sim.state.twists?.includes('flag_hunt')) && isDeadlyType(lane.type);
       const gold = weatherPhase === 'clear' || flagHuntGold;
       for (const [, pk] of v.pickups) { if (pk.visible) { pk.rotation.y = t * (gold ? 4.4 : 2.2); pk.position.y = (gold ? 0.18 : 0.14) + Math.sin(t * 3 + v.n) * 0.05; } }
     }

@@ -70,7 +70,6 @@ export function createInput(el, onDir, opts = {}) {
   });
   window.addEventListener('keyup', (e) => {
     if (isActionKey(e.code)) {
-      if (!enabled()) return;
       fireAction(false, e.code);
     }
   });

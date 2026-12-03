@@ -147,15 +147,17 @@ export const ROUTE = [
 ];
 
 export const K2_ROUTE = [
-  { alt: 3600, u: 0.46, v: 0.94, name: 'Базовый лагерь K2' },
-  { alt: 4200, u: 0.66, v: 0.80 },
-  { alt: 4720, u: 0.72, v: 0.72, name: 'Лагерь I', camp: true },
-  { alt: 5490, u: 0.69, v: 0.62, name: 'Лагерь II', camp: true },
-  { alt: 6550, u: 0.64, v: 0.53, name: 'Лагерь III', camp: true },
-  { alt: 7420, u: 0.59, v: 0.47, name: 'Лагерь IV', camp: true },
-  { alt: 8050, u: 0.54, v: 0.42 },
-  { alt: 8611, u: 0.50, v: 0.38, name: 'Вершина K2' },
+  { alt: 3600, lane: 0,    u: 0.46,  v: 0.94,  name: 'Базовый лагерь K2' },
+  { alt: 3934, lane: 80,   u: 0.60,  v: 0.84 },
+  { alt: 4327, lane: 174,  u: 0.72,  v: 0.74,  name: 'Лагерь I',            camp: true, band: 1, key: 'k2_1' },
+  { alt: 5162, lane: 374,  u: 0.70,  v: 0.65,  name: 'Лагерь II',           camp: true, band: 2, key: 'k2_2' },
+  { alt: 5997, lane: 574,  u: 0.65,  v: 0.56,  name: 'Лагерь III',          camp: true, band: 3, key: 'k2_3' },
+  { alt: 6916, lane: 794,  u: 0.59,  v: 0.47,  name: 'Лагерь IV · Плечо',   camp: true, band: 4, key: 'k2_4' },
+  { alt: 7834, lane: 1014, u: 0.545, v: 0.425, name: 'Лагерь V · Высотный', camp: true, band: 5, key: 'k2_5' },
+  { alt: 8411, lane: 1152, u: 0.52,  v: 0.398 },
+  { alt: 8611, lane: 1200, u: 0.50,  v: 0.38,  name: 'Вершина K2',          summit: true },
 ];
+export const K2_CAMP_PINS = K2_ROUTE.filter((r) => r.camp);
 
 function interpRoute(route, alt) {
   const a = Math.max(route[0].alt, Math.min(route[route.length - 1].alt, alt));
@@ -775,7 +777,7 @@ export function createRouteMap() {
   const campsGrp = new THREE.Group(); root.add(campsGrp);
   const climbersGrp = new THREE.Group(); root.add(climbersGrp);
   const markers = new Map();
-  let plume = null, currentMountain = null, lanternSprites = [], climberAgents = [];
+  let plume = null, currentMountain = null, lanternSprites = [], climberAgents = [], activeCampPins = [];
 
   // "you are here" beacon: a light beam rising from the trail, a white stem, a big faceted gem with a white rim
   // and halo floating above the flags, plus pulse rings spreading on the trail. Crimson for a run, gold on Stats.
@@ -853,10 +855,11 @@ export function createRouteMap() {
     clearGroup(climbersGrp);
     lanternSprites = [];
     climberAgents = [];
+    activeCampPins = [];
 
     const route = mountain === 'k2' ? K2_ROUTE : ROUTE;
     const minAlt = route[0].alt, maxAlt = route[route.length - 1].alt;
-    // Camp tent clusters + warm glowing camp lanterns
+    // Camp tent clusters + warm glowing camp lanterns (+ crisp camp route pins for K2's 5 camps)
     for (let i = 0; i < route.length; i++) {
       const r = route[i];
       if (!r.camp && i !== 0) continue;
@@ -869,6 +872,15 @@ export function createRouteMap() {
         tnt.position.set(p.x + Math.cos(ang) * (1.6 + k * 0.5), p.y, p.z + Math.sin(ang) * (1.4 + k * 0.4));
         campsGrp.add(tnt);
       }
+      if (r.camp) {
+        activeCampPins.push({ key: r.key || `${mountain}_${activeCampPins.length + 1}`, band: r.band || activeCampPins.length + 1, name: r.name, alt: r.alt, lane: r.lane ?? null, pos: p.clone() });
+        if (mountain === 'k2') {
+          const pin = pinMarker('#E89B5F', 3.4);
+          pin.scale.setScalar(0.55);
+          pin.position.set(p.x, p.y + 0.55, p.z);
+          campsGrp.add(pin);
+        }
+      }
       // Warm camp lantern glow (shimmers softly, especially magical in After Dark / Aurora!)
       const lSp = new THREE.Sprite(new THREE.SpriteMaterial({
         map: softParticleTex(), color: '#FFD38A', transparent: true, opacity: 0.65,
@@ -879,6 +891,12 @@ export function createRouteMap() {
       lSp.userData.phase = i * 1.7;
       campsGrp.add(lSp);
       lanternSprites.push(lSp);
+    }
+    if (mountain === 'k2') {
+      const top = route[route.length - 1];
+      const sf = flagMesh('#F2C872', 4.6);
+      sf.position.copy(surfacePoint(top.u, top.v, 0.35, mountain));
+      campsGrp.add(sf);
     }
 
     // Tiny lively expedition climbers slowly ascending along the route
@@ -1078,5 +1096,5 @@ export function createRouteMap() {
     snow.update(dt);
     plume?.update(dt);
   }
-  return { scene, camera, update, set, orbit, setDragging, setFrame, project, hitsMountain };
+  return { scene, camera, update, set, orbit, setDragging, setFrame, project, hitsMountain, getCampPins: () => activeCampPins.map((c) => ({ ...c })) };
 }

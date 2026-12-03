@@ -1,5 +1,7 @@
-// K2 (Chogori — Abruzzi Spur) mountain adapter: 1,200-lane / 6-chapter / 5-camp adventure skeleton.
-// Adheres to the shared Mountain Route Adapter interface (no three.js, no imports from world.js).
+// K2 (Chogori — Abruzzi Spur) mountain adapter: 1,200-lane / 6-chapter / 5-camp adventure.
+// 16 hand-authored 6–14-lane encounter chunks, 4-state wave director (Build → Peak → Fade → Relax),
+// silhouette contrast rule, 4 chunk-aligned forks, and baseline-WASD-solvable border invariants.
+// Pure deterministic logic (no three.js, no imports from world.js).
 import { makeRng } from '../rng.js';
 
 export const K2_BASE_ALT = 3600;
@@ -8,9 +10,9 @@ export const K2_SUMMIT_LANE = 1200;
 export const K2_SUMMIT_TOP = 1208; // interactive K2 summit plateau: 1200..1208, open sky above
 export const K2_M_PER_LANE = (K2_SUMMIT_ALT - K2_BASE_ALT) / K2_SUMMIT_LANE; // ≈ 4.18 m
 export const K2_O2_FROM = 800;     // Chapter 5: Death Zone & The Bottleneck (above Camp IV)
-export const K2_O2_STEP = 10;
+export const K2_O2_STEP = 8;
 export const K2_SUNRISE_FROM = 1175; // Final 25 lanes: golden sunrise break before the summit
-export const K2_CHUNK_SIZE = 10;   // Chunk alignment unit for fork invalidation & encounter chunks
+export const K2_CHUNK_SIZE = 10;   // Chunk alignment unit for fork invalidation
 
 export const K2_QUEUE_LANES = new Set([1152, 1154, 1156]);
 export const K2_QUEUE_GAPS = new Set([1151, 1153, 1155, 1157]);
@@ -28,16 +30,16 @@ export const K2_CHAPTERS = [
   { id: 'traverse_sunrise_push', chapter: 6, name: 'Траверс и рассветный штурм',  from: 1020, to: 1200, campBand: null },
 ];
 
-// Base biome spans across 1,200 lanes (using biome IDs supported by view.js / sky.js / facts.js).
-// Mid-route camps are injected dynamically at each rolled checkpointSpec (no phantom static camp bands).
+// Base biome spans aligned strictly with the 6 Kishōtenketsu chapters (0, 180, 380, 580, 800, 1020, 1200).
 export const K2_BASE_BIOMES = [
-  { id: 'k2_base',       name: 'Базовый лагерь K2',   from: -8,   to: 60,   sky: 'k2_day',  ground: 'moraine',  chapter: 1 },
-  { id: 'abruzzi',       name: 'Ребро Абруцци',       from: 61,   to: 240,  sky: 'k2_day',  ground: 'obsidian', chapter: 1 },
-  { id: 'house_chimney', name: 'Дымоход Хауса',       from: 241,  to: 380,  sky: 'dawn',    ground: 'granite',  chapter: 2 },
-  { id: 'black_pyramid', name: 'Чёрная пирамида',     from: 381,  to: 580,  sky: 'ridge',   ground: 'obsidian', chapter: 3 },
-  { id: 'serac_field',   name: 'Плечо K2',            from: 581,  to: 800,  sky: 'k2_dusk', ground: 'blueice',  chapter: 4 },
-  { id: 'bottleneck',    name: 'Бутылочное горлышко', from: 801,  to: 1199, sky: 'night',   ground: 'deepice',  chapter: 5 },
-  { id: 'k2_summit',     name: 'Вершина K2',          from: 1200, to: 1240, sky: 'sunrise', ground: 'snow',     camp: true, chapter: 6 },
+  { id: 'k2_base',        name: 'Базовый лагерь K2',   from: -8,   to: 60,   sky: 'k2_day',  ground: 'moraine',  chapter: 1 },
+  { id: 'abruzzi',        name: 'Ребро Абруцци',       from: 61,   to: 180,  sky: 'k2_day',  ground: 'obsidian', chapter: 1 },
+  { id: 'house_chimney',  name: 'Дымоход Хауса',       from: 181,  to: 380,  sky: 'dawn',    ground: 'granite',  chapter: 2 },
+  { id: 'black_pyramid',  name: 'Чёрная пирамида',     from: 381,  to: 580,  sky: 'ridge',   ground: 'obsidian', chapter: 3 },
+  { id: 'serac_field',    name: 'Плечо K2',            from: 581,  to: 800,  sky: 'k2_dusk', ground: 'blueice',  chapter: 4 },
+  { id: 'bottleneck',     name: 'Бутылочное горлышко', from: 801,  to: 1020, sky: 'night',   ground: 'deepice',  chapter: 5 },
+  { id: 'traverse_ridge', name: 'Траверс K2',          from: 1021, to: 1199, sky: 'k2_dusk', ground: 'traverse', chapter: 6 },
+  { id: 'k2_summit',      name: 'Вершина K2',          from: 1200, to: 1240, sky: 'sunrise', ground: 'snow',     camp: true, chapter: 6 },
 ];
 
 // 5 K2 camp bands mapping 1-to-1 to k2_1..k2_5 gift keys (each owns a 3-lane camp before chapter end).
@@ -71,13 +73,304 @@ export const K2_CHECKPOINT_BANDS = [
 
 // In-world onboarding practice lanes (Ch 1 & early Ch 2)
 export const K2_PRACTICE_LANES = {
+  crateLead: 27,
   crate: 28,
+  crateExit: 29,
   stabilizeLead: 84,
   stabilize: 85,
+  vaultLead: 209,
   vault: 210,
+  vaultExit: 211,
 };
 
-const K2_WELCOME_END = 25; // Lanes 0..25: pure WASD welcome (no wind/chute/serac/slide/fragile)
+// 3D Meso-Weenie Landmarks placed off the playable edge across all 6 chapters
+export const K2_LANDMARKS = [
+  { lane: 36,   kind: 'k2_baltoro_arch',   chapter: 1, name: 'Арка Балторо' },
+  { lane: 112,  kind: 'k2_baltoro_arch',   chapter: 1, name: 'Каирны ледника' },
+  { lane: 224,  kind: 'k2_chimney_slab',   chapter: 2, name: 'Плиты Дымохода Хауса' },
+  { lane: 326,  kind: 'k2_chimney_slab',   chapter: 2, name: 'Щель Дымохода' },
+  { lane: 420,  kind: 'k2_basalt_spire',   chapter: 3, name: 'Базальтовый шпиль' },
+  { lane: 524,  kind: 'k2_basalt_spire',   chapter: 3, name: 'Монолит Пирамиды' },
+  { lane: 630,  kind: 'k2_serac_wall',     chapter: 4, name: 'Ледяная стена Плеча' },
+  { lane: 742,  kind: 'k2_serac_wall',     chapter: 4, name: 'Сераки Плеча' },
+  { lane: 840,  kind: 'k2_bottleneck_arch', chapter: 5, name: 'Навес Горлышка' },
+  { lane: 960,  kind: 'resting_climber',   chapter: 5, name: 'Привал в зоне смерти' },
+  { lane: 1086, kind: 'k2_bottleneck_arch', chapter: 6, name: 'Ледяная арка траверса' },
+  { lane: 1175, kind: 'k2_summit_beacon',  chapter: 6, name: 'Рассветный тур' },
+  { lane: 1200, kind: 'k2_summit_beacon',  chapter: 6, name: 'Маяк вершины K2' },
+];
+
+// 16 Hand-Authored 6–14-lane Encounter Chunks with strict Border Invariants:
+// - Every chunk starts (idx 0) and ends (idx len-1) on a calm safe/refuge buffer lane.
+// - Never >3 deadly lanes in a row; never consecutive platform lanes (solid bank before & after every stream/crevasse).
+// - Glassy ice slides always come in pairs (never 1-row orphans).
+// - All 16 chunks carry distinct silhouettes so consecutive chunks never blur together.
+// - Encodes the 3 systemic hazard interactions (boulder_shatter, gust_drift, snow_shelf) + Ch 2+ optional Frozen Cache dares.
+const r = (type, waveState, extra = {}) => ({ type, waveState, ...extra });
+
+export const K2_CHUNKS = [
+  // 1. Baltoro Caravan (Ch 1, 8 lanes) — lively porter & yak approach rhythm
+  {
+    id: 'baltoro_caravan', name: 'Караван Балторо', chapters: [1], silhouette: 'caravan', wave: 'build',
+    interaction: null, dare: false, tags: ['moraine', 'movers'],
+    rows: [
+      r('safe', 'relax'),
+      r('porters', 'build'),
+      r('yaks', 'build'),
+      r('snowballs', 'peak'),
+      r('safe', 'fade'),
+      r('yaks', 'peak'),
+      r('porters', 'fade'),
+      r('safe', 'relax', { refuge: true }),
+    ],
+  },
+  // 2. Glacial Ford (Ch 1–2, 8 lanes) — clean stream floes with guaranteed solid banks
+  {
+    id: 'glacial_ford', name: 'Ледниковый брод', chapters: [1, 2], silhouette: 'stream_ford', wave: 'build',
+    interaction: null, dare: false, tags: ['void', 'ice'],
+    rows: [
+      r('safe', 'relax'),
+      r('stream', 'build'),
+      r('safe', 'fade'),
+      r('porters', 'build'),
+      r('safe', 'build'),
+      r('stream', 'peak'),
+      r('snowballs', 'fade'),
+      r('safe', 'relax', { refuge: true }),
+    ],
+  },
+  // 3. Moraine Crates (Ch 1–2, 8 lanes) — Interaction #1: falling boulders shatter crates/cornices
+  {
+    id: 'moraine_crates', name: 'Осыпь и ящики', chapters: [1, 2], silhouette: 'boulder_gate', wave: 'build',
+    interaction: 'boulder_shatter', dare: false, tags: ['rock', 'crate'],
+    rows: [
+      r('safe_rock', 'relax'),
+      r('snowballs', 'build'),
+      r('chute', 'peak', { interaction: 'boulder_shatter', crate: 'supply', guaranteeCrate: true }),
+      r('porters', 'peak'),
+      r('safe_rock', 'fade', { crate: 'supply' }),
+      r('snowballs', 'peak'),
+      r('falling_rock', 'fade'),
+      r('safe_rock', 'relax', { refuge: true }),
+    ],
+  },
+  // 4. Abruzzi Gust Step (Ch 1–3, 9 lanes) — Interaction #2: gusts drift snowballs + granite shelters
+  {
+    id: 'abruzzi_gust_step', name: 'Ветровая ступень', chapters: [1, 2, 3], silhouette: 'gust_alley', wave: 'peak',
+    interaction: 'gust_drift', dare: false, tags: ['rock', 'wind'],
+    rows: [
+      r('safe_rock', 'relax'),
+      r('wind', 'build', { shelter: true }),
+      r('snowballs', 'peak', { interaction: 'gust_drift' }),
+      r('climbers', 'peak'),
+      r('rope', 'fade'),
+      r('wind', 'peak', { shelter: true }),
+      r('snowballs', 'peak', { interaction: 'gust_drift' }),
+      r('falling_rock', 'fade'),
+      r('safe_rock', 'relax', { refuge: true }),
+    ],
+  },
+  // 5. Chimney Squeeze (Ch 2–3, 9 lanes) — House's Chimney narrow walls + Ch 2+ Frozen Cache dare
+  {
+    id: 'chimney_squeeze', name: 'Щель Дымохода', chapters: [2, 3], silhouette: 'chimney_slot', wave: 'peak',
+    interaction: null, dare: true, tags: ['rock', 'narrow'],
+    rows: [
+      r('safe_rock', 'relax'),
+      r('climbers', 'build'),
+      r('falling_rock', 'peak'),
+      r('chute', 'peak'),
+      r('safe_rock', 'fade', { narrow: true, crate: 'cache' }),
+      r('climbers', 'peak'),
+      r('falling_rock', 'peak'),
+      r('snowballs', 'fade'),
+      r('safe_rock', 'relax', { refuge: true }),
+    ],
+  },
+  // 6. Glacier Mirror (Ch 2, 4, 9 lanes) — paired glassy ice slide + crevasse + Frozen Cache dare
+  {
+    id: 'glacier_mirror', name: 'Зеркало ледника', chapters: [2, 4], silhouette: 'ice_slide', wave: 'build',
+    interaction: null, dare: true, tags: ['ice', 'void', 'slide'],
+    rows: [
+      r('safe_ice', 'relax'),
+      r('slide', 'build'),
+      r('slide', 'peak'),
+      r('safe_ice', 'fade'),
+      r('snowballs', 'build'),
+      r('safe_ice', 'build'),
+      r('crevasse', 'peak'),
+      r('safe_ice', 'fade', { crate: 'cache' }),
+      r('safe_ice', 'relax', { refuge: true }),
+    ],
+  },
+  // 7. Rockfall Gallery (Ch 2–4, 9 lanes) — Interaction #1: boulder chutes shatter crates & cornices
+  {
+    id: 'rockfall_gallery', name: 'Галерея камнепада', chapters: [2, 3, 4], silhouette: 'chute_cascade', wave: 'peak',
+    interaction: 'boulder_shatter', dare: true, tags: ['rock', 'chute'],
+    rows: [
+      r('safe_rock', 'relax'),
+      r('falling_rock', 'build'),
+      r('chute', 'peak', { interaction: 'boulder_shatter', crate: 'supply', guaranteeCrate: true }),
+      r('climbers', 'peak'),
+      r('safe_rock', 'fade', { fragile: true, crate: 'cache' }),
+      r('falling_rock', 'peak'),
+      r('chute', 'peak', { interaction: 'boulder_shatter', crate: 'supply', guaranteeCrate: true }),
+      r('snowballs', 'fade'),
+      r('safe_rock', 'relax', { refuge: true }),
+    ],
+  },
+  // 8. Pyramid Switchback (Ch 3–4, 11 lanes) — Black Pyramid basalt walls, wind & chutes
+  {
+    id: 'pyramid_switchback', name: 'Серпантин Пирамиды', chapters: [3, 4], silhouette: 'basalt_spire', wave: 'peak',
+    interaction: 'gust_drift', dare: true, tags: ['rock', 'wind', 'narrow'],
+    rows: [
+      r('safe_rock', 'relax'),
+      r('climbers', 'build'),
+      r('falling_rock', 'build'),
+      r('wind', 'peak', { shelter: true }),
+      r('safe_rock', 'fade', { narrow: true }),
+      r('falling_rock', 'peak'),
+      r('chute', 'peak'),
+      r('wind', 'peak', { shelter: true }),
+      r('snowballs', 'fade', { interaction: 'gust_drift' }),
+      r('rope', 'fade', { crate: 'cache' }),
+      r('safe_rock', 'relax', { refuge: true }),
+    ],
+  },
+  // 9. Cornice Knife (Ch 3–5, 8 lanes) — Interaction #3: anchor snow-shelf clear + fragile ridge
+  {
+    id: 'cornice_knife', name: 'Нож карниза', chapters: [3, 4, 5], silhouette: 'cornice_ridge', wave: 'peak',
+    interaction: 'snow_shelf', dare: true, tags: ['rock', 'ridge', 'shelf'],
+    rows: [
+      r('safe_rock', 'relax'),
+      r('falling_rock', 'build'),
+      r('wind', 'peak', { shelter: true }),
+      r('safe_rock', 'fade', { fragile: true, snowShelf: true, interaction: 'snow_shelf', crate: 'cache' }),
+      r('climbers', 'peak'),
+      r('falling_rock', 'peak'),
+      r('wind', 'fade', { shelter: true }),
+      r('safe_rock', 'relax', { refuge: true }),
+    ],
+  },
+  // 10. Prayer Terrace (Ch 1, 3, 4, 7 lanes) — rhythmic anti-fatigue breather terrace
+  {
+    id: 'prayer_terrace', name: 'Терраса флажков', chapters: [1, 3, 4], silhouette: 'prayer_arch', wave: 'fade',
+    interaction: null, dare: false, tags: ['breather', 'pass'],
+    rows: [
+      r('safe', 'relax', { refuge: true }),
+      r('sherpas', 'build'),
+      r('yaks', 'build'),
+      r('safe', 'fade', { crate: 'supply' }),
+      r('porters', 'peak'),
+      r('snowballs', 'fade'),
+      r('safe', 'relax', { refuge: true }),
+    ],
+  },
+  // 11. Shoulder Bridges (Ch 4–5, 11 lanes) — wide crevasse ladders & gust-drifted glacial floes with clean banks
+  {
+    id: 'shoulder_bridges', name: 'Мосты Плеча', chapters: [4, 5], silhouette: 'crevasse_bridge', wave: 'peak',
+    interaction: 'gust_drift', dare: true, tags: ['ice', 'void'],
+    rows: [
+      r('safe_ice', 'relax'),
+      r('crevasse', 'build'),
+      r('safe_ice', 'fade'),
+      r('falling_ice', 'build'),
+      r('safe_ice', 'build'),
+      r('crevasse_wide', 'peak'),
+      r('safe_ice', 'fade', { crate: 'cache' }),
+      r('wind', 'peak', { shelter: true }),
+      r('safe_ice', 'build'),
+      r('stream', 'peak', { interaction: 'gust_drift' }),
+      r('safe_ice', 'relax', { refuge: true }),
+    ],
+  },
+  // 12. Serac Amphitheatre (Ch 4–6, 9 lanes) — Interaction #2: serac sweeps + wind-drifted snowballs
+  {
+    id: 'serac_amphitheatre', name: 'Амфитеатр сераков', chapters: [4, 5, 6], silhouette: 'serac_sweep', wave: 'peak',
+    interaction: 'gust_drift', dare: true, tags: ['ice', 'serac', 'wind'],
+    rows: [
+      r('safe_ice', 'relax'),
+      r('serac', 'build'),
+      r('falling_ice', 'peak'),
+      r('snowballs', 'peak'),
+      r('safe_ice', 'fade', { crate: 'cache' }),
+      r('wind', 'peak', { shelter: true }),
+      r('snowballs', 'peak', { interaction: 'gust_drift' }),
+      r('serac', 'fade'),
+      r('safe_ice', 'relax', { refuge: true }),
+    ],
+  },
+  // 13. Snow-Shelf Cascade (Ch 3–6, 8 lanes) — Interaction #3: snow-shelf anchor clear + supply crate
+  {
+    id: 'snow_shelf_cascade', name: 'Снежная полка', chapters: [3, 4, 5, 6], silhouette: 'snow_shelf', wave: 'build',
+    interaction: 'snow_shelf', dare: false, tags: ['ice', 'shelf', 'crate'],
+    rows: [
+      r('safe_ice', 'relax'),
+      r('falling_ice', 'build'),
+      r('wind', 'peak', { shelter: true }),
+      r('safe_ice', 'fade', { snowShelf: true, interaction: 'snow_shelf', crate: 'supply' }),
+      r('falling_ice', 'peak'),
+      r('serac', 'peak'),
+      r('snowballs', 'fade'),
+      r('safe_ice', 'relax', { refuge: true }),
+    ],
+  },
+  // 14. Bottleneck Gauntlet (Ch 5–6, 12 lanes) — Death Zone headlamps, seracs, chutes & O2 breathers
+  {
+    id: 'bottleneck_gauntlet', name: 'Коридор Горлышка', chapters: [5, 6], silhouette: 'bottleneck_arch', wave: 'peak',
+    interaction: 'boulder_shatter', dare: true, tags: ['night', 'serac', 'chute'],
+    rows: [
+      r('safe_ice', 'relax', { refuge: true }),
+      r('headlamps', 'build'),
+      r('falling_ice', 'build'),
+      r('serac', 'peak'),
+      r('rope', 'fade'),
+      r('headlamps', 'peak'),
+      r('chute', 'peak', { interaction: 'boulder_shatter', crate: 'supply', guaranteeCrate: true }),
+      r('wind', 'peak', { shelter: true }),
+      r('safe_ice', 'fade', { crate: 'cache' }),
+      r('falling_ice', 'peak'),
+      r('headlamps', 'fade'),
+      r('safe_ice', 'relax', { refuge: true }),
+    ],
+  },
+  // 15. Death Zone Traverse (Ch 5–6, 11 lanes) — High-altitude night rope traverse with cornices & drift
+  {
+    id: 'death_zone_traverse', name: 'Ночной траверс', chapters: [5, 6], silhouette: 'headlamp_line', wave: 'peak',
+    interaction: 'gust_drift', dare: true, tags: ['night', 'shelf', 'wind'],
+    rows: [
+      r('safe_ice', 'relax'),
+      r('headlamps', 'build'),
+      r('falling_ice', 'peak'),
+      r('serac', 'peak'),
+      r('safe_ice', 'fade', { fragile: true, snowShelf: true, interaction: 'snow_shelf' }),
+      r('headlamps', 'peak'),
+      r('wind', 'peak', { shelter: true }),
+      r('snowballs', 'peak', { interaction: 'gust_drift' }),
+      r('rope', 'fade', { crate: 'cache' }),
+      r('falling_ice', 'fade'),
+      r('safe_ice', 'relax', { refuge: true }),
+    ],
+  },
+  // 16. Sunrise Crest Push (Ch 6, 10 lanes) — Final rhythmic synthesis fading into sunrise catharsis
+  {
+    id: 'sunrise_crest_push', name: 'Штурм рассвета', chapters: [6], silhouette: 'sunrise_crest', wave: 'fade',
+    interaction: null, dare: false, tags: ['night', 'sunrise', 'finale'],
+    rows: [
+      r('safe_ice', 'relax', { refuge: true }),
+      r('headlamps', 'build'),
+      r('falling_ice', 'build'),
+      r('rope', 'fade'),
+      r('snowballs', 'peak'),
+      r('headlamps', 'peak'),
+      r('falling_ice', 'peak'),
+      r('safe_ice', 'fade', { crate: 'supply' }),
+      r('snowballs', 'fade'),
+      r('safe_ice', 'relax', { refuge: true }),
+    ],
+  },
+];
+
+const K2_WELCOME_END = 25; // Lanes 0..25: pure WASD welcome (no wind/chute/serac/slide/fragile/crates)
 
 const K2_WELCOME_RECIPE = [
   ['safe', 3],
@@ -97,6 +390,7 @@ export const K2_RECIPES = {
   prayer_pass: [['safe', 2], ['yaks', 3], ['sherpas', 3], ['porters', 3], ['snowballs', 2], ['stream', 1]],
   serac_field: [['safe_ice', 1], ['falling_ice', 3], ['snowballs', 3], ['crevasse_wide', 3], ['slide', 2], ['serac', 2]],
   bottleneck: [['safe_ice', 1], ['headlamps', 3], ['falling_ice', 3], ['snowballs', 2], ['chute', 1], ['serac', 2], ['wind', 1], ['rope', 1]],
+  traverse_ridge: [['rope', 1], ['headlamps', 3], ['falling_ice', 3], ['snowballs', 3], ['serac', 2], ['wind', 1], ['safe_ice', 1]],
 };
 
 const K2_EXTRA_POOLS = {
@@ -109,6 +403,7 @@ const K2_EXTRA_POOLS = {
   prayer_pass: ['climbers', 'falling_rock'],
   serac_field: ['climbers', 'falling_rock'],
   bottleneck: ['snowballs', 'falling_rock'],
+  traverse_ridge: ['falling_rock', 'chute'],
 };
 
 const K2_PICKUPS = [
@@ -120,6 +415,16 @@ const K2_PICKUPS = [
   ['crampons', 0.004, 60],
   ['o2_bottle', 0.01, K2_O2_FROM],
 ];
+
+// Attach a non-enumerable .has(x) lookup to crate arrays so both Array consumers and k2actions.hasCrateAt work seamlessly.
+function makeCrateList(items) {
+  Object.defineProperty(items, 'has', {
+    value(col) { return items.some((c) => !c.smashed && c.x === col); },
+    enumerable: false,
+    configurable: true,
+  });
+  return items;
+}
 
 export function k2AltitudeAt(lane) {
   return Math.round(K2_BASE_ALT + Math.max(0, Math.min(lane, K2_SUMMIT_LANE)) * K2_M_PER_LANE);
@@ -158,25 +463,132 @@ function evalStormWeather(storms, lane, t) {
   return { phase: 'calm', nextPhase: 'warn', k: 0, left: 0, dur: 1 };
 }
 
-function decoForK2(biome) {
+function decoForK2(biome, silhouette = null) {
+  if (silhouette === 'prayer_arch') return ['puja_chorten', 'prayer_pole', 'mani_stone', 'tent_yellow'];
+  if (silhouette === 'caravan') return ['tent_orange', 'tent_yellow', 'mani_stone', 'gear_barrel', 'boulder_a'];
+  if (silhouette === 'chimney_slot' || silhouette === 'basalt_spire') return ['slate_boulder', 'slate_boulder', 'boulder_c', 'rope_anchor'];
+  if (silhouette === 'serac_sweep' || silhouette === 'bottleneck_arch' || silhouette === 'crevasse_bridge') return ['serac_tall', 'serac_tall', 'ice_block_a', 'ice_block_b'];
+  if (silhouette === 'ice_slide' || silhouette === 'snow_shelf') return ['ice_block_a', 'ice_block_b', 'serac_tall'];
+  if (silhouette === 'sunrise_crest') return ['crag_snow', 'prayer_pole', 'ice_block_b', 'boulder_a'];
+  if (silhouette === 'gust_alley' || silhouette === 'cornice_ridge' || silhouette === 'chute_cascade') return ['slate_boulder', 'boulder_c', 'crag_snow'];
   if (biome === 'k2_base') return ['boulder_a', 'boulder_b', 'boulder_c', 'tent_orange', 'tent_yellow', 'prayer_pole', 'mani_stone'];
   if (biome === 'prayer_pass') return ['puja_chorten', 'mani_stone', 'prayer_pole', 'boulder_a', 'tent_yellow'];
-  if (biome === 'blue_glacier' || biome === 'serac_field' || biome === 'bottleneck') return ['ice_block_a', 'ice_block_b', 'serac_tall', 'serac_tall'];
+  if (biome === 'blue_glacier' || biome === 'serac_field' || biome === 'bottleneck' || biome === 'traverse_ridge') return ['ice_block_a', 'ice_block_b', 'serac_tall', 'serac_tall'];
   if (biome === 'abruzzi' || biome === 'house_chimney' || biome === 'black_pyramid' || biome === 'karakoram_ridge') return ['slate_boulder', 'boulder_c', 'slate_boulder', 'ice_block_b'];
   return ['boulder_a', 'boulder_b', 'ice_block_a', 'serac_tall'];
 }
 
 function difficulty(lane) {
-  // Smooth 0..1 curve over the 1,200-lane ascent (reaches 1.0 entering Ch 5/6 Death Zone).
   return Math.max(0, Math.min(1, lane / 960));
 }
 
-// Align a lane upward to the next chunk boundary (strictly after fork.lane + 1).
+// Keep mid/high-altitude K2 projectile lanes thrilling yet readable & fair for baseline WASD (mirrors Everest Death Zone tuning).
+function k2MoverSpecTransform(lane, type, spec) {
+  if (type === 'falling_ice' && lane >= 580) {
+    return { ...spec, speed: [2.0, 2.85], gap: [5.0, 8.2], group: [1, 1] };
+  }
+  if (type === 'falling_rock' && lane >= 380) {
+    return { ...spec, speed: [1.9, 2.75], gap: [4.8, 7.8], group: [1, 1] };
+  }
+  if (type === 'snowballs' && lane >= 580) {
+    return { ...spec, speed: [1.8, 2.65], gap: [4.6, 7.4], group: [1, 1] };
+  }
+  return spec;
+}
+
 export function alignToChunkBoundary(lane, chunkSize = K2_CHUNK_SIZE) {
   return Math.ceil(lane / chunkSize) * chunkSize;
 }
 
-// Build K2's randomized per-run biome table, 5 varying camps, 4 chunk-aligned forks, storms, avalanches & perturbed recipes.
+// 4-state wave cycle: Build Up → Sustain Peak → Peak Fade → Relax
+const WAVE_CYCLE = ['build', 'peak', 'fade', 'relax'];
+
+// Fill a contiguous lane range [start..end] with hand-authored encounter chunks honoring:
+// 1) Teach-before-test onboarding (no wind or slide rows at or before lane 85 Stabilize practice)
+// 2) Chapter eligibility & optional fork branch bias (e.g., no crevasses on karakoram_ridge)
+// 3) Strict silhouette contrast rule (never back-to-back same chunkId or same silhouette, including fork exits!)
+// 4) 4-state wave pacing progression
+function fillChunkSpan(chunkMap, start, end, rng, { branchBiome = null, prevRef, avoidEnd = null } = {}) {
+  let cursor = start;
+  let waveIdx = 0;
+  let lastId = prevRef?.id || null;
+  let lastSil = prevRef?.silhouette || null;
+
+  const allowAtCursor = (c, cur) => {
+    if (cur <= K2_PRACTICE_LANES.stabilize) {
+      for (let i = 0; i < c.rows.length; i++) {
+        if (cur + i <= K2_PRACTICE_LANES.stabilize && (c.rows[i].type === 'wind' || c.rows[i].type === 'slide')) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  while (cursor <= end) {
+    const remaining = end - cursor + 1;
+    if (remaining < 7) break; // tiny gap before forced anchor falls back cleanly to biome recipe
+
+    const chapter = k2ChapterAt(cursor).chapter;
+    const targetWave = WAVE_CYCLE[waveIdx % WAVE_CYCLE.length];
+
+    let pool = K2_CHUNKS.filter((c) => c.rows.length <= remaining && c.chapters.includes(chapter) && allowAtCursor(c, cursor));
+    if (!pool.length) pool = K2_CHUNKS.filter((c) => c.rows.length <= remaining && allowAtCursor(c, cursor));
+    if (!pool.length) break;
+
+    // Fork branch flavor filtering (e.g., Ridge has no crevasses; Glacier favors ice; Pass favors breathers/movers)
+    if (branchBiome === 'karakoram_ridge') {
+      const noVoid = pool.filter((c) => !c.tags.includes('void'));
+      if (noVoid.length >= 2) pool = noVoid;
+    } else if (branchBiome === 'blue_glacier' || branchBiome === 'serac_field') {
+      const icy = pool.filter((c) => c.tags.includes('ice') || c.tags.includes('serac') || c.tags.includes('shelf') || c.tags.includes('night'));
+      if (icy.length >= 2) pool = icy;
+    } else if (branchBiome === 'prayer_pass') {
+      const warm = pool.filter((c) => !c.tags.includes('void'));
+      if (warm.length >= 2) pool = warm;
+    }
+
+    const noPrevClash = (c) => c.id !== lastId && c.silhouette !== lastSil;
+    // If < 16 lanes remain after placing c, c could become the final chunk in this span (e.g. only 7 lanes left
+    // and the sole 7-lane chunk clashes with c/avoidEnd), so enforce avoidEnd contrast strictly below 16!
+    const noEndClash = (c) => !avoidEnd || (remaining - c.rows.length >= 16) || (c.id !== avoidEnd.id && c.silhouette !== avoidEnd.silhouette);
+
+    // Strict silhouette contrast rule: NEVER pick same chunkId OR same silhouette back-to-back (including span exit!)
+    let contrasted = pool.filter((c) => noPrevClash(c) && noEndClash(c));
+    if (!contrasted.length) {
+      contrasted = K2_CHUNKS.filter((c) => c.rows.length <= remaining && allowAtCursor(c, cursor) && noPrevClash(c) && noEndClash(c));
+    }
+    if (!contrasted.length) break;
+    pool = contrasted;
+
+    // Soft wave-director preference (keeps entropy high while steering Build → Peak → Fade)
+    const waveMatch = targetWave === 'relax'
+      ? pool.filter((c) => c.wave === 'fade' || c.wave === 'build')
+      : pool.filter((c) => c.wave === targetWave);
+    const chosen = (waveMatch.length && rng.chance(0.65)) ? rng.pick(waveMatch) : rng.pick(pool);
+
+    for (let i = 0; i < chosen.rows.length; i++) {
+      chunkMap.set(cursor + i, {
+        chunkId: chosen.id,
+        chunkName: chosen.name,
+        silhouette: chosen.silhouette,
+        chunkLaneIdx: i,
+        chunkLen: chosen.rows.length,
+        row: chosen.rows[i],
+        chapter,
+        interaction: chosen.rows[i].interaction || null,
+      });
+    }
+
+    lastId = chosen.id;
+    lastSil = chosen.silhouette;
+    cursor += chosen.rows.length;
+    waveIdx++;
+  }
+  if (prevRef) { prevRef.id = lastId; prevRef.silhouette = lastSil; }
+}
+
+// Build K2's randomized per-run biome table, 5 varying camps, 4 chunk-aligned forks, 16-chunk schedule, storms & avalanches.
 function buildK2Layout(baseSeed) {
   const r = makeRng(baseSeed ^ 0x9e3779b9);
 
@@ -212,7 +624,6 @@ function buildK2Layout(baseSeed) {
       baseOverrides.push({ ...pick, from: s.from + padA, to: s.to - padB });
     }
   }
-  // Guarantee at least 3 random biome swaps across the 1,200-lane expedition
   if (baseOverrides.length < 3) {
     for (const idx of [0, 2, 4]) {
       const sp = swapSpecs[idx];
@@ -222,7 +633,6 @@ function buildK2Layout(baseSeed) {
       if (baseOverrides.length >= 3) break;
     }
   }
-  // Fork branch overrides kept separate so pre-fork segmentHasVoid never mutates retroactively!
   const forkOverrides = [];
   const overrides = [...baseOverrides];
 
@@ -243,8 +653,7 @@ function buildK2Layout(baseSeed) {
     }
   }
 
-  // 4 structural chunk-aligned route forks (one each in Ch 2, Ch 3, Ch 4, Ch 5).
-  // fk.lane sits at (branchFrom - 2), fk.lane + 1 is the immutable decision lane, and branchFrom is a multiple of K2_CHUNK_SIZE!
+  // 4 structural chunk-aligned route forks (Ch 2, Ch 3, Ch 4, Ch 5)
   const forks = [
     {
       idx: 0, chapter: 2, lane: 248, branchFrom: 250, len: 60, chosen: null,
@@ -289,10 +698,25 @@ function buildK2Layout(baseSeed) {
     return x;
   };
 
-  // 3 avalanche sprints spaced across Ch 1, Ch 3, Ch 6
-  const av1 = avoidSpecial(r.int(118, 146));
-  const av2 = avoidSpecial(r.int(518, 546));
-  const av3 = avoidSpecial(r.int(1055, 1105));
+  // 3 avalanche sprints spaced across Ch 1, Ch 3, Ch 6 (keep 13-lane run-out clear of camps/forks/practice/queues)
+  const avoidAval = (ln) => {
+    let x = ln;
+    for (let guard = 0; guard < 60; guard++) {
+      let bad = false;
+      for (let k = 0; k <= 13; k++) {
+        const m = x + k;
+        if (cpForced.has(m) || forkReserved.has(m) || practiceSet.has(m) || K2_QUEUE_LANES.has(m) || K2_QUEUE_GAPS.has(m)) {
+          bad = true; break;
+        }
+      }
+      if (!bad) return x;
+      x++;
+    }
+    return avoidSpecial(ln);
+  };
+  const av1 = avoidAval(r.int(118, 146));
+  const av2 = avoidAval(r.int(518, 546));
+  const av3 = avoidAval(r.int(1055, 1105));
   const avalancheLanes = [av1, av2, av3];
 
   // 3 weather squall pockets spaced across Ch 2, Ch 4, Ch 6
@@ -320,7 +744,7 @@ function buildK2Layout(baseSeed) {
     avoidAll(r.int(828, 868)),
   ]);
 
-  // Per-run enemy & lane recipe perturbation
+  // Per-run enemy & lane recipe perturbation (for transition & welcome rows)
   const recipes = {};
   for (const [id, list] of Object.entries(K2_RECIPES)) {
     const mod = list.map(([t, w]) => [t, Math.max(1, Math.round(w * r.range(0.65, 1.55)))]);
@@ -329,14 +753,67 @@ function buildK2Layout(baseSeed) {
   }
   const speedMul = r.range(0.95, 1.08);
 
-  // Respectful high-altitude landmarks off the playable edge (Phase 2 expands with 3D meso-weenies)
-  const landmarks = new Map([
-    [52, 'memorial_cairn'],
-    [420, 'memorial_cairn'],
-    [742, 'memorial_cairn'],
-    [960, 'resting_climber'],
-    [1086, 'memorial_cairn'],
-  ]);
+  // Build deterministic 16-chunk layout across open spans between forced anchors, strictly aligned at fork boundaries!
+  const chunkMap = new Map();
+  const blocked = new Set();
+  for (let n = 0; n <= K2_WELCOME_END; n++) blocked.add(n);
+  for (const n of practiceSet) blocked.add(n);
+  for (const n of cpForced) blocked.add(n);
+  for (const n of forkReserved) blocked.add(n);
+  for (const n of cacheLanes) blocked.add(n);
+  for (const n of avalancheLanes) blocked.add(n);
+  for (const n of K2_QUEUE_LANES) blocked.add(n);
+  for (const n of K2_QUEUE_GAPS) blocked.add(n);
+  for (let n = K2_SUNRISE_FROM; n <= K2_SUMMIT_TOP; n++) blocked.add(n);
+
+  // Fork branch boundary cuts ensure chunks NEVER straddle fk.branchFrom or fk.branchFrom + fk.len
+  const hardCuts = new Set();
+  for (const fk of forks) {
+    hardCuts.add(fk.branchFrom);
+    hardCuts.add(fk.branchFrom + fk.len);
+  }
+
+  const chunkRng = makeRng(baseSeed ^ 0x6c8e9cf5);
+  const prevRef = { id: null, silhouette: null };
+  let spanStart = -1;
+  for (let n = K2_WELCOME_END + 1; n <= K2_SUNRISE_FROM; n++) {
+    const isCut = blocked.has(n) || hardCuts.has(n) || n === K2_SUNRISE_FROM;
+    if (isCut) {
+      if (spanStart >= 0 && n - 1 >= spanStart) {
+        fillChunkSpan(chunkMap, spanStart, n - 1, chunkRng, { prevRef });
+      }
+      spanStart = (!blocked.has(n) && n < K2_SUNRISE_FROM) ? n : -1;
+    } else if (spanStart < 0) {
+      spanStart = n;
+    }
+  }
+
+  // 3D Meso-Weenie Landmarks map (lane -> landmark kind), snapped cleanly onto calm non-mover/non-platform lanes!
+  const CALM_LANDMARK_TYPES = new Set(['safe', 'safe_ice', 'safe_rock', 'rope', 'camp']);
+  const isCalmForLandmark = (ln) => {
+    if (ln >= K2_SUMMIT_LANE) return true;
+    if (ln === K2_SUNRISE_FROM) return true; // sunrise start is always safe_ice
+    if (cpForced.has(ln) || cacheLanes.has(ln) || forkReserved.has(ln) || K2_QUEUE_GAPS.has(ln)) return true;
+    const slot = chunkMap.get(ln);
+    if (slot) return CALM_LANDMARK_TYPES.has(slot.row.type);
+    return false;
+  };
+  const landmarks = new Map();
+  for (const lm of K2_LANDMARKS) {
+    if (lm.lane >= K2_SUMMIT_LANE) {
+      landmarks.set(lm.lane, lm.kind);
+      continue;
+    }
+    let placed = lm.lane;
+    if (!isCalmForLandmark(placed) || landmarks.has(placed)) {
+      for (let d = 1; d <= 12; d++) {
+        if (lm.lane + d < K2_SUMMIT_LANE && isCalmForLandmark(lm.lane + d) && !landmarks.has(lm.lane + d)) { placed = lm.lane + d; break; }
+        if (lm.lane - d > K2_WELCOME_END && isCalmForLandmark(lm.lane - d) && !landmarks.has(lm.lane - d)) { placed = lm.lane - d; break; }
+      }
+    }
+    landmarks.set(placed, lm.kind);
+  }
+  const forkBonusLanes = new Set();
 
   function worldBiomeAt(lane) {
     if (cpZone.has(lane)) return cpZone.get(lane);
@@ -345,8 +822,6 @@ function buildK2Layout(baseSeed) {
     return k2BiomeAt(lane);
   }
 
-  // Biome lookup for segmentHasVoid(refLane): only consults fork overrides whose branch started at or before refLane,
-  // ensuring pre-fork lanes NEVER change pickups when a downstream fork is chosen!
   function segmentBiomeAt(lane, refLane) {
     if (cpZone.has(lane)) return cpZone.get(lane);
     for (const o of forkOverrides) if (refLane >= o.from && lane >= o.from && lane <= o.to) return o;
@@ -354,12 +829,47 @@ function buildK2Layout(baseSeed) {
     return k2BiomeAt(lane);
   }
 
+  function rescheduleForkChunks(fork, branch, invalidateFrom, branchTo) {
+    for (let n = invalidateFrom; n <= branchTo; n++) chunkMap.delete(n);
+    // Find previous chunk before invalidateFrom and first chunk at/after branchTo + 1 for strict contrast
+    let prevChunk = null;
+    for (let m = invalidateFrom - 1; m >= Math.max(0, invalidateFrom - 48); m--) {
+      if (chunkMap.has(m)) { prevChunk = chunkMap.get(m); break; }
+    }
+    let nextChunk = null;
+    for (let m = branchTo + 1; m <= Math.min(K2_SUMMIT_LANE, branchTo + 48); m++) {
+      if (chunkMap.has(m)) { nextChunk = chunkMap.get(m); break; }
+    }
+    const prev = { id: prevChunk?.chunkId || null, silhouette: prevChunk?.silhouette || null };
+    const avoidEnd = nextChunk ? { id: nextChunk.chunkId, silhouette: nextChunk.silhouette } : null;
+    const fRng = makeRng(baseSeed ^ Math.imul(fork.idx + 17, 2654435761) ^ (fork.chosen === 'left' ? 0x51a3 : 0x9b7c));
+
+    // Split [invalidateFrom..branchTo] cleanly around blocked/cache/avalanche lanes so no rescheduled chunk is ever sliced!
+    // Drop sub-spans shorter than the minimum chunk length (7) BEFORE marking isLast so avoidEnd applies to the true final span.
+    const spans = [];
+    let curStart = -1;
+    for (let n = invalidateFrom; n <= branchTo + 1; n++) {
+      const cut = n > branchTo || blocked.has(n) || cacheLanes.has(n) || avalancheLanes.includes(n);
+      if (cut) {
+        if (curStart >= 0 && n - curStart >= 7) spans.push([curStart, n - 1]);
+        curStart = -1;
+      } else if (curStart < 0) {
+        curStart = n;
+      }
+    }
+    for (let si = 0; si < spans.length; si++) {
+      const [s0, s1] = spans[si];
+      const isLast = si === spans.length - 1;
+      fillChunkSpan(chunkMap, s0, s1, fRng, { branchBiome: branch.id, prevRef: prev, avoidEnd: isLast ? avoidEnd : null });
+    }
+  }
+
   return {
-    worldBiomeAt, segmentBiomeAt,
+    worldBiomeAt, segmentBiomeAt, rescheduleForkChunks,
     baseOverrides, forkOverrides, overrides,
     checkpointSpecs, cpForced, cpZone,
-    avalancheLanes, storms, cacheLanes, recipes, speedMul,
-    forks, forkByLane, forkGateByLane, landmarks,
+    avalancheLanes, storms, cacheLanes, forkBonusLanes, recipes, speedMul,
+    forks, forkByLane, forkGateByLane, landmarks, chunkMap,
   };
 }
 
@@ -367,14 +877,15 @@ export function createK2Adapter(baseSeed, opts = {}) {
   const k2 = buildK2Layout(baseSeed);
   const camps = k2.checkpointSpecs.map((c) => ({ band: c.band, lane: c.at, name: c.name, key: `k2_${c.band}` }));
 
-  // Per-world signposts for K2 (6 chapters + randomized swaps + 5 varying camps + sunrise push)
+  // Per-world signposts for K2 (strictly aligned with the 6 chapters + randomized swaps + 5 varying camps + sunrise push)
   const signs = new Map([
     [1, { text: 'K2 · Ледник Балторо · 3 600 м', side: 1, color: '#182744', big: true }],
     [61, { text: 'Ребро Абруцци', side: -1, color: '#5E6690' }],
-    [241, { text: 'Дымоход Хауса', side: 1, color: '#5E6690' }],
+    [181, { text: 'Дымоход Хауса', side: 1, color: '#5E6690' }],
     [381, { text: 'Чёрная пирамида', side: -1, color: '#3B4254' }],
     [581, { text: 'Плечо K2', side: 1, color: '#5B8FD0' }],
     [801, { text: 'Зона смерти · Горлышко', side: -1, color: '#7A2338' }],
+    [1021, { text: 'Траверс K2 · Штурм', side: 1, color: '#6E78A8' }],
     [K2_SUNRISE_FROM, { text: 'Рассветный гребень', side: 1, color: '#E9A95B' }],
     [K2_SUMMIT_LANE, { text: 'Вершина K2 · 8 611 м', side: 1, color: '#F2C872', big: true }],
   ]);
@@ -392,18 +903,22 @@ export function createK2Adapter(baseSeed, opts = {}) {
   // Unified deterministic forced-lane lookup: camps, forks, fork gates, onboarding practice, caches, queues, avalanches, summit
   function forcedLaneAt(world, n) {
     if (n >= K2_SUMMIT_LANE) {
-      return { type: 'camp', calm: true, special: n === K2_SUMMIT_LANE ? 'summit' : null };
+      return { type: 'camp', calm: true, refuge: true, special: n === K2_SUMMIT_LANE ? 'summit' : null };
     }
-    if (n <= 2) return { type: 'safe', calm: true };
-    if (k2.cpForced.has(n)) return { type: 'camp', calm: true, camp: true };
+    if (n <= 2) return { type: 'safe', calm: true, refuge: n === 0 };
+    if (k2.cpForced.has(n)) return { type: 'camp', calm: true, camp: true, refuge: true };
     const fk = k2.forkByLane.get(n);
-    if (fk) return { type: 'safe_rock', calm: true, special: 'fork', fork: fk };
+    if (fk) return { type: 'safe_rock', calm: true, refuge: true, special: 'fork', fork: fk };
     const fkGate = k2.forkGateByLane.get(n);
     if (fkGate) return { type: 'safe_rock', calm: true, special: 'fork_gate', fork: fkGate };
-    if (n === K2_PRACTICE_LANES.crate) return { type: 'safe', calm: true, practice: 'crate' };
-    if (n === K2_PRACTICE_LANES.stabilizeLead) return { type: 'safe_rock', calm: true, practice: 'stabilize_lead' };
+    if (n === K2_PRACTICE_LANES.crateLead) return { type: 'safe', calm: true, refuge: true, practice: 'crate_lead' };
+    if (n === K2_PRACTICE_LANES.crate) return { type: 'safe', calm: true, refuge: true, practice: 'crate' };
+    if (n === K2_PRACTICE_LANES.crateExit) return { type: 'safe', calm: true, refuge: true, practice: 'crate_exit' };
+    if (n === K2_PRACTICE_LANES.stabilizeLead) return { type: 'safe_rock', calm: true, refuge: true, practice: 'stabilize_lead' };
     if (n === K2_PRACTICE_LANES.stabilize) return { type: 'wind', calm: false, practice: 'stabilize' };
-    if (n === K2_PRACTICE_LANES.vault) return { type: 'safe_rock', calm: true, practice: 'vault' };
+    if (n === K2_PRACTICE_LANES.vaultLead) return { type: 'safe_rock', calm: true, refuge: true, practice: 'vault_lead' };
+    if (n === K2_PRACTICE_LANES.vault) return { type: 'safe_rock', calm: true, refuge: true, practice: 'vault' };
+    if (n === K2_PRACTICE_LANES.vaultExit) return { type: 'safe_rock', calm: true, refuge: true, practice: 'vault_exit' };
     if (k2.cacheLanes.has(n)) return { type: 'safe_rock', calm: true, cache: true };
     if (K2_QUEUE_LANES.has(n)) return { type: 'queue', calm: false };
     if (K2_QUEUE_GAPS.has(n)) return { type: 'rope', calm: true };
@@ -421,6 +936,26 @@ export function createK2Adapter(baseSeed, opts = {}) {
     const forced = forcedLaneAt(world, lane);
     if (forced) return forced.type;
 
+    const chased = k2.avalancheLanes.some((av) => lane > av && lane <= av + CHASE_LEN);
+
+    // Handcrafted encounter chunk row (with avalanche chase safety override: no stalling hazards during sprint!)
+    const chSlot = k2.chunkMap.get(lane);
+    if (chSlot) {
+      let t = chSlot.row.type;
+      if (chased && (PLATFORM.has(t) || t === 'serac' || t === 'chute' || t === 'wind')) {
+        t = rng.chance(0.45) ? 'safe_rock' : 'sherpas';
+      }
+      return t;
+    }
+
+    // Final 25-lane Golden Sunrise catharsis (1175..1199): rhythmic, joyful, readable finale fading into calm summit approach
+    if (lane >= K2_SUNRISE_FROM && lane < K2_SUMMIT_LANE) {
+      const off = lane - K2_SUNRISE_FROM;
+      if (off === 0 || off >= 22) return 'safe_ice';
+      const pattern = ['safe_ice', 'headlamps', 'rope', 'snowballs', 'falling_ice', 'safe_ice', 'headlamps', 'rope'];
+      return pattern[off % pattern.length];
+    }
+
     const recipe = recipeFor(biome.id, lane);
     const prev1 = lane > 0 ? getLane(lane - 1).type : 'safe';
     const prev2 = lane > 1 ? getLane(lane - 2).type : 'safe';
@@ -433,37 +968,47 @@ export function createK2Adapter(baseSeed, opts = {}) {
 
     if (MOVING_TYPES.has(prev1) && rng.chance(0.35) && prev1 !== prev2 && recipe.some(([t]) => t === prev1)) type = prev1;
 
-    // K2 anti-empty-strip pacing: never place passive hazards back-to-back, and guarantee a mover after 2 non-mover rows.
-    const movingChoices = recipe.filter(([t]) => MOVING_TYPES.has(t));
-    const pickMover = () => (movingChoices.length ? weightedPick(rng, movingChoices)[0] : 'falling_rock');
-    if (PASSIVE_HAZARDS.has(type) && PASSIVE_HAZARDS.has(prev1)) type = pickMover();
-    const prevNoMover = !MOVING_TYPES.has(prev1) && prev1 !== 'camp' && !MOVING_TYPES.has(prev2) && prev2 !== 'camp';
-    if (prevNoMover && !MOVING_TYPES.has(type) && type !== 'slide') type = pickMover();
+    // Never place two platform lanes consecutively on fallback/welcome lanes (guarantees clean bank timing for WASD!)
+    if (PLATFORM.has(type) && PLATFORM.has(prev1)) type = 'safe';
 
-    // Ice fields: always 2–3 glassy rows in a row (never leave a 1-row orphan right before a forced lane)
-    const nextForcedSpec = forcedLaneAt(world, lane + 1);
-    const nextForced = !!nextForcedSpec;
-    let iceRun = 0; for (const p of [prev1, prev2, prev3]) { if (p === 'slide') iceRun++; else break; }
-    if (iceRun === 0 && type === 'slide' && nextForced) type = 'rope';
-    else if (iceRun === 1) type = 'slide';
-    else if (iceRun >= 2) { if (iceRun === 2 && rng.chance(0.4)) type = 'slide'; else if (type === 'slide') type = 'rope'; }
-
-    // Avalanche run-out: no crevasses, seracs or chutes to wait for while it chases you
-    for (const av of k2.avalancheLanes) {
-      if (lane > av && lane <= av + CHASE_LEN && (PLATFORM.has(type) || type === 'serac' || type === 'chute')) {
-        type = rng.chance(0.45) ? 'safe_rock' : 'sherpas';
-      }
+    // Teach-before-test onboarding: no wind or slide before lane 85 Stabilize practice beat
+    if (lane < K2_PRACTICE_LANES.stabilize) {
+      if (type === 'wind') type = 'falling_rock';
+      if (type === 'slide') type = 'snowballs';
     }
 
-    // Never two calm rows in a row (unless inside pure WASD welcome lane 0..2)
-    const nextFixedCalm = !!(nextForcedSpec && nextForcedSpec.calm);
+    // K2 anti-empty-strip pacing (outside pure WASD welcome)
+    if (lane > K2_WELCOME_END) {
+      const movingChoices = recipe.filter(([t]) => MOVING_TYPES.has(t) && !PLATFORM.has(t));
+      const pickMover = () => (movingChoices.length ? weightedPick(rng, movingChoices)[0] : 'falling_rock');
+      if (PASSIVE_HAZARDS.has(type) && PASSIVE_HAZARDS.has(prev1)) type = pickMover();
+      const prevNoMover = !MOVING_TYPES.has(prev1) && prev1 !== 'camp' && !MOVING_TYPES.has(prev2) && prev2 !== 'camp';
+      if (prevNoMover && !MOVING_TYPES.has(type) && type !== 'slide') type = pickMover();
+    }
+
+    // Ice fields: ALWAYS 2–3 glassy rows in a row (never leave a 1-row orphan before a forced or chunk lane!)
+    const nextForcedSpec = forcedLaneAt(world, lane + 1);
+    const nextChunk = k2.chunkMap.get(lane + 1);
+    const nextLocked = !!nextForcedSpec || !!nextChunk;
+    const next2Locked = !!forcedLaneAt(world, lane + 2) || k2.chunkMap.has(lane + 2);
+    let iceRun = 0; for (const p of [prev1, prev2, prev3]) { if (p === 'slide') iceRun++; else break; }
+    if (iceRun === 0 && type === 'slide' && (nextLocked || next2Locked || lane < K2_PRACTICE_LANES.stabilize)) type = 'rope';
+    else if (iceRun === 1) type = 'slide';
+    else if (iceRun >= 2) { if (iceRun === 2 && !nextLocked && rng.chance(0.4)) type = 'slide'; else if (type === 'slide') type = 'rope'; }
+
+    // Avalanche run-out: no crevasses, seracs, chutes, or stalling wind gusts while it chases you
+    if (chased && (PLATFORM.has(type) || type === 'serac' || type === 'chute' || type === 'wind')) {
+      type = rng.chance(0.45) ? 'safe_rock' : 'sherpas';
+    }
+
+    // Never two calm rows in a row on fallback lanes (keeps welcome/transition lively without locking)
+    const nextFixedCalm = !!(nextForcedSpec && nextForcedSpec.calm) || !!(nextChunk && CALM_SAFE.has(nextChunk.row.type));
     if (CALM_SAFE.has(type) && (CALM_SAFE.has(prev1) || prev1 === 'camp' || prev1 === 'rope_flag' || nextFixedCalm)) {
-      const chased = k2.avalancheLanes.some((av) => lane > av && lane <= av + CHASE_LEN);
-      const hazards = recipe.filter(([t]) => DEADLY.has(t) && !(chased && (PLATFORM.has(t) || t === 'serac' || t === 'chute')));
+      const hazards = recipe.filter(([t]) => DEADLY.has(t) && !PLATFORM.has(t) && !(lane < K2_PRACTICE_LANES.stabilize && t === 'wind') && !(chased && (t === 'serac' || t === 'chute' || t === 'wind')));
       type = hazards.length ? weightedPick(rng, hazards)[0] : 'sherpas';
     }
 
-    // Hard cap: never 4 hazard lanes in a row (applied last so nothing overrides it)
+    // Hard cap: never 4 hazard lanes in a row
     if (DEADLY.has(type) && DEADLY.has(prev1) && DEADLY.has(prev2) && DEADLY.has(prev3)) {
       type = recipe.find(([t]) => !DEADLY.has(t))?.[0] || 'safe_rock';
     }
@@ -488,6 +1033,8 @@ export function createK2Adapter(baseSeed, opts = {}) {
     }
     const seenBiomes = new Set();
     for (let m = Math.max(0, segStart); m < segEnd; m++) {
+      const chSlot = k2.chunkMap.get(m);
+      if (chSlot && PLATFORM.has(chSlot.row.type)) return true;
       const b = k2.segmentBiomeAt(m, n);
       if (b.camp || seenBiomes.has(b.id)) continue;
       seenBiomes.add(b.id);
@@ -500,33 +1047,78 @@ export function createK2Adapter(baseSeed, opts = {}) {
   function generateLane(world, n, helpers) {
     const {
       lanes, pickSeed, pathAt, getLane, makeMovers, applyCampGift, campByLane,
-      COLS, DECO, DEADLY, PLATFORM,
+      COLS, DECO, DEADLY, PLATFORM, CHASE_LEN,
     } = helpers;
     if (lanes.has(n)) return lanes.get(n);
+
+    // Iterative predecessor warm-up: prevents call-stack overflow on cold jumps (e.g. Camp V start at lane 1014+)
+    if (n > 0 && !lanes.has(n - 1)) {
+      let m = n - 1;
+      while (m > 0 && !lanes.has(m - 1)) m--;
+      for (; m < n; m++) {
+        if (!lanes.has(m)) generateLane(world, m, helpers);
+      }
+    }
 
     const rng = makeRng(baseSeed ^ Math.imul(n + 7919, 2246822519));
     const biome = k2.worldBiomeAt(n);
     const chapter = k2ChapterAt(n);
     const d = difficulty(n);
     const forced = forcedLaneAt(world, n);
+    const chSlot = forced ? null : (k2.chunkMap.get(n) || null);
+    const rowSpec = chSlot?.row || null;
+
+    // Derive clean pacing, chunk, and silhouette metadata on every K2 lane
+    let waveState = 'build';
+    let chunkId = 'transition';
+    let chunkLaneIdx = 0;
+    let silhouette = biome.id;
+    if (chSlot) {
+      waveState = rowSpec.waveState;
+      chunkId = chSlot.chunkId;
+      chunkLaneIdx = chSlot.chunkLaneIdx;
+      silhouette = chSlot.silhouette;
+    } else if (n >= K2_SUMMIT_LANE) {
+      waveState = 'relax'; chunkId = 'summit'; chunkLaneIdx = n - K2_SUMMIT_LANE; silhouette = 'summit_plateau';
+    } else if (n >= K2_SUNRISE_FROM) {
+      waveState = n >= K2_SUMMIT_LANE - 3 ? 'relax' : 'fade';
+      chunkId = 'sunrise_finale'; chunkLaneIdx = n - K2_SUNRISE_FROM; silhouette = 'sunrise_crest';
+    } else if (forced?.camp) {
+      waveState = 'relax'; chunkId = `camp_${biome.band || 0}`; silhouette = 'camp_refuge';
+    } else if (forced?.special === 'fork' || forced?.special === 'fork_gate') {
+      waveState = 'relax'; chunkId = `fork_${forced.fork.idx}`; silhouette = 'route_fork';
+    } else if (forced?.practice) {
+      waveState = 'relax'; chunkId = `practice_${forced.practice}`; silhouette = 'onboarding_beat';
+    } else if (K2_QUEUE_LANES.has(n) || K2_QUEUE_GAPS.has(n)) {
+      waveState = 'peak'; chunkId = 'bottleneck_queue'; chunkLaneIdx = n - 1151; silhouette = 'fixed_rope_queue';
+    } else if (n >= 0 && n <= K2_WELCOME_END) {
+      waveState = n <= 4 ? 'relax' : 'build';
+      chunkId = 'welcome_baltoro'; chunkLaneIdx = n; silhouette = 'welcome_trail';
+    }
 
     const lane = {
       n, biome: biome.id, biomeName: biome.name, alt: k2AltitudeAt(n),
       chapter: chapter.chapter, chapterId: chapter.id,
+      waveState, chunkId, chunkLaneIdx, silhouette,
       ground: biome.ground, sky: biome.sky,
       obstacles: new Map(), pickups: new Map(), fragile: new Set(), starlight: new Set(), deco: [], special: null,
     };
+    if (forced?.refuge || rowSpec?.refuge) lane.refuge = true;
+    if (forced?.practice) lane.practice = forced.practice;
+    if (chSlot?.interaction) lane.hazardInteraction = chSlot.interaction;
+    if (rowSpec?.snowShelf) lane.snowShelf = true;
+
     lanes.set(n, lane);
 
     const type = typeFor(world, n, rng, biome, helpers);
     lane.type = type;
-    if (forced?.practice) lane.practice = forced.practice;
 
-    const moving = makeMovers(n, type, rng, d, { speedMul: k2.speedMul });
+    const moving = makeMovers(n, type, rng, d, { speedMul: k2.speedMul, specTransform: k2MoverSpecTransform });
     if (moving) Object.assign(lane, moving);
 
     if (type === 'serac') {
-      lane.period = rng.range(4.5, 7.0) * (1 - 0.25 * d);
+      // Guarantee >= 1.4s calm window between sweeps (sweepDur ≈ 2.14s + warn 1.25s = 3.39s) even at d = 1.0
+      lane.period = Math.max(4.8, rng.range(5.2, 7.4) * (1 - 0.18 * d));
       lane.phase = rng.range(0, lane.period);
       lane.warn = 1.25;
       lane.sweepSpeed = 14;
@@ -537,7 +1129,9 @@ export function createK2Adapter(baseSeed, opts = {}) {
       lane.phase = rng.range(0, lane.period);
       lane.gust = 1.1;
       lane.warn = 0.9;
-      lane.dir = rng.chance(0.5) ? 1 : -1;
+      lane.dir = forced?.practice === 'stabilize'
+        ? (pathAt(n - 1) > 0 ? -1 : 1) // always blow inward toward x=0 on practice beat (never off cliff edge!)
+        : (rng.chance(0.5) ? 1 : -1);
     }
     if (type === 'chute') {
       const count = rng.int(2, 3);
@@ -571,21 +1165,26 @@ export function createK2Adapter(baseSeed, opts = {}) {
     }[type];
 
     const path = pathAt(n);
+    const prevPath = n > 0 ? pathAt(n - 1) : path;
+    const nextPath = n < K2_SUMMIT_LANE ? pathAt(n + 1) : path;
+    const inAvalRunout = k2.avalancheLanes.some((av) => n >= av && n <= av + CHASE_LEN);
+    const isProtected = (c) => c === path || c === prevPath || (inAvalRunout && c === nextPath);
+
     if (type === 'slide') lane.ground = 'glass';
     if (staticKinds) {
-      const density = type === 'camp' ? 0.32 : type === 'slide' ? 0.2 : 0.18 + 0.12 * d;
+      const density = type === 'camp' ? 0.24 : type === 'slide' ? 0.14 : 0.14 + 0.08 * d;
       for (let c = -COLS; c <= COLS; c++) {
-        if (c === path || n <= 0 || (n <= 1 && Math.abs(c) <= 1)) continue;
-        if (type === 'slide' && Math.abs(c) === COLS) continue;
+        if (isProtected(c) || n <= 0 || (n <= 1 && Math.abs(c) <= 1)) continue;
+        if (type === 'slide' && (Math.abs(c) === COLS || Math.abs(c - path) <= 1)) continue;
+        if (forced?.practice) continue; // practice beats control their own clean layout
         if (rng.chance(density)) {
-          const kind = rng.pick(staticKinds);
-          lane.obstacles.set(c, kind);
+          lane.obstacles.set(c, rng.pick(staticKinds));
         }
       }
-      // Never leave a non-start calm/camp strip completely bare (at least 2 props off the path)
-      if (n > 2 && type !== 'slide' && !forced?.practice && lane.obstacles.size < 2) {
+      // Keep calm strips visually grounded (at least 2 props off the corridor, except start/slide/practice/avalanche)
+      if (n > 2 && type !== 'slide' && !forced?.practice && !inAvalRunout && lane.obstacles.size < 2) {
         const cands = [];
-        for (let c = -COLS; c <= COLS; c++) if (c !== path && !lane.obstacles.has(c)) cands.push(c);
+        for (let c = -COLS; c <= COLS; c++) if (!isProtected(c) && !lane.obstacles.has(c)) cands.push(c);
         while (lane.obstacles.size < 2 && cands.length) {
           const col = cands.splice(rng.int(0, cands.length - 1), 1)[0];
           lane.obstacles.set(col, rng.pick(staticKinds));
@@ -593,24 +1192,42 @@ export function createK2Adapter(baseSeed, opts = {}) {
       }
     }
 
-    // Tactical wind shelter: place granite rocks on wind lanes so standing leeward blocks gusts
+    // Tactical wind shelter: place at most 2 non-adjacent granite boulders off the protected corridor & outer edges
     if (type === 'wind' && n > 3) {
-      for (const c of [-3, 0, 3]) {
-        const col = c + rng.int(-1, 1);
-        if (Math.abs(col) <= COLS && col !== path && !lane.obstacles.has(col) && (forced?.practice === 'stabilize' || rng.chance(0.75))) {
-          lane.obstacles.set(col, 'slate_boulder');
+      if (forced?.practice === 'stabilize') {
+        // Keep entry column prevPath completely exposed (no boulder on prevPath or prevPath ± 1);
+        // place ONE demo shelter boulder on a separate interior column so Stabilize is genuinely taught!
+        const shelterCol = prevPath <= 0
+          ? Math.min(COLS - 1, prevPath + 2)
+          : Math.max(-(COLS - 1), prevPath - 2);
+        if (Math.abs(shelterCol) < COLS && Math.abs(shelterCol - prevPath) >= 2 && shelterCol !== path) {
+          lane.obstacles.set(shelterCol, 'slate_boulder');
+        }
+      } else {
+        for (const c of [-2, 0, 2]) {
+          if (lane.obstacles.size >= 2) break;
+          const col = c + rng.int(-1, 1);
+          if (
+            Math.abs(col) < COLS && !isProtected(col)
+            && !lane.obstacles.has(col) && !lane.obstacles.has(col - 1) && !lane.obstacles.has(col + 1)
+            && (rowSpec?.shelter || rng.chance(0.75))
+          ) {
+            lane.obstacles.set(col, 'slate_boulder');
+          }
         }
       }
     }
 
-    // House's Chimney / narrow ridge walls: edge columns close in with rock walls on select rows
-    if ((biome.id === 'house_chimney' || biome.id === 'karakoram_ridge') && staticKinds && n > 4 && type !== 'camp' && type !== 'slide' && !forced?.practice) {
+    // House's Chimney / narrow ridge walls: edge columns close in with rock walls (never blocking corridor!)
+    if ((biome.id === 'house_chimney' || biome.id === 'karakoram_ridge' || rowSpec?.narrow) && staticKinds && n > 4 && type !== 'camp' && type !== 'slide' && !forced?.practice && !inAvalRunout) {
       for (const edge of [-COLS, COLS]) {
-        if (edge !== path && !lane.obstacles.has(edge) && rng.chance(0.65)) lane.obstacles.set(edge, 'slate_boulder');
+        if (!isProtected(edge) && !lane.obstacles.has(edge) && (rowSpec?.narrow || rng.chance(0.65))) {
+          lane.obstacles.set(edge, 'slate_boulder');
+        }
       }
     }
 
-    // Banks: rows right before/after a crevasse, stream, or ice slide stay clear
+    // Banks: rows right before/after a crevasse, stream, or ice slide stay obstacle-free for clean WASD timing!
     const below = n > 0 ? peekType(world, n - 1, helpers) : 'safe';
     const above = n > 0 ? peekType(world, n + 1, helpers) : 'safe';
     const isBank = !PLATFORM.has(type) && n > 0 && (PLATFORM.has(below) || PLATFORM.has(above) || (type !== 'slide' && (below === 'slide' || above === 'slide')));
@@ -618,18 +1235,154 @@ export function createK2Adapter(baseSeed, opts = {}) {
       for (const c of [...lane.obstacles.keys()]) if (Math.abs(c) <= COLS) lane.obstacles.delete(c);
     }
 
-    // Crumbling snow cornices: fragile tiles on steep rock/ridge/bottleneck rows (never during welcome, camps, practice, forks, or banks)
-    if (
-      staticKinds && type !== 'camp' && type !== 'slide' && !isBank && n > 90
-      && !forced
-      && ['abruzzi', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck'].includes(biome.id)
-    ) {
-      if (rng.chance(0.42)) {
-        for (let c = -COLS; c <= COLS; c++) {
-          if (lane.obstacles.has(c)) continue;
-          if (c === path && !rng.chance(0.25)) continue;
-          if (rng.chance(0.3)) lane.fragile.add(c);
+    // Guarantee open bypass corridors on onboarding practice beats (pure WASD always works!)
+    if (forced?.practice === 'crate') {
+      lane.obstacles.clear();
+      lane.obstacles.set(path, 'frozen_crate');
+      lane.crates = makeCrateList([{ x: path, kind: 'supply', hits: 0, smashed: false, reward: 'token_flag' }]);
+    } else if (forced?.practice === 'crate_lead' || forced?.practice === 'crate_exit' || forced?.practice === 'stabilize_lead' || forced?.practice === 'vault_lead') {
+      lane.obstacles.clear();
+    } else if (forced?.practice === 'vault') {
+      // Single vaultable boulder on path + guaranteed wide WASD bypass on path ± 1
+      lane.obstacles.clear();
+      lane.obstacles.set(path, 'slate_boulder');
+    } else if (forced?.practice === 'vault_exit') {
+      // Reward flag sits directly behind the L210 vault boulder (at prevPath = pathAt(210)) on 100% of seeds!
+      lane.obstacles.clear();
+      lane.pickups.set(prevPath, 'token_flag');
+    }
+
+    // Place chunk-authored Frozen Supply Crates & Ch 2+ optional off-line Frozen Cache dares (ALWAYS with WASD bypass!)
+    const wantsCrate = rowSpec?.crate && !isBank && !PLATFORM.has(type) && !inAvalRunout
+      && (rowSpec.guaranteeCrate || rng.chance(rowSpec.crate === 'cache' ? 0.42 : 0.48));
+    if (wantsCrate) {
+      const kind = (rowSpec.crate === 'cache' && n >= 180) ? 'cache' : 'supply';
+      let cx = null;
+      if (kind === 'cache') {
+        const pref = path <= 0 ? [COLS - 1, COLS, -COLS + 1] : [-(COLS - 1), -COLS, COLS - 1];
+        for (const cand of pref) {
+          if (Math.abs(cand) <= COLS && Math.abs(cand - path) >= 2 && cand !== prevPath) { cx = cand; break; }
         }
+      } else if (type === 'chute' && lane.chutes?.length) {
+        const chCol = lane.chutes.find((ch) => !isProtected(ch.col))?.col;
+        if (chCol != null) cx = chCol;
+      } else {
+        for (const dc of [2, -2, 1, -1]) {
+          const cand = path + dc;
+          if (Math.abs(cand) <= COLS && !isProtected(cand)) { cx = cand; break; }
+        }
+      }
+      if (cx != null && !isProtected(cx)) {
+        const obsKind = kind === 'cache' ? 'ice_crate' : 'frozen_crate';
+        lane.obstacles.set(cx, obsKind);
+        // Clear both neighbors beside the crate so it NEVER forms a dead-end wall with an adjacent boulder
+        for (const nb of [cx - 1, cx + 1]) {
+          if (Math.abs(nb) <= COLS) {
+            const nk = lane.obstacles.get(nb);
+            if (nk && nk !== 'frozen_crate' && nk !== 'ice_crate') lane.obstacles.delete(nb);
+          }
+        }
+        const reward = kind === 'cache' ? 'cache_pack' : 'tea_thermos';
+        if (!lane.crates) lane.crates = makeCrateList([]);
+        lane.crates.push({ x: cx, kind, hits: 0, smashed: false, reward });
+      }
+    }
+
+    // Structural corridor & anti-pocket invariant pass on every non-practice lane:
+    // 1) Guarantee BOTH pathAt(n) and pathAt(n - 1) stay obstacle-free (zero disconnected seams!)
+    // 2) Never allow 2+ adjacent obstacles on slide/wind, or 3+ adjacent obstacles on calm/camp rows (zero U-pockets!)
+    // 3) Cap row obstacles (<= 3 on calm/camp, <= 2 on slide/wind, <= 1 during avalanche sprints)
+    if (!forced?.practice && lane.obstacles.size > 0) {
+      const isCrateCol = (c) => {
+        const k = lane.obstacles.get(c);
+        return k === 'frozen_crate' || k === 'ice_crate';
+      };
+      if (!isCrateCol(path)) lane.obstacles.delete(path);
+      if (!isCrateCol(prevPath)) lane.obstacles.delete(prevPath);
+      if (inAvalRunout && !isCrateCol(nextPath)) lane.obstacles.delete(nextPath);
+
+      // Break any multi-tile walls (max 1 adjacent on slide/wind, max 2 adjacent on calm/camp)
+      const maxAdj = (type === 'slide' || type === 'wind') ? 1 : 2;
+      let run = 0;
+      for (let c = -COLS; c <= COLS; c++) {
+        if (lane.obstacles.has(c)) {
+          run++;
+          if (run > maxAdj) {
+            const victim = !isCrateCol(c) ? c : (!isCrateCol(c - 1) ? c - 1 : null);
+            if (victim != null) { lane.obstacles.delete(victim); run = victim === c ? 0 : run - 1; }
+          }
+        } else {
+          run = 0;
+        }
+      }
+
+      const maxObs = inAvalRunout ? 1 : (type === 'slide' || type === 'wind') ? 2 : 3;
+      if (lane.obstacles.size > maxObs) {
+        const removable = [...lane.obstacles.keys()].filter((c) => !isCrateCol(c));
+        // Prefer removing obstacles nearest to nextPath first so forward flow stays wide open
+        removable.sort((a, b) => Math.abs(a - nextPath) - Math.abs(b - nextPath));
+        for (const col of removable) {
+          if (lane.obstacles.size <= maxObs) break;
+          lane.obstacles.delete(col);
+        }
+      }
+    }
+
+    // Universal dead-end / fragile-only exit guard for predecessor lane (n - 1):
+    // If any free cell (n - 1, c) has NO solid orthogonal exit left/right/down (blocked by obstacles/walls or fragile),
+    // guarantee (n, c) stays a solid (non-obstacle, non-fragile) forward exit so zero dead-end pockets can ever form.
+    const prevL = n > 0 ? lanes.get(n - 1) : null;
+    const prev2L = n > 1 ? lanes.get(n - 2) : null;
+    const cellSolid = (L, col) => !!L && (L.platform || (Math.abs(col) <= COLS && !L.obstacles.has(col) && !L.fragile?.has(col)));
+    const mustStaySolid = new Set();
+    if (!lane.platform && prevL && !prevL.platform && n >= 2) {
+      for (let c = -COLS; c <= COLS; c++) {
+        if (prevL.obstacles.has(c)) continue;
+        const hasOtherSolidExit = cellSolid(prevL, c - 1) || cellSolid(prevL, c + 1) || cellSolid(prev2L, c);
+        if (hasOtherSolidExit) continue;
+        mustStaySolid.add(c);
+        if (lane.obstacles.has(c) && (!forced?.practice || c !== path)) {
+          lane.obstacles.delete(c);
+          if (lane.crates?.length) lane.crates = lane.crates.filter((cr) => cr.col !== c);
+        }
+      }
+    }
+
+    // Crumbling snow cornices: fragile tiles on steep rock/ridge/bottleneck rows
+    // NEVER on refuges, relax rows, sunrise break, camps, banks, protected corridor, or where (n-1, c) has no other solid exit!
+    const allowFragile = staticKinds && type !== 'camp' && type !== 'slide' && !isBank && !inAvalRunout
+      && !lane.refuge && rowSpec?.waveState !== 'relax' && n > 90 && n < K2_SUNRISE_FROM && !forced;
+    if (allowFragile && (rowSpec?.fragile || (['abruzzi', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck', 'traverse_ridge'].includes(biome.id) && rng.chance(0.38)))) {
+      for (let c = -COLS; c <= COLS; c++) {
+        if (lane.obstacles.has(c)) continue;
+        if (c === path || c === prevPath || mustStaySolid.has(c)) continue; // baseline WASD corridor & predecessor escape stay 100% solid
+        if (!rng.chance(rowSpec?.fragile ? 0.36 : 0.25)) continue;
+        // Never create a fragile-only dead-end exit for predecessor cell (n-1, c)
+        if (prevL && !prevL.platform && !prevL.obstacles.has(c)) {
+          const hasOtherExit = cellSolid(prevL, c - 1) || cellSolid(prevL, c + 1) || cellSolid(prev2L, c);
+          if (!hasOtherExit) continue;
+        }
+        // Also ensure (n, c) itself is not walled on both sides, and adding c doesn't strip (n, c-1)'s only solid neighbor
+        const hasSideRoom = cellSolid(lane, c - 1) || cellSolid(lane, c + 1);
+        if (!hasSideRoom) continue;
+        if (lane.fragile.has(c - 1) && !cellSolid(lane, c - 2)) continue;
+        lane.fragile.add(c);
+      }
+    }
+
+    // Refine systemic hazard interaction metadata:
+    // 1) boulder_shatter applies STRICTLY to chute rows carrying a crate or fragile cornice
+    // 2) gust_drift attaches explicit gust direction/timing metadata (inheriting from adjacent wind lane or seeded for floes)
+    if (lane.hazardInteraction === 'boulder_shatter') {
+      if (type !== 'chute' || (!lane.crates?.length && lane.fragile.size === 0)) {
+        delete lane.hazardInteraction;
+      }
+    } else if (lane.hazardInteraction === 'gust_drift') {
+      const prevL = n > 0 ? lanes.get(n - 1) : null;
+      if (prevL && prevL.type === 'wind') {
+        lane.gustDrift = { dir: prevL.dir, period: prevL.period, phase: prevL.phase, gust: prevL.gust, warn: prevL.warn };
+      } else {
+        lane.gustDrift = { dir: lane.dir || (rng.chance(0.5) ? 1 : -1), period: rng.range(3.8, 5.2), phase: rng.range(0, 4.5), gust: 1.1, warn: 0.9 };
       }
     }
 
@@ -658,18 +1411,18 @@ export function createK2Adapter(baseSeed, opts = {}) {
           r -= q;
         }
       }
-      // K2 supply caches: guaranteed gear + flags on seeded supply lanes
-      if (calm && k2.cacheLanes.has(n)) {
+      // K2 supply caches & fork bonus-gear refuges: guaranteed gear + flags on calm lanes
+      if (calm && (k2.cacheLanes.has(n) || k2.forkBonusLanes.has(n))) {
         const gear = pr.pick(hasVoid ? ['ice_axe_pickup', 'sherpa_rope', 'crampons', 'tea_thermos'] : ['ice_axe_pickup', 'tea_thermos', 'crampons', 'tea_thermos']);
         lane.pickups.set(path, gear);
         for (const dc of [-1, 1]) if (Math.abs(path + dc) <= COLS && !lane.obstacles.has(path + dc)) lane.pickups.set(path + dc, 'token_flag');
       }
-      // Death Zone / Bottleneck / Summit Push: guaranteed O2 bottle per 10-lane block on calm rows + queue gaps
-      if (calm && n >= K2_O2_FROM && n < K2_SUMMIT_LANE) {
+      // Death Zone / Bottleneck / Summit Push: guaranteed O2 bottle per 8-lane block on calm rows + queue gaps + high camps
+      if (calm && n >= K2_O2_FROM && n < K2_SUMMIT_LANE && !lane.obstacles.has(path)) {
         const b0 = K2_O2_FROM + Math.floor((n - K2_O2_FROM) / K2_O2_STEP) * K2_O2_STEP;
-        const from = b0 + makeRng(pickSeed ^ Math.imul(b0 + 3, 40503)).int(0, Math.min(5, K2_O2_STEP - 2));
+        const from = b0 + makeRng(pickSeed ^ Math.imul(b0 + 3, 40503)).int(0, 2);
         let earlier = false; for (let m = from; m < n; m++) if (!DEADLY.has(getLane(m).type)) { earlier = true; break; }
-        if ((n >= from && !earlier) || K2_QUEUE_GAPS.has(n)) lane.pickups.set(path, 'o2_bottle');
+        if ((n >= from && !earlier) || K2_QUEUE_GAPS.has(n) || campByLane.has(n)) lane.pickups.set(path, 'o2_bottle');
       }
     }
 
@@ -692,14 +1445,19 @@ export function createK2Adapter(baseSeed, opts = {}) {
       lane.fork = forced.fork;
       lane.obstacles.clear();
       lane.fragile.clear();
+      lane.crates = undefined;
     } else if (forced?.special === 'fork_gate') {
       lane.special = 'fork_gate';
       lane.fork = forced.fork;
       lane.obstacles.clear();
       lane.fragile.clear();
+      lane.crates = undefined;
     }
 
-    if (k2.landmarks.has(n)) lane.landmark = k2.landmarks.get(n);
+    const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac';
+    if (k2.landmarks.has(n) && (n >= K2_SUMMIT_LANE || (!PLATFORM.has(type) && !hasCrossTraffic))) {
+      lane.landmark = k2.landmarks.get(n);
+    }
 
     // Final 25-lane golden sunrise catharsis before K2 Summit
     if (n >= K2_SUNRISE_FROM && n < K2_SUMMIT_LANE) {
@@ -714,17 +1472,17 @@ export function createK2Adapter(baseSeed, opts = {}) {
     if (n === K2_SUMMIT_LANE) lane.special = 'summit';
     if (n >= K2_SUMMIT_LANE) {
       lane.obstacles.clear(); lane.pickups.clear(); lane.fragile.clear(); lane.starlight.clear(); lane.deco = [];
+      lane.crates = undefined;
       lane.partnerGift = null; lane.ground = 'snow'; lane.sky = 'sunrise';
       if (n > K2_SUMMIT_TOP) lane.summitVoid = true;
       else lane.summitZone = true;
     }
 
-    // Decorative columns beyond the playable area
-    const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac';
+    // Decorative columns beyond the playable area (keyed by silhouette for distinct 3D edge contrast!)
     if (!hasCrossTraffic && n < K2_SUMMIT_LANE) {
       for (let c = COLS + 1; c <= DECO; c++) {
         for (const side of [-1, 1]) {
-          if (rng.chance(0.24)) lane.deco.push({ x: side * c, kind: rng.pick(decoForK2(biome.id)) });
+          if (rng.chance(0.24)) lane.deco.push({ x: side * c, kind: rng.pick(decoForK2(biome.id, lane.silhouette)) });
         }
       }
     }
@@ -738,7 +1496,6 @@ export function createK2Adapter(baseSeed, opts = {}) {
     const invalidateFrom = alignToChunkBoundary(minBranchStart, K2_CHUNK_SIZE);
     const branchTo = invalidateFrom + fork.len - 1;
 
-    // Remove any overlapping overrides strictly inside the branch window
     for (let i = k2.forkOverrides.length - 1; i >= 0; i--) {
       const o = k2.forkOverrides[i];
       if (o.from <= branchTo && o.to >= invalidateFrom) k2.forkOverrides.splice(i, 1);
@@ -753,16 +1510,24 @@ export function createK2Adapter(baseSeed, opts = {}) {
       flagBonus: branch.flagBonus || 1,
     };
     k2.forkOverrides.unshift(entry);
-    // Keep public overrides array synchronized without mutating any pre-fork range
     for (let i = k2.overrides.length - 1; i >= 0; i--) {
       const o = k2.overrides[i];
       if (o.from >= invalidateFrom && o.to <= branchTo) k2.overrides.splice(i, 1);
     }
     k2.overrides.unshift(entry);
 
-    if (branch.bonusGear) k2.cacheLanes.add(invalidateFrom + 14);
+    // Reschedule chunks cleanly first (splitting around blocked/cache/avalanche lanes), then attach branch bonusGear
+    // onto an existing calm chunk-exit refuge row so no rescheduled chunk is ever sliced in half!
+    k2.rescheduleForkChunks(fork, branch, invalidateFrom, branchTo);
+    if (branch.bonusGear) {
+      let bonusLane = null;
+      for (let m = invalidateFrom + 6; m <= Math.min(branchTo, invalidateFrom + 28); m++) {
+        const slot = k2.chunkMap.get(m);
+        if (slot?.row?.refuge) { bonusLane = m; break; }
+      }
+      if (bonusLane != null) k2.forkBonusLanes.add(bonusLane);
+    }
 
-    // Strictly chunk-aligned cache invalidation: only delete lanes >= invalidateFrom
     const lanes = helpers?.lanes;
     if (lanes) {
       for (const ln of [...lanes.keys()]) {
@@ -801,6 +1566,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
     biomes: K2_BASE_BIOMES,
     checkpoints: K2_CHECKPOINT_BANDS,
     chapters: K2_CHAPTERS,
+    chunks: K2_CHUNKS,
     chunkSize: K2_CHUNK_SIZE,
 
     summitOpen: true,

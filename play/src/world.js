@@ -11,7 +11,7 @@ import {
 import {
   K2_BASE_ALT, K2_SUMMIT_ALT, K2_SUMMIT_LANE, K2_SUMMIT_TOP, K2_M_PER_LANE,
   K2_O2_FROM, K2_QUEUE_LANES, K2_BASE_BIOMES, K2_CHECKPOINT_BANDS, K2_CHAPTERS,
-  K2_SUNRISE_FROM, K2_CHUNK_SIZE, K2_PRACTICE_LANES,
+  K2_SUNRISE_FROM, K2_CHUNK_SIZE, K2_PRACTICE_LANES, K2_CHUNKS, K2_LANDMARKS,
   k2O2TankSeconds, k2AltitudeAt, k2BiomeAt, createK2Adapter,
 } from './mountains/k2.js';
 
@@ -21,7 +21,7 @@ export {
   SUMMIT_TOP, SUMMIT_POIS, BIOMES, CHECKPOINTS, O2_FROM, QUEUE_LANES, STORM,
   K2_BASE_ALT, K2_SUMMIT_ALT, K2_SUMMIT_LANE, K2_SUMMIT_TOP, K2_M_PER_LANE,
   K2_O2_FROM, K2_QUEUE_LANES, K2_BASE_BIOMES, K2_CHECKPOINT_BANDS, K2_CHAPTERS,
-  K2_SUNRISE_FROM, K2_CHUNK_SIZE, K2_PRACTICE_LANES,
+  K2_SUNRISE_FROM, K2_CHUNK_SIZE, K2_PRACTICE_LANES, K2_CHUNKS, K2_LANDMARKS,
 };
 
 export const COLS = 4;            // playable columns −4..4
@@ -152,16 +152,21 @@ export function createWorld(seed, opts = {}) {
   let partnerGifts = { ...(opts.partnerGifts || {}) };
 
   // Guaranteed walkable column per safe lane (random walk) so static props never wall you in.
-  const pathCol = new Map();
+  // Iterative fill prevents stack overflow on cold jumps (e.g. Camp V start at lane 1014+).
+  const pathCol = new Map([[0, 0]]);
+  let maxPathLane = 0;
   function pathAt(lane) {
     if (lane <= 0) return 0;
     if (pathCol.has(lane)) return pathCol.get(lane);
-    const prev = pathAt(lane - 1);
-    const r = makeRng(baseSeed ^ Math.imul(lane, 2654435761));
     const maxC = COLS - 1;
-    const next = Math.max(-maxC, Math.min(maxC, prev + r.int(-1, 1)));
-    pathCol.set(lane, next);
-    return next;
+    let prev = pathCol.get(maxPathLane) ?? 0;
+    for (let m = maxPathLane + 1; m <= lane; m++) {
+      const r = makeRng(baseSeed ^ Math.imul(m, 2654435761));
+      prev = Math.max(-maxC, Math.min(maxC, prev + r.int(-1, 1)));
+      pathCol.set(m, prev);
+    }
+    maxPathLane = lane;
+    return prev;
   }
 
   function makeMovers(lane, type, rng, d, { speedMul = 1, specTransform } = {}) {

@@ -38,6 +38,8 @@ const DEFAULTS = {
   seenIntro: false,
   eggs: [],                // found Easter egg ids
   k2ResetV1: 1,            // one-time wipe of pre-3600m K2 test stats
+  k2ResetV2: 1,
+  [K2_RESET_KEY]: 1,
 };
 
 function detectProfile() {
