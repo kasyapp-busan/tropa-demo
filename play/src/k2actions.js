@@ -1,38 +1,34 @@
-// Deep module for K2 active 3-role Ice-Axe actions, derived twist/starter-kit/flow modifiers,
-// gust-drift math (shared with view.js), refuge/practice lane detection, and multi-lane trigger scanning.
+// Deep module for K2 crisp 2-verb Ice-Axe actions (Brace / Leap + Anchor fallback),
+// derived twist/starter-kit/Alpine Flow modifiers, refuge/practice lane detection, and multi-lane trigger scanning.
 // Pure logic (no Three.js or DOM) so it can be unit-tested in Node and shared by sim/view/hud/main.
 import {
   COLS,
   K2_SUMMIT_LANE,
   isPlatformLane,
-  isSlideLane,
-  isDeadlyType,
-  windState,
+  isChasmLane,
+  isHoleAt,
+  isBridgeAt,
+  zoneWindAt,
   platformAt,
   platformSpan,
 } from './world.js';
-import { K2_HAZARD_GATE_FROM } from './mountains/k2.js';
 
 export const ACTION_KEY_HINT = 'E / Shift';
 
 export const ACTION_PRIORITY = Object.freeze([
-  'crate',
-  'stabilize',
-  'vault',
-  'hook',
+  'brace',
+  'leap',
   'anchor',
 ]);
 
 export const ACTION_LABELS = Object.freeze({
-  crate: 'Разбить ящик',
-  stabilize: 'Удержаться',
-  vault: 'Прыжок с ледорубом',
-  hook: 'Зацепиться',
+  brace: 'Удержаться',
+  leap: 'Перепрыгнуть',
   anchor: 'Ледоруб',
 });
 
 export const HOOK_REACH_TOL = 1.8;
-export const HOOK_GAP_REACH_TOL = 2.6; // generous grapple reach across wide-gap Hook chasms
+export const HOOK_GAP_REACH_TOL = 2.6;
 
 const DIR_DELTA = Object.freeze({
   up: [1, 0],
@@ -50,9 +46,11 @@ const EMPTY_ACTION = Object.freeze({
   worldPos: null,
   ready: false,
   active: false,
+  urgent: false,
+  hardGate: false,
 });
 
-// Canonical key for crate state maps/sets (`state.brokenCrates`, `state.crateHits`).
+// Lightweight compatibility exports (kept so view.js / live.js / external callers never break)
 export function crateKey(laneN, x) {
   return `${laneN}:${x}`;
 }
@@ -62,59 +60,33 @@ export function isCrateBroken(state, laneN, x) {
   return state.brokenCrates.has(`${laneN}:${x}`) || state.brokenCrates.has(`${laneN},${x}`);
 }
 
-// Synchronized gust-drift offset for K2 Interaction #2 (shared identically between sim.js and view.js).
-export function gustDriftOffset(lane, t) {
-  const g = lane?.gustDrift;
-  if (!g) return 0;
-  const period = g.period || 4.8;
-  const cyc = ((((t + (g.phase || 0)) % period) + period) % period);
-  const dur = g.gust || 1.6;
-  if (cyc >= dur) return 0;
-  const env = Math.sin((cyc / dur) * Math.PI);
-  return (g.dir || 1) * 1.15 * env;
+export function gustDriftOffset() {
+  return 0;
 }
 
-// Detect an unsmashed frozen supply crate on a lane tile.
-// When lane.crates is an Array with an entry at x, its smashed state is authoritative
-// (never falls through to stale lane.obstacles entries).
-export function hasCrateAt(lane, x) {
-  if (!lane) return false;
-  if (Array.isArray(lane.crates)) {
-    const entry = lane.crates.find((c) => c && c.x === x);
-    if (entry) return !entry.smashed;
-  } else if (lane.crates && typeof lane.crates.has === 'function' && lane.crates.has(x)) {
-    return true;
-  }
-  const obs = lane.obstacles?.get?.(x);
-  return obs === 'frozen_crate' || obs === 'ice_crate';
+export function hasCrateAt() {
+  return false;
 }
 
-// True when a static obstacle occupies (laneN, x) and is NOT an already-smashed crate.
+// True when a static obstacle occupies (laneN, x).
 export function isObstacleBlocking(lane, laneN, x, state) {
   if (!lane?.obstacles?.has?.(x)) return false;
   const kind = lane.obstacles.get(x);
-  if (kind === 'frozen_crate' || kind === 'ice_crate') {
-    if (isCrateBroken(state, laneN, x)) return false;
-    if (Array.isArray(lane.crates)) {
-      const entry = lane.crates.find((c) => c && c.x === x);
-      if (entry?.smashed) return false;
-    }
+  if ((kind === 'frozen_crate' || kind === 'ice_crate') && isCrateBroken(state, laneN, x)) {
+    return false;
   }
   return true;
 }
 
-// Locate a moving platform (ladder/floe) within lateral hook tolerance, accounting for gustDriftOffset.
+// Lightweight compatibility helper for platform lookup.
 export function findHookPlatform(lane, x, t, tol = HOOK_REACH_TOL) {
   if (!lane || !isPlatformLane(lane.type)) return null;
-  const drift = gustDriftOffset(lane, t);
-  const plat = platformAt(lane, x - drift, t, tol);
+  const plat = platformAt(lane, x, t, tol);
   if (!plat) return null;
-  const [a0, b0] = platformSpan(lane, plat, t);
-  const a = a0 + drift;
-  const b = b0 + drift;
+  const [a, b] = platformSpan(lane, plat, t);
   const clampedX = Math.max(-COLS, Math.min(COLS, Math.max(a + 0.25, Math.min(b - 0.25, x))));
   if (Math.abs(clampedX) > COLS + 0.35) return null;
-  return { mover: plat, targetX: clampedX, span: [a, b], drift };
+  return { mover: plat, targetX: clampedX, span: [a, b], drift: 0 };
 }
 
 // Collect active modifier IDs from both state.twists (capped at MAX_TWISTS = 3)
@@ -136,54 +108,77 @@ export function activeModifierIds(state) {
 }
 
 // Single source of truth for derived gameplay/UI/FX modifiers from twists + starterKit + Alpine Flow.
-// Eliminates `state.twists.includes(...)` leaks across sim.js, view.js, hud.js, and main.js.
 export function deriveModifiers(state) {
   const ids = activeModifierIds(state);
-  const starterKit = typeof state?.starterKit === 'string'
+  const rawKit = typeof state?.starterKit === 'string'
     ? state.starterKit
     : (state?.starterKit?.id ?? null);
+  // Normalize legacy starter kit IDs to kit_belay
+  const starterKit = (rawKit === 'kit_thermos' || rawKit === 'kit_scout') ? 'kit_belay' : rawKit;
 
-  const windSail = ids.has('wind_sail') || ids.has('wind_sail_parka');
-  const pitonTether = ids.has('piton_tether');
-  const cramponRhythm = ids.has('crampon_rhythm');
-  const thermalPick = ids.has('thermal_pick');
-  const kitScout = ids.has('kit_scout');
+  const kitLeaper = ids.has('kit_leaper');
   const kitCrampons = ids.has('kit_crampons');
-  const kitThermos = ids.has('kit_thermos');
+  const kitBelay = ids.has('kit_belay') || ids.has('kit_thermos') || ids.has('kit_scout');
 
-  const baseCdScale = cramponRhythm ? 0.78 : (kitCrampons ? 0.9 : 1);
+  const leapSurge = ids.has('leap_surge');
+  const perfectBraceCard = ids.has('perfect_brace');
+  const windSail = ids.has('wind_sail') || ids.has('wind_sail_parka');
+  const pitonTether = ids.has('piton_tether') || kitBelay;
+  const cramponRhythm = ids.has('crampon_rhythm');
+
+  const blocksSlide = ids.has('grip_crampons') || cramponRhythm || kitCrampons;
+  const blocksWind = false; // wind always stays interactive; crampons weaken shove & widen Perfect Brace!
+  const heavyWindPoise = kitCrampons || ids.has('grip_crampons');
+  const perfectBraceWindow = (kitCrampons || ids.has('grip_crampons')) ? 0.85 : 0.55;
+  const perfectBraceFlags = kitCrampons ? 2 : 1;
+  const curveLeap = kitLeaper;
+  const leapFlagBonus = kitLeaper ? 1 : 0;
+  const leapPoiseSec = leapSurge ? 0.55 : (kitLeaper ? 0.35 : 0);
+  const softensWhiteout = ids.has('bright_lantern') || kitBelay;
+  const highlightsHazards = ids.has('bright_lantern') || kitBelay;
+  const flowThreshold = cramponRhythm ? 2 : 3;
+  const flowGraceSec = cramponRhythm ? 9.5 : 7.5;
+  const baseCdScale = kitLeaper ? 0.58 : (cramponRhythm ? 0.78 : 1);
   const axeCooldownScale = state?.alpineFlow ? +(baseCdScale * 0.65).toFixed(4) : baseCdScale;
+  const anchorDurationBonus = (kitCrampons || ids.has('grip_crampons')) ? 0.45 : 0;
 
   return {
     activeIds: [...ids],
     starterKit,
+    // Starter kit flags
+    kitLeaper,
+    kitCrampons,
+    kitBelay,
     // Campfire card flags
     sherpaScout: ids.has('sherpa_scout'),
     gripCrampons: ids.has('grip_crampons'),
-    brightLantern: ids.has('bright_lantern') || kitScout,
+    brightLantern: ids.has('bright_lantern') || kitBelay,
     luckyThermos: ids.has('lucky_thermos'),
     flagHunt: ids.has('flag_hunt'),
-    // Phase 3 verb-changing card flags
+    leapSurge,
+    perfectBraceCard,
     windSail,
     pitonTether,
     cramponRhythm,
-    thermalPick,
-    // Starter kit flags
-    kitThermos,
-    kitCrampons,
-    kitScout,
     // Derived gameplay & visual behaviors
-    blocksSlide: ids.has('grip_crampons') || cramponRhythm,
-    blocksWind: ids.has('grip_crampons'),
-    softensWhiteout: ids.has('bright_lantern') || kitScout,
-    highlightsHazards: ids.has('bright_lantern') || kitScout,
+    blocksSlide,
+    blocksWind,
+    heavyWindPoise,
+    perfectBraceWindow,
+    perfectBraceFlags,
+    curveLeap,
+    leapFlagBonus,
+    leapPoiseSec,
+    softensWhiteout,
+    highlightsHazards,
     goldRiskyFlags: ids.has('flag_hunt'),
     riskyFlagMultiplier: ids.has('flag_hunt') ? 2 : 1,
     riskyFlagsBrewTea: ids.has('lucky_thermos'),
-    flowThreshold: cramponRhythm ? 3 : 4,
-    flowGraceSec: cramponRhythm ? 3.0 : 2.2,
+    flowThreshold,
+    flowGraceSec,
+    baseCdScale,
     axeCooldownScale,
-    anchorDurationBonus: thermalPick ? 0.35 : 0,
+    anchorDurationBonus,
   };
 }
 
@@ -202,7 +197,7 @@ export function isPracticeOrRefugeLane(lane) {
   return false;
 }
 
-// Scan every lane crossed by a forward multi-lane move (e.g. 2-lane Pick-Vault).
+// Scan every lane crossed by a forward multi-lane move (e.g. 2-tile Leap).
 // Clamps to the first forced trigger lane so fork_choice (fk.lane + 1), camp_choice (lane.campEntry),
 // or summit can NEVER be skipped.
 export function scanCrossedLanes(world, fromLane, toLane) {
@@ -283,7 +278,10 @@ export function scanCrossedLanes(world, fromLane, toLane) {
   };
 }
 
-function makePrompt(kind, targetLane, targetX, state, worldY = 1.15, hardGate = false) {
+function makePrompt(kind, targetLane, targetX, state, worldY = 1.15, urgent = false) {
+  const cdLeft = kind === 'leap'
+    ? (state.leapCd ?? state.anchorCd ?? 0)
+    : (state.braceCd ?? 0);
   return {
     kind,
     label: ACTION_LABELS[kind] ?? null,
@@ -291,70 +289,42 @@ function makePrompt(kind, targetLane, targetX, state, worldY = 1.15, hardGate = 
     targetLane,
     targetX,
     worldPos: { x: targetX, y: worldY, z: -targetLane },
-    ready: (state.anchor ?? 0) <= 0 && (state.anchorCd ?? 0) <= 0,
+    ready: (state.anchor ?? 0) <= 0 && cdLeft <= 0,
     active: (state.anchor ?? 0) > 0,
-    hardGate: !!hardGate,
+    urgent: !!urgent,
+    hardGate: !!urgent,
   };
 }
 
-function crateKindAt(lane, x) {
-  if (Array.isArray(lane?.crates)) {
-    const entry = lane.crates.find((c) => c && c.x === x);
-    if (entry) return entry.kind || 'supply';
+function isOpenGapCell(laneObj, ln, col, state) {
+  if (!laneObj || Math.abs(col) > COLS) return false;
+  const tileKey = `${ln},${col}`;
+  if (isChasmLane(laneObj.type)) {
+    return !isBridgeAt(laneObj, col) || !!state.collapsed?.has?.(tileKey);
   }
-  const obs = lane?.obstacles?.get?.(x);
-  return obs === 'ice_crate' ? 'cache' : 'supply';
+  return isHoleAt(laneObj, col) || !!state.collapsed?.has?.(tileKey);
 }
 
-function checkCrate(world, state, cl, cx) {
-  if (Math.abs(cx) > COLS || isCrateBroken(state, cl, cx)) return null;
-  const lane = world.getLane(cl);
-  return hasCrateAt(lane, cx) ? { lane: cl, x: cx, kind: crateKindAt(lane, cx) } : null;
-}
-
-function findAdjacentCrate(world, state, curLane, curX) {
-  const [dl, dx] = DIR_DELTA[state.facing] || DIR_DELTA.up;
-  let hit = checkCrate(world, state, curLane + dl, curX + dx);
-  if (hit) return hit;
-  if (dl !== 1 || dx !== 0) {
-    hit = checkCrate(world, state, curLane + 1, curX);
-    if (hit) return hit;
+function isValidLeapLanding(world, laneObj, ln, col, state, hasLaneT, laneT, t) {
+  if (!laneObj || ln < 0 || Math.abs(col) > COLS) return false;
+  const maxTop = world.summitTop ?? (world.summitLane ?? K2_SUMMIT_LANE) + 6;
+  if (ln > maxTop) return false;
+  if (state.summitExplore && ln < (world.summitLane ?? K2_SUMMIT_LANE)) return false;
+  const tileKey = `${ln},${col}`;
+  if (state.collapsed?.has?.(tileKey)) return false;
+  if (isChasmLane(laneObj.type)) {
+    return isBridgeAt(laneObj, col);
   }
-  // Also check immediate left/right tiles so off-line Frozen Cache dares beside the player are easy to smash
-  if (dl !== 0 || dx !== -1) {
-    hit = checkCrate(world, state, curLane, curX - 1);
-    if (hit) return hit;
+  if (isPlatformLane(laneObj.type)) {
+    return !!findHookPlatform(laneObj, col, hasLaneT ? laneT(ln) : t, 0.42);
   }
-  if (dl !== 0 || dx !== 1) {
-    hit = checkCrate(world, state, curLane, curX + 1);
-    if (hit) return hit;
-  }
-  return null;
-}
-
-function needsStabilize(lane, state, curLane, curX, t, mods) {
-  if (state.sliding) return true;
-  if (!lane) return false;
-  if (isSlideLane(lane.type) && !(state.crampons > 0) && !mods.blocksSlide) return true;
-  if (lane.snowShelf && !state.clearedShelves?.has?.(curLane)) return true;
-  const tileCleared = state.clearedShelves?.has?.(curLane) || state.clearedTiles?.has?.(`${curLane}:${curX}`);
-  if (!tileCleared && (state.crumble?.has?.(`${curLane},${curX}`) || lane.fragile?.has?.(curX))) return true;
-  if (lane.type === 'wind' && !(state.crampons > 0) && !mods.blocksWind && !mods.windSail && !(state.coldBuf > 0)) {
-    const w = windState(lane, t);
-    if (lane.exposedWind) {
-      if (w.warning || w.blowing) return true;
-    } else {
-      const blockedUpwind = isObstacleBlocking(lane, curLane, curX - w.dir, state);
-      const blockedDownwind = isObstacleBlocking(lane, curLane, curX + w.dir, state);
-      if ((w.warning || w.blowing) && !blockedUpwind && !blockedDownwind) return true;
-    }
-  }
-  return false;
+  if (isObstacleBlocking(laneObj, ln, col, state)) return false;
+  if (isHoleAt(laneObj, col)) return false;
+  return true;
 }
 
 // Resolve the single active contextual [E / Shift] action for K2.
-// Priority: Welcome Gate (0..26 pure WASD before axeSeen) -> Active Stabilize vs straight-ahead Supply Crate
-// -> Off-path/Side Crate -> Upcoming Platform Hook -> Pick-Vault -> Fallback Anchor.
+// Priority: 1. Brace (wind / shove / ice slide / crumbling tile) -> 2. Leap (over open hole or chasm ONLY) -> 3. Anchor.
 export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT = null, precomputedMods = null) {
   if (!world || !state || !state.alive || world.mountain !== 'k2' || state.pendingCamp || state.reviveSpirit?.active) {
     return { ...EMPTY_ACTION };
@@ -365,78 +335,88 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
   const curLaneObj = world.getLane(curLane);
   const mods = precomputedMods || deriveModifiers(state);
   const hasLaneT = typeof laneT === 'function';
-  const welcomeGate = curLane <= 4 && !state.axeSeen;
+  const zw = zoneWindAt(world, curLane, t);
 
-  // Evaluate live Stabilize need BEFORE adjacent crates so off-path caches/side crates never steal E/Shift
-  const stabilize = needsStabilize(curLaneObj, state, curLane, curX, t, mods);
+  // Helper: locate a valid Gap Leap over an open hole or unbridged chasm (NEVER over solid boulders/enemies).
+  function findLeapPrompt() {
+    const candidates = [];
+    const nextLaneObj = world.getLane(curLane + 1);
+    if (nextLaneObj && isChasmLane(nextLaneObj.type) && isOpenGapCell(nextLaneObj, curLane + 1, curX, state)) {
+      candidates.push('up');
+    }
+    const facing = DIR_DELTA[state.facing] ? state.facing : 'up';
+    if (!candidates.includes(facing)) candidates.push(facing);
+    if ((facing === 'left' || facing === 'right') && !candidates.includes('up')) {
+      candidates.push('up');
+    }
 
-  // 1. Frozen Crate smash: wins when !stabilize, OR when an unbroken 'supply' crate sits directly straight ahead in facing dir
-  if (!welcomeGate) {
-    const crate = findAdjacentCrate(world, state, curLane, curX);
-    if (crate) {
-      const straightSupply = (!state.facing || state.facing === 'up')
-        && crate.lane === curLane + 1
-        && crate.x === curX
-        && crate.kind === 'supply';
-      if (!stabilize || straightSupply) {
-        const cLaneObj = world.getLane(crate.lane);
-        return makePrompt('crate', crate.lane, crate.x, state, 1.15, cLaneObj?.hardGate === 'crate');
+    for (const dir of candidates) {
+      const [dl, dx] = DIR_DELTA[dir];
+      const midLane = curLane + dl;
+      const midX = curX + dx;
+      if (midLane < 0 || Math.abs(midX) > COLS) continue;
+      const midL = world.getLane(midLane);
+      if (!isOpenGapCell(midL, midLane, midX, state)) continue;
+
+      let destLane = curLane + 2 * dl;
+      const rawTx = curX + 2 * dx;
+      if (dl > 0) {
+        const scan = scanCrossedLanes(world, curLane, destLane);
+        if (scan.clamped) {
+          if (scan.landLane === midLane) continue;
+          destLane = scan.landLane;
+        }
+      }
+      const destL = world.getLane(destLane);
+      let landX = null;
+      if (isValidLeapLanding(world, destL, destLane, rawTx, state, hasLaneT, laneT, t)) {
+        landX = rawTx;
+      } else if (mods.curveLeap && dl !== 0) {
+        for (const candX of [rawTx - 1, rawTx + 1]) {
+          if (isValidLeapLanding(world, destL, destLane, candX, state, hasLaneT, laneT, t)) {
+            landX = candX;
+            break;
+          }
+        }
+      }
+      if (landX != null) {
+        return {
+          ...makePrompt('leap', destLane, landX, state, 1.15, isChasmLane(midL.type)),
+          dir,
+          gapLane: midLane,
+          gapX: midX,
+          curved: landX !== rawTx,
+        };
       }
     }
+    return null;
   }
 
-  // 2. Active-Hazard Stabilize (wind gust / glassy ice slide / crumbling cornice / snow-shelf clear)
-  if (stabilize) {
-    return makePrompt('stabilize', curLane, curX, state, 1.15, !!(curLaneObj?.exposedWind || curLaneObj?.hardGate === 'stabilize' || isSlideLane(curLaneObj?.type)));
-  }
-
-  // 3a. Upcoming Platform Hook (bank or floe -> nearby floe/ladder on midLane within hook reach).
-  // Uses continuous state.x and laneT(midLane) for sherpa_scout hold sync; never spams a permanent chip while safely riding.
-  const midLane = curLane + 1;
-  const midLaneObj = world.getLane(midLane);
-  if (!welcomeGate && midLaneObj && isPlatformLane(midLaneObj.type)) {
-    const reach = midLaneObj.hookRequired ? HOOK_GAP_REACH_TOL : HOOK_REACH_TOL;
-    const hook = findHookPlatform(midLaneObj, state.x, hasLaneT ? laneT(midLane) : t, reach);
-    if (hook) {
-      return makePrompt('hook', midLane, hook.targetX, state, 1.15, !!midLaneObj.hookRequired);
-    }
-  }
-
-  // 3b. Pick-Vault (2-lane leap over 1 blocking obstacle, fragile tile, or hazard row — enters at lane 50+).
-  // Suppresses vault on wind lanes between gusts so bracing slightly early never misfires a vault forward.
-  let curWindBetweenGusts = false;
-  if (curLaneObj?.type === 'wind' && !mods.blocksWind && !mods.windSail && !(state.crampons > 0)) {
-    const w = windState(curLaneObj, t);
-    curWindBetweenGusts = !w.warning && !w.blowing;
-  }
-  const maxTop = world.summitTop ?? (world.summitLane ?? K2_SUMMIT_LANE) + 6;
-  const vaultTarget = curLane + 2;
-  const midTileFragile = midLaneObj?.fragile?.has?.(curX)
-    && !state.clearedShelves?.has?.(midLane)
-    && !state.clearedTiles?.has?.(`${midLane}:${curX}`);
-  // Vaultable targets: full-width Pick-Vault walls, blocking obstacles, fragile cornices, or moving/falling/sweeping hazard rows.
-  // Excludes noVault rows (Crate Barricades & Wide-Gap Hook Chasms) and bare wind rows!
-  const worthVaulting = !!midLaneObj && midLane >= K2_HAZARD_GATE_FROM && !midLaneObj.noVault && (
-    midLaneObj.hardGate === 'vault'
-    || isObstacleBlocking(midLaneObj, midLane, curX, state)
-    || midTileFragile
-    || (isPlatformLane(midLaneObj.type) && !midLaneObj.hookRequired)
-    || (!!midLaneObj.movers && !midLaneObj.platform)
-    || midLaneObj.type === 'serac'
-    || midLaneObj.type === 'chute'
+  // Priority 1 — Active emergencies (ice slide, active wind shove, or gust blowing right now when exposed)
+  const windExposed = !!(
+    zw
+    && (zw.phase === 'warn' || zw.phase === 'gust')
+    && !isPracticeOrRefugeLane(curLaneObj)
+    && !mods.windSail
+    && !isObstacleBlocking(curLaneObj, curLane, curX - zw.dir, state)
   );
-  if (!welcomeGate && !curWindBetweenGusts && worthVaulting && vaultTarget <= maxTop) {
-    const scan = scanCrossedLanes(world, curLane, vaultTarget);
-    if (!scan.clamped && scan.landLane === vaultTarget) {
-      const destObj = world.getLane(vaultTarget);
-      const blocked = isObstacleBlocking(destObj, vaultTarget, curX, state) || state.collapsed?.has?.(`${vaultTarget},${curX}`);
-      const platOk = !destObj || !isPlatformLane(destObj.type) || (!destObj.hookRequired && !!findHookPlatform(destObj, curX, hasLaneT ? laneT(vaultTarget) : t, 0.42));
-      if (!blocked && platOk) {
-        return makePrompt('vault', vaultTarget, curX, state, 1.15, midLaneObj.hardGate === 'vault');
-      }
-    }
+  const gustImminent = windExposed && (zw.phase === 'gust' || zw.warnFrac >= 0.62);
+
+  if (state.sliding || !!state.windShove || gustImminent) {
+    return makePrompt('brace', curLane, curX, state, 1.15, true);
   }
 
-  // 4. Fallback K2 Ice-Axe anchor (keeps existing K2 anchor always responsive)
+  // Priority 2 — Gap Leap over open hole/chasm (works even on cracking snow bridges or during early wind warn!)
+  const leapPrompt = findLeapPrompt();
+  if (leapPrompt) {
+    return leapPrompt;
+  }
+
+  // Priority 3 — Early wind warning Brace when NOT standing at an open gap
+  if (windExposed) {
+    return makePrompt('brace', curLane, curX, state, 1.15, false);
+  }
+
+  // Priority 4 — Fallback anchor
   return makePrompt('anchor', curLane, curX, state);
 }

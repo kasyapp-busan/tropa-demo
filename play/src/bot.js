@@ -1,6 +1,6 @@
 // Autoplay bot: plans with the same analytic world queries the sim uses. Used for ?autoplay=1 demos,
 // screenshots, and the bot-metrics test. style: 'cautious' | 'average' | 'reckless'.
-import { hazardAt, platformAt, isPlatformLane, COLS, moverX } from './world.js';
+import { hazardAt, platformAt, isPlatformLane, isChasmLane, isHoleAt, isBridgeAt, COLS, moverX } from './world.js';
 import { HOP_TIME } from './sim.js';
 
 const STYLES = {
@@ -17,6 +17,9 @@ export function createBot(world, sim, style = 'average') {
   function survivable(laneN, x, t0, dur) {
     const lane = world.getLane(laneN);
     if (Math.abs(x) > COLS || lane.obstacles.has(x)) return false;
+    if (isHoleAt(lane, x)) return false;
+    if (isChasmLane(lane.type) && !isBridgeAt(lane, x)) return false;
+    if (sim.state?.collapsed?.has?.(`${laneN},${x}`)) return false;
     if (isPlatformLane(lane.type)) {
       const p = platformAt(lane, x, t0);
       if (!p) return false;

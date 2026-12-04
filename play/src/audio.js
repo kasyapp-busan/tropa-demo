@@ -26,7 +26,7 @@ const TRACK_NAMES = {
 const MUSIC_VOL = 0.36;
 
 export function createAudio(base = './assets/audio/') {
-  let ctx = null, master = null, sfxBus = null, musicBus = null, enabled = true, noiseBuf = null;
+  let ctx = null, master = null, sfxBus = null, musicBus = null, enabled = true, noiseBuf = null, pinkBuf = null;
   let musicOn = true;
   let score = null, pulseT = 0;
   const buffers = new Map();       // 'step_snow_2' → AudioBuffer
@@ -76,6 +76,21 @@ export function createAudio(base = './assets/audio/') {
     // white noise buffer reused by one-shot effects (steps, gusts, avalanche, splash)
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    // pink noise buffer (Paul Kellet filter) for warm alpine wind swells & gusts
+    pinkBuf = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+    const p = pinkBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < p.length; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      p[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11));
+      b6 = w * 0.115926;
+    }
     // Dramatic altitude harmonic score layer (pure low-passed synth chords — zero noise/hiss!)
     const lpf = ctx.createBiquadFilter(); lpf.type = 'lowpass'; lpf.frequency.value = 340; lpf.Q.value = 0.7;
     lpf.connect(musicBus);
@@ -94,12 +109,15 @@ export function createAudio(base = './assets/audio/') {
     return true;
   }
 
-  function noise(dur, { freq = 1200, q = 0.8, type = 'bandpass', gain = 0.3, attack = 0.004, decay = dur } = {}) {
+  function noise(dur, { freq = 1200, freqTo = 0, q = 0.8, type = 'bandpass', gain = 0.3, attack = 0.004, decay = dur, delay = 0, pink = false } = {}) {
     if (!ctx) return;
-    const t = ctx.currentTime;
-    const s = ctx.createBufferSource(); s.buffer = noiseBuf;
-    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0008, t + decay);
+    const t = ctx.currentTime + delay;
+    const s = ctx.createBufferSource(); s.buffer = (pink && pinkBuf) ? pinkBuf : noiseBuf; s.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
+    if (freqTo > 0) f.frequency.exponentialRampToValueAtTime(Math.max(40, freqTo), t + dur);
+    const g = ctx.createGain();
+    const atk = Math.min(attack, Math.max(0.002, decay - 0.01));
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + atk); g.gain.exponentialRampToValueAtTime(0.0008, t + decay);
     s.connect(f); f.connect(g); g.connect(sfxBus); s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
   function tone(freq, dur, { type = 'sine', gain = 0.15, attack = 0.005, slide = 0, delay = 0 } = {}) {
@@ -110,7 +128,7 @@ export function createAudio(base = './assets/audio/') {
     const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + dur + 0.05);
   }
-  const bell = (f = 540, g = 0.045) => { tone(f, 0.55, { type: 'sine', gain: g }); tone(f * 1.5, 0.3, { type: 'sine', gain: g * 0.28 }); };
+  const bell = (f = 540, g = 0.045, delay = 0) => { tone(f, 0.55, { type: 'sine', gain: g, delay }); tone(f * 1.5, 0.3, { type: 'sine', gain: g * 0.28, delay }); };
 
   // music: 4 stress tiers × 3 classical pieces, non-repeating shuffled playlist per tier,
   // smooth crossfades between tracks & tiers, and exact playback resume from the death point.
@@ -298,7 +316,7 @@ export function createAudio(base = './assets/audio/') {
     beep: () => { tone(62, 0.16, { type: 'sine', gain: 0.16, slide: 0.62 }); tone(58, 0.18, { type: 'sine', gain: 0.13, slide: 0.6, delay: 0.22 }); tone(370, 0.14, { type: 'sine', gain: 0.025, delay: 0.02 }); },
     gasp: () => { noise(0.55, { freq: 950, q: 0.7, gain: 0.08, attack: 0.1, decay: 0.55 }); tone(260, 0.8, { type: 'sine', gain: 0.06, slide: 0.55, delay: 0.2 }); },
     gate: () => { tone(330, 0.4, { type: 'sine', gain: 0.08 }); tone(262, 0.5, { type: 'sine', gain: 0.07, delay: 0.2 }); },
-    anchor: () => { noise(0.08, { freq: 1100, q: 1.6, gain: 0.14 }); tone(420, 0.09, { type: 'triangle', gain: 0.06, slide: 0.65 }); },
+    anchor: () => sounds.brace_on(),
     radio: () => { noise(0.045, { freq: 1100, q: 1.4, gain: 0.05 }); tone(494, 0.06, { type: 'sine', gain: 0.035, delay: 0.04 }); tone(587, 0.07, { type: 'sine', gain: 0.03, delay: 0.11 }); },
     fork: () => { [392, 494, 587].forEach((f, i) => tone(f, 0.18, { type: 'sine', gain: 0.05, delay: i * 0.06 })); },
     crumble_crack: () => { noise(0.05, { freq: 950, q: 1.8, gain: 0.14 }); tone(380, 0.07, { type: 'triangle', gain: 0.06, slide: 0.45 }); },
@@ -362,6 +380,75 @@ export function createAudio(base = './assets/audio/') {
       [293.66, 369.99, 440, 587.33].forEach((f, i) => tone(f, 2.1, { type: 'sine', gain: 0.044, attack: 0.32, delay: i * 0.14 }));
     },
     sunrise_break: () => sounds.k2_sunrise(),
+    // K2 redesigned tactical SFX (crisp, tactile, warm Web Audio — strictly short SFX, never music)
+    wind_warn: () => {
+      // Unmistakable rising alpine gale swell (~1.3s pink noise sweep 340 -> 980 Hz + hollow ridge whistle)
+      noise(1.32, { pink: true, freq: 340, freqTo: 980, q: 1.4, type: 'bandpass', gain: 0.26, attack: 0.92, decay: 1.32 });
+      noise(1.25, { pink: true, freq: 210, freqTo: 420, q: 0.7, type: 'lowpass', gain: 0.14, attack: 0.85, decay: 1.25 });
+      tone(370, 1.22, { type: 'sine', gain: 0.032, attack: 0.75, slide: 1.75, delay: 0.08 });
+      tone(555, 0.95, { type: 'sine', gain: 0.015, attack: 0.55, slide: 1.6, delay: 0.25 });
+    },
+    wind_gust: () => {
+      // Heavy roaring mountain blast (~0.95s low-mid bandpass wind roar ~520 Hz + subtle sub rumble)
+      noise(0.95, { pink: true, freq: 520, freqTo: 360, q: 0.65, type: 'bandpass', gain: 0.36, attack: 0.08, decay: 0.95 });
+      noise(0.62, { freq: 1150, freqTo: 680, q: 0.9, type: 'bandpass', gain: 0.12, attack: 0.06, decay: 0.62 });
+      noise(0.88, { pink: true, freq: 135, q: 0.55, type: 'lowpass', gain: 0.28, attack: 0.09, decay: 0.88 });
+      tone(72, 0.68, { type: 'sine', gain: 0.085, attack: 0.06, slide: 0.68 });
+    },
+    brace_on: () => {
+      // Crisp metallic ice-axe bite into rock/ice (short high metallic clink + solid snow crunch)
+      tone(1480, 0.065, { type: 'triangle', gain: 0.052, attack: 0.002, slide: 0.88 });
+      tone(2180, 0.048, { type: 'sine', gain: 0.032, attack: 0.002, slide: 0.94 });
+      tone(460, 0.085, { type: 'triangle', gain: 0.055, attack: 0.003, slide: 0.62 });
+      noise(0.11, { freq: 1450, freqTo: 820, q: 1.3, type: 'bandpass', gain: 0.17, attack: 0.003, decay: 0.11 });
+      noise(0.08, { pink: true, freq: 520, q: 0.9, type: 'lowpass', gain: 0.16, attack: 0.004, decay: 0.08 });
+    },
+    anchor_on: () => sounds.brace_on(),
+    perfect_brace: () => {
+      // Celeste-style parry confirmation: crisp metallic axe bite + warm bright golden fifth chime
+      noise(0.10, { freq: 1600, freqTo: 900, q: 1.4, type: 'bandpass', gain: 0.16, attack: 0.002, decay: 0.10 });
+      tone(1620, 0.06, { type: 'triangle', gain: 0.055, attack: 0.002, slide: 0.92 });
+      tone(494, 0.08, { type: 'triangle', gain: 0.058, attack: 0.003, slide: 0.72 });
+      bell(740, 0.062, 0.015);
+      bell(1110, 0.054, 0.055);
+      tone(1480, 0.36, { type: 'sine', gain: 0.024, attack: 0.012, delay: 0.07 });
+    },
+    gap_leap: () => {
+      // Snappy athletic whoosh + crisp boot push-off
+      noise(0.075, { freq: 1150, freqTo: 1650, q: 1.2, type: 'bandpass', gain: 0.16, attack: 0.003, decay: 0.075 });
+      tone(210, 0.075, { type: 'triangle', gain: 0.085, attack: 0.003, slide: 1.45 });
+      noise(0.22, { pink: true, freq: 580, freqTo: 1450, q: 0.9, type: 'bandpass', gain: 0.17, attack: 0.035, decay: 0.22, delay: 0.015 });
+      tone(380, 0.17, { type: 'sine', gain: 0.038, attack: 0.02, slide: 1.55, delay: 0.02 });
+    },
+    clean_leap: () => {
+      // Light rewarding crystalline sparkle (warm subtle rising arpeggio)
+      [587.33, 739.99, 880.0, 1174.66].forEach((f, i) => tone(f, 0.28, { type: 'sine', gain: 0.042 - i * 0.004, attack: 0.008, delay: i * 0.045 }));
+      tone(1760, 0.22, { type: 'sine', gain: 0.016, attack: 0.01, delay: 0.14 });
+      noise(0.14, { freq: 1700, freqTo: 2100, q: 1.6, type: 'bandpass', gain: 0.055, attack: 0.01, decay: 0.14 });
+    },
+    ice_brake: () => {
+      // Sharp exhilarating skate/crampon ice-scrape stopping sound (1800 -> 700 Hz sweep + crisp tap)
+      noise(0.24, { freq: 1800, freqTo: 700, q: 1.8, type: 'bandpass', gain: 0.22, attack: 0.008, decay: 0.24 });
+      noise(0.18, { freq: 2200, freqTo: 1100, q: 2.2, type: 'bandpass', gain: 0.11, attack: 0.005, decay: 0.18 });
+      tone(1320, 0.045, { type: 'sine', gain: 0.032, attack: 0.002, slide: 0.72 });
+      tone(640, 0.06, { type: 'triangle', gain: 0.062, attack: 0.003, slide: 0.58, delay: 0.11 });
+      noise(0.06, { pink: true, freq: 620, q: 1.0, type: 'lowpass', gain: 0.15, attack: 0.003, decay: 0.06, delay: 0.11 });
+    },
+    shove_arrest: () => {
+      // Dramatic metallic scrape-catch!
+      noise(0.28, { freq: 1950, freqTo: 840, q: 2.0, type: 'bandpass', gain: 0.24, attack: 0.005, decay: 0.28 });
+      tone(1180, 0.16, { type: 'sawtooth', gain: 0.026, attack: 0.004, slide: 0.62 });
+      tone(1560, 0.09, { type: 'triangle', gain: 0.048, attack: 0.003, slide: 0.78 });
+      noise(0.14, { pink: true, freq: 420, q: 0.8, type: 'lowpass', gain: 0.24, attack: 0.004, decay: 0.14, delay: 0.11 });
+      tone(185, 0.16, { type: 'sine', gain: 0.13, attack: 0.004, slide: 0.55, delay: 0.11 });
+      tone(880, 0.24, { type: 'triangle', gain: 0.05, attack: 0.004, slide: 1.08, delay: 0.12 });
+      tone(1320, 0.18, { type: 'sine', gain: 0.03, attack: 0.005, delay: 0.135 });
+    },
+    flow_on: () => {
+      // Warm brief uplifting D-F#-A soft sine swell signaling Alpine Flow activation
+      [293.66, 369.99, 440.0].forEach((f, i) => tone(f, 0.72, { type: 'sine', gain: 0.046, attack: 0.085, delay: i * 0.045 }));
+      tone(587.33, 0.62, { type: 'sine', gain: 0.026, attack: 0.11, delay: 0.13 });
+    },
     // «Вместе» (Climb Together) procedural SFX — soft sine/triangle chimes, no samples, no AI audio.
     // Chirp: a warm two-note call (root → fifth); the partner's answer sits a fifth higher so you can tell who called.
     chirp: (isPartner = false) => {

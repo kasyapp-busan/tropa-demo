@@ -1,37 +1,41 @@
-// K2 Campfire 1-of-3 Choice Cards, Run 2+ Base Camp Starter Kits & Partner Camp Gift presets.
+// K2 Campfire 1-of-3 Choice Cards, Base Camp 3-Style Starter Kits & Partner Camp Gift presets.
 // Plain, warm Russian copy — zero numbers or stat spreadsheets on cards.
 import { findSafeShortcutTarget } from './world.js';
 import { activeModifierIds } from './k2actions.js';
 
 export const MAX_TWISTS = 3;
 
-// Run 2+ Base Camp 1-of-3 Starter Kits (sit in state.starterKit OUTSIDE MAX_TWISTS = 3).
+// Base Camp 1-of-3 Starter Kits (sit in state.starterKit OUTSIDE MAX_TWISTS = 3).
+// Each changes actual gameplay verbs from lane 1 to the summit.
 export const K2_STARTER_KITS = Object.freeze([
   {
-    id: 'kit_thermos',
-    icon: '🫖',
-    name: 'Тёплый термос',
-    desc: 'Начинаешь восхождение с горячим чаем в рюкзаке — спасёт от первого столкновения.',
-    chipTitle: 'Тёплый термос: горячий чай со старта',
+    id: 'kit_leaper',
+    icon: '⛏',
+    name: 'Ледоруб-крюк',
+    desc: 'Прыжок через провалы быстрее заряжается, сам обходит преграды, дарит мгновение защиты на приземлении и лишний флажок.',
+    chipTitle: 'Ледоруб-крюк: гибкий быстрый прыжок',
   },
   {
     id: 'kit_crampons',
     icon: '🥾',
-    name: 'Зубчатые кошки',
-    desc: 'Свежие кошки со старта держат скользкий лёд и ускоряют заряд ледоруба.',
-    chipTitle: 'Зубчатые кошки: держат лёд, быстрее ледоруб',
+    name: 'Стальные кошки',
+    desc: 'Гладкий лёд больше не скользит, шквал сдвигает слабее, а точный упор на ветру щедро награждает.',
+    chipTitle: 'Стальные кошки: твёрдый шаг на льду и ветру',
   },
   {
-    id: 'kit_scout',
-    icon: '🔦',
-    name: 'Налобный фонарь',
-    desc: 'Заряд самозадержания со старта, мягче буран и раньше видны камнепады.',
-    chipTitle: 'Налобный фонарь: авто-ледоруб и ясный свет',
+    id: 'kit_belay',
+    icon: '🏮',
+    name: 'Страховка и фонарь',
+    desc: 'Раз за участок страховка вытянет из провала, буран меньше слепит, а камнепады видны раньше.',
+    chipTitle: 'Страховка и фонарь: спасение из провала и ясный свет',
   },
 ]);
 
 export const STARTER_KIT_BY_ID = new Map(K2_STARTER_KITS.map((k) => [k.id, k]));
-export const DEFAULT_RUN1_KIT = 'kit_thermos';
+// Map legacy saved kit IDs gracefully so existing players never lose selection
+STARTER_KIT_BY_ID.set('kit_thermos', K2_STARTER_KITS[2]);
+STARTER_KIT_BY_ID.set('kit_scout', K2_STARTER_KITS[2]);
+export const DEFAULT_RUN1_KIT = 'kit_leaper';
 
 export const CAMP_CARDS = [
   // Safety / Recovery (instant — does not consume a twist slot)
@@ -67,8 +71,8 @@ export const CAMP_CARDS = [
     twist: true,
     icon: '🥾',
     name: 'Кошки-цеплялки',
-    desc: 'Гладкий лёд больше не скользит, а порывы ветра не сдувают с тропы.',
-    chipTitle: 'Кошки-цеплялки: держат лёд и ветер',
+    desc: 'Гладкий лёд больше не скользит, шквал сдвигает слабее, а поймать идеальный упор заметно проще.',
+    chipTitle: 'Кошки-цеплялки: держат лёд и ослабляют шквал',
   },
   {
     id: 'bright_lantern',
@@ -84,17 +88,17 @@ export const CAMP_CARDS = [
     id: 'wind_sail',
     role: 'tool',
     twist: true,
-    minLane: 85,
+    minLane: 34,
     icon: '🪁',
     name: 'Парус ветра',
-    desc: 'Порывы ветра не сдувают в пропасть, а мягко подталкивают шаг вперёд.',
-    chipTitle: 'Парус ветра: ветер помогает шагнуть вперёд',
+    desc: 'Шквалы ветра не сносят в сторону, а мягко подталкивают шаг вперёд.',
+    chipTitle: 'Парус ветра: шквал помогает шагнуть вперёд',
   },
   {
     id: 'piton_tether',
     role: 'tool',
     twist: true,
-    minLane: 180,
+    minLane: 160,
     icon: '🪝',
     name: 'Крюк-страховка',
     desc: 'Раз за переход между лагерями страховка вытянет тебя обратно на твёрдый уступ при срыве.',
@@ -131,21 +135,31 @@ export const CAMP_CARDS = [
     id: 'crampon_rhythm',
     role: 'bold',
     twist: true,
-    minLane: 180,
+    minLane: 140,
     icon: '⚡',
-    name: 'Ритм кошек',
-    desc: 'Поток альпиниста включается раньше, держится дольше, а ледоруб заряжается быстрее.',
-    chipTitle: 'Ритм кошек: быстрее поток и ледоруб',
+    name: 'Ритм альпиниста',
+    desc: 'Поток включается раньше, держится дольше, а ледоруб заряжается быстрее.',
+    chipTitle: 'Ритм альпиниста: быстрее поток и ледоруб',
   },
   {
-    id: 'thermal_pick',
+    id: 'leap_surge',
     role: 'bold',
     twist: true,
-    minLane: 30,
+    minLane: 25,
+    icon: '⛏',
+    name: 'Импульс прыжка',
+    desc: 'Чистый прыжок через провал дарит мгновение защиты, ускоряет поток и укрепляет хрупкий снег под ногами.',
+    chipTitle: 'Импульс прыжка: защита и поток после прыжка',
+  },
+  {
+    id: 'perfect_brace',
+    role: 'bold',
+    twist: true,
+    minLane: 40,
     icon: '🔥',
-    name: 'Тёплый ледоруб',
-    desc: 'Разбитые ящики согревают чаем или кислородом и растапливают хрупкий лёд рядом.',
-    chipTitle: 'Тёплый ледоруб: ящики дарят тепло и чистят лёд',
+    name: 'Стальной упор',
+    desc: 'Удержись точно перед началом шквала: серия идеальных упоров заваривает горячий чай.',
+    chipTitle: 'Стальной упор: точный упор на ветру заваривает чай',
   },
 ];
 
@@ -154,6 +168,17 @@ export const CARD_BY_ID = new Map(CAMP_CARDS.map((c) => [c.id, c]));
 export function rollCampCards(state, world, rand = Math.random) {
   const lane = state?.lane || 0;
   const owned = activeModifierIds(state);
+  const hasCramponsKit = owned.has('kit_crampons');
+  const hasBelayKit = owned.has('kit_belay') || owned.has('kit_thermos') || owned.has('kit_scout');
+  const isRedundant = (id) => {
+    if (owned.has(id)) return true;
+    if (hasCramponsKit && (id === 'grip_crampons' || id === 'wind_sail')) return true;
+    if (hasBelayKit && (id === 'piton_tether' || id === 'bright_lantern')) return true;
+    if (owned.has('wind_sail') && id === 'perfect_brace') return true;
+    if (owned.has('perfect_brace') && id === 'wind_sail') return true;
+    return false;
+  };
+
   const twistCount = Array.isArray(state?.twists) ? state.twists.length : 0;
   const canAddTwist = twistCount < MAX_TWISTS;
   const pickOne = (arr) => arr[Math.floor(rand() * arr.length)];
@@ -161,9 +186,9 @@ export function rollCampCards(state, world, rand = Math.random) {
   const unlockedAtLane = (c) => c.minLane == null || lane >= c.minLane;
 
   const safetyPool = CAMP_CARDS.filter((c) => c.role === 'safety' && unlockedAtLane(c));
-  const toolPool = CAMP_CARDS.filter((c) => c.role === 'tool' && unlockedAtLane(c) && !owned.has(c.id));
+  const toolPool = CAMP_CARDS.filter((c) => c.role === 'tool' && unlockedAtLane(c) && !isRedundant(c.id));
   const boldPool = CAMP_CARDS.filter(
-    (c) => c.role === 'bold' && unlockedAtLane(c) && !owned.has(c.id) && (c.id !== 'bold_shortcut' || canShortcut),
+    (c) => c.role === 'bold' && unlockedAtLane(c) && !isRedundant(c.id) && (c.id !== 'bold_shortcut' || canShortcut),
   );
 
   const picked = [];
@@ -175,7 +200,7 @@ export function rollCampCards(state, world, rand = Math.random) {
     return true;
   };
 
-  // Slot 1: Safety / Recovery (favor campfire_rest in void-free segments; favor spare_rope only when voids lie ahead)
+  // Slot 1: Safety / Recovery
   const hasVoid = world?.segmentHasVoid ? world.segmentHasVoid(lane) : true;
   const s1 = !hasVoid
     ? CARD_BY_ID.get('campfire_rest')
@@ -203,7 +228,7 @@ export function rollCampCards(state, world, rand = Math.random) {
     if (!unlockedAtLane(fallback)) continue;
     if (fallback.twist && !canAddTwist) continue;
     if (fallback.id === 'bold_shortcut' && !canShortcut) continue;
-    if (owned.has(fallback.id)) continue;
+    if (isRedundant(fallback.id)) continue;
     push(fallback);
   }
   for (const fallback of safetyPool) {

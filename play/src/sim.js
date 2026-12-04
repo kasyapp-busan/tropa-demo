@@ -1,10 +1,12 @@
 // Player simulation: grid hops, riding ladders/floes, hazards, pickups, vulture, gate,
-// plus K2 3-role Ice-Axe, Alpine Flow, systemic hazard chains, verb-changing cards, and summit finales.
+// plus K2 2-verb Ice-Axe (Brace / Leap), zone-wide wind-shove physics, chasm/hole leaping,
+// starter kits, Alpine Flow, and summit finales.
 // Pure logic (no three.js). Emits events for the renderer and audio.
 import {
   COLS, GATE_LANE, SUMMIT_LANE, K2_SUNRISE_FROM,
   hazardAt, nearMissAt, platformAt, platformSpan, moverX, windState, chuteState,
-  isPlatformLane, isSlideLane, isDeadlyType, findSafeShortcutTarget, altitudeAt,
+  isPlatformLane, isSlideLane, isDeadlyType, isChasmLane, isHoleAt, isBridgeAt,
+  chasmHazardAt, zoneWindAt, findSafeShortcutTarget, altitudeAt,
   CHASE_LEN, O2_FROM, O2_BOTTLE, o2TankSeconds, weatherAt, WRAP,
 } from './world.js';
 import { MAX_TWISTS, CARD_BY_ID, rollCampCards } from './campcards.js';
@@ -13,31 +15,33 @@ import {
   resolveContextualAction,
   isPracticeOrRefugeLane,
   scanCrossedLanes,
-  hasCrateAt,
   isObstacleBlocking,
-  isCrateBroken,
-  crateKey,
   gustDriftOffset,
   findHookPlatform,
 } from './k2actions.js';
 
 export const LAND_TOL = 0.42; // landing on a moving ladder/floe is forgiving: you get pulled onto it
 
-export const HOP_TIME = 0.135;      // seconds per hop (snappy)
-export const VAULT_TIME = 0.19;     // seconds for 2-lane Pick-Vault arc
-export const HOOK_TIME = 0.17;      // seconds for wide-gap Platform Hook grapple arc
-export const IDLE_VULTURE = 8.0;    // seconds without moving before the lammergeier comes
-export const BACK_LIMIT = 5;        // lanes you may retreat below your best before it comes
+export const HOP_TIME = 0.135;           // seconds per hop (snappy)
+export const LEAP_TIME = 0.21;           // seconds for athletic 2-tile chasm/hole leap arc
+export const VAULT_TIME = LEAP_TIME;     // compatibility alias imported by main.js
+export const HOOK_TIME = 0.17;           // compatibility constant
+export const BRIDGE_CRUMBLE_TIME = 0.65; // seconds a snow bridge across a chasm holds before collapsing
+export const SHOVE_STEP_TIME = 0.17;     // human-reactable sideways wind shove per tile (~250ms reflex window)
+export const LEAP_CD = 1.6;              // gap-leap cooldown (separate from brace so leaping never locks out brace)
+export const BRACE_CD = 0.55;            // short brace cooldown (0 on Perfect Brace or unused tap)
+export const IDLE_VULTURE = 8.0;         // seconds without moving before the lammergeier comes
+export const BACK_LIMIT = 5;             // lanes you may retreat below your best before it comes
 export const SHIELD_INVULN = 1.2;
-export const TEA_MAX = 3; // hot-tea thermoses you can carry at once
-export const SLIDE_TIME = 0.052;    // seconds per cell sliding on glassy ice (crisp, responsive)
-export const CRAMPON_ROWS = 30;     // crampons last this many new rows
+export const TEA_MAX = 3;                // hot-tea thermoses you can carry at once
+export const SLIDE_TIME = 0.052;         // seconds per cell sliding on glassy ice (crisp, responsive)
+export const CRAMPON_ROWS = 30;          // crampons last this many new rows
 export const ROPE_INVULN = 1.5;
-export const CRUMBLE_TIME = 0.90;   // seconds a fragile snow cornice holds before collapsing
-export const ANCHOR_MAX = 1.65;     // seconds you can hold the active ice-axe anchor (K2)
-export const ANCHOR_CD = 1.8;       // snappy cooldown so hard E/Shift gates feel crisp and never stall
-export const TOUCH_REVIVE_WINDOW = 5.0; // seconds a fallen K2 climber floats as spirit toward nearby partner
-export const TOUCH_REVIVE_RANGE = 5;    // max lane gap for nearby 5 s touch-revive on K2
+export const CRUMBLE_TIME = 0.90;        // seconds a fragile snow cornice holds before collapsing
+export const ANCHOR_MAX = 2.2;           // seconds you can hold active ice-axe brace (outlasts 1.5s gusts)
+export const ANCHOR_CD = LEAP_CD;        // compatibility alias for HUD/main.js progress scaling
+export const TOUCH_REVIVE_WINDOW = 5.0;  // seconds a fallen K2 climber floats as spirit toward nearby partner
+export const TOUCH_REVIVE_RANGE = 5;     // max lane gap for nearby 5 s touch-revive on K2
 const PARTNER_NEAR_RANGE = 4;
 const PARTNER_RECHARGE_MULT = 1.4;
 const SPIRIT_DRIFT_SPEED = 2.2;
@@ -47,7 +51,7 @@ const SHARED_CAMP_RANGE = 3;
 export const GUIDE_ROWS = 10, GUIDE_PACE = 1.4; // Lantern Sherpa: rows he holds, max seconds he waits per row
 export const CHASE_WARN = 1.15, CHASE_START = 3.0, CHASE_SPEED = 1.55;
 const DZ_CHASE_SPEED = CHASE_SPEED * 0.6; // Everest Death Zone avalanches roll 40% slower
-const FALLS = new Set(['crevasse', 'stream', 'swept', 'wind', 'crumble']); // what rope / piton catches
+const FALLS = new Set(['crevasse', 'stream', 'swept', 'wind', 'wind_hole', 'crumble', 'chasm', 'hole', 'chasm_shard']); // what rope / piton catches
 
 export function createSim(world, opts = {}) {
   const summitLane = world.summitLane ?? SUMMIT_LANE;
@@ -60,11 +64,14 @@ export function createSim(world, opts = {}) {
     shield: 0, invuln: 0, idle: 0, queue: null, events: [], windGust: new Map(), vultureWarned: false,
     started: false, collected: new Set(), deathT: 0, summited: false,
     sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false, o2Pause: 0, coldBuf: 0,
-    anchor: 0, anchorCd: 0, anchorHeld: false, anchorAction: null, anchorUsed: false, // active K2 ice-axe anchor/action (Shift/E)
-    vaulting: false, hooking: false, // K2 Pick-Vault & Platform Hook active arc flags (read by view.js)
-    alpineFlow: false, flowStreak: 0, flowTimer: 0, // meterless Alpine Flow momentum
-    brokenCrates: new Set(), crateHits: new Map(), // 'lane:x' keys for Frozen Crates & Caches
-    clearedShelves: new Set(), clearedTiles: new Set(), // Interaction #3 snow-shelf clear & Thermal Pick melts
+    anchor: 0, anchorCd: 0, leapCd: 0, braceCd: 0, anchorHeld: false, anchorAction: null, anchorUsed: false, // active K2 ice-axe brace/leap
+    braceStartedAt: -99, braceRefunded: false, perfectBraces: 0, lastBraceRewardLane: -99,
+    leaping: false, leapDir: 'up', leapGapLane: null, leapGapX: null, leapDeflected: false, leapPoise: 0,
+    vaulting: false, hooking: false, // view.js compatibility flags (`vaulting` mirrors `leaping`)
+    zoneWind: null, windSheltered: false, windShove: null, shoving: false, windGustId: -1, windWarnId: -1, gustRewardedId: -1, gustShovedId: -1,
+    alpineFlow: false, flowStreak: 0, flowTimer: 0, flowEvents: 0, // skill-charged Alpine Flow momentum (×2 flags on K2)
+    brokenCrates: new Set(), crateHits: new Map(), // compatibility fields
+    clearedShelves: new Set(), clearedTiles: new Set(), // snow-shelf clears & leap_surge reinforced tiles
     pitonUsedInSeg: false, lastSafeLane: 0, lastSafeX: 0, // Piton Tether once-per-camp-segment save
     axeSeen: false, sunriseSent: false, // K2 onboarding & sunrise break one-shots
     nearMissCd: 0, nearMisses: 0, nearMissLanes: new Set(), // close-call bonus cooldown, count & once-per-lane guard
@@ -80,7 +87,7 @@ export function createSim(world, opts = {}) {
     collapsed: new Set(), // "lane,x" already fallen into void
     weather: null,        // Geneva Spur + K2 weather pockets: { phase, k, left, dur }
     twists: [],           // K2 active campfire twists (capped at MAX_TWISTS = 3)
-    starterKit: opts.starterKit ?? null, // Run 2+ Base Camp starter kit (own slot outside MAX_TWISTS)
+    starterKit: opts.starterKit ?? null, // Base Camp starter kit (own slot outside MAX_TWISTS)
     modifiers: null,      // cached derived modifiers from twists + starterKit + alpineFlow
     actionPrompt: null,   // resolved contextual [E / Shift] prompt (updated via k2actions)
     campCardsDone: new Set(),
@@ -127,6 +134,7 @@ export function createSim(world, opts = {}) {
   const getActionPrompt = (t = s.t) => {
     const ltFn = t === s.t ? laneT : (n) => laneT(n, t);
     s.actionPrompt = resolveContextualAction(world, s, t, ltFn, getModifiers());
+    s.anchorCd = s.actionPrompt?.kind === 'leap' ? s.leapCd : s.braceCd;
     return s.actionPrompt;
   };
 
@@ -169,10 +177,11 @@ export function createSim(world, opts = {}) {
   }
 
   function applyStarterKitGear(kitId) {
-    const id = typeof kitId === 'string' ? kitId : (kitId?.id ?? null);
-    if (id === 'kit_thermos') s.shield = Math.max(s.shield, 1);
-    else if (id === 'kit_crampons') s.crampons = Math.max(s.crampons, 20);
-    else if (id === 'kit_scout') s.axe = Math.max(s.axe, 1);
+    void kitId;
+    // All 3 K2 starter kits derive their permanent run-long abilities cleanly via deriveModifiers:
+    // - kit_leaper: faster leap CD, smart curve-leap, brief landing poise, +1 clean leap flag
+    // - kit_crampons: permanent no-slide on ice, heavy wind poise (max 1-tile shove), generous Perfect Brace (+2 flags)
+    // - kit_belay: recharging segment Auto-Belay Piton + Bright Lantern (softer whiteouts & brighter chute telegraphs)
   }
   function setStarterKit(kitId) {
     s.starterKit = kitId ?? null;
@@ -212,6 +221,19 @@ export function createSim(world, opts = {}) {
   getModifiers();
   getActionPrompt(0);
 
+  function addFlowCharge(reason) {
+    if (world.mountain !== 'k2' || !s.alive || s.summited) return;
+    const mods = getModifiers();
+    s.flowStreak++;
+    s.flowEvents++;
+    s.flowTimer = mods.flowGraceSec;
+    if (!s.alpineFlow && s.flowStreak >= mods.flowThreshold) {
+      s.alpineFlow = true;
+      getModifiers();
+      emit('alpine_flow_on', { streak: s.flowStreak, reason });
+    }
+  }
+
   function resetFlow() {
     const wasOn = s.alpineFlow;
     s.flowStreak = 0;
@@ -223,98 +245,36 @@ export function createSim(world, opts = {}) {
     }
   }
 
+  function endAnchor(cancelled = false) {
+    const used = s.anchorUsed;
+    const refunded = s.braceRefunded;
+    s.anchor = 0;
+    if (cancelled) s.anchorHeld = false;
+    s.anchorAction = null;
+    s.anchorUsed = false;
+    s.braceRefunded = false;
+    if (refunded) {
+      s.braceCd = 0;
+    } else if (used) {
+      if (s.braceCd <= 0) s.braceCd = +(BRACE_CD * getModifiers().axeCooldownScale).toFixed(3);
+    } else {
+      s.braceCd = 0;
+    }
+    emit('anchor_off', cancelled ? { cancelled: true, used } : { used });
+  }
+
   function isTileFragile(lane, ln, col) {
     if (!lane?.fragile?.has?.(col)) return false;
     if (s.clearedShelves.has(ln) || s.clearedTiles.has(`${ln}:${col}`)) return false;
     return true;
   }
 
-  function findCrateMeta(lane, x) {
-    if (Array.isArray(lane?.crates)) {
-      const cr = lane.crates.find((c) => c && c.x === x);
-      if (cr) return cr;
-    }
-    return null;
-  }
-
-  function smashCrate(cl, cx, { byBoulder = false } = {}) {
-    const k = crateKey(cl, cx);
-    if (isCrateBroken(s, cl, cx)) return false;
-    const L = laneObj(cl);
-    const cr = findCrateMeta(L, cx);
-    const kind = cr?.kind || (L?.obstacles?.get?.(cx) === 'ice_crate' ? 'cache' : 'supply');
-    const reward = cr?.reward || (kind === 'cache' ? 'cache_pack' : 'tea_thermos');
-
-    s.brokenCrates.add(k);
-    s.crateHits.delete(k);
-    if (cr) cr.smashed = true;
-
-    if (byBoulder) {
-      emit('boulder_shatter', { lane: cl, x: cx, target: 'crate' });
-      return true;
-    }
-
-    if (kind === 'cache') {
-      // Off-line Frozen Cache dare: rich reward (+3 flags + tea/crampons + Death Zone O2 boost)
-      s.tokens += 3;
-      if (s.shield < TEA_MAX) addTea();
-      else s.crampons = Math.max(s.crampons, 12);
-      if (cl >= o2From && !s.summited) s.o2 = Math.min(1, s.o2 + 0.18);
-    } else if (reward === 'none') {
-      // Barricade breach tile: opens the passage cleanly without letting players farm infinite tea
-    } else if (reward === 'token_flag') {
-      s.tokens += 2;
-    } else {
-      addTea();
-      s.tokens += 1;
-      if (cl >= o2From && !s.summited) s.o2 = Math.min(1, s.o2 + 0.15);
-    }
-
-    // Thermal Pick synergy: bonus warmth (+0.25 O2 in Death Zone or +1 tea) + melts adjacent fragile cornices
-    if (getModifiers().thermalPick) {
-      if (s.lane >= o2From && !s.summited) s.o2 = Math.min(1, s.o2 + 0.25);
-      else addTea();
-      for (const [dl, dx] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-        const nl = cl + dl;
-        const nx = cx + dx;
-        if (nl < 0 || Math.abs(nx) > COLS) continue;
-        s.clearedTiles.add(`${nl}:${nx}`);
-        s.crumble.delete(`${nl},${nx}`);
-      }
-    }
-
-    emit('crate_smash', { lane: cl, x: cx, kind, reward });
-    return true;
-  }
-
-  // Hard gate: bumping a Frozen Crate with WASD shakes it and hints E / Shift — only E / Shift (or falling boulders) smashes it!
-  function bumpCrate(cl, cx) {
-    const k = crateKey(cl, cx);
-    const L = laneObj(cl);
-    const cr = findCrateMeta(L, cx);
-    const kind = cr?.kind || (L?.obstacles?.get?.(cx) === 'ice_crate' ? 'cache' : 'supply');
-    const hits = Math.min(1, (s.crateHits.get(k) || 0) + 1);
-    if (cr) cr.hits = hits;
-    s.crateHits.set(k, hits);
-    emit('crate_bump', { lane: cl, x: cx, kind });
-  }
-
-  function clearSnowShelf(shelfLane, x) {
-    if (s.clearedShelves.has(shelfLane)) return false;
-    s.clearedShelves.add(shelfLane);
-    // Also clear fragile tiles / snowballs on the immediate next lane swept by the controlled snow-shelf slide
-    const nextLn = shelfLane + 1;
-    const nextL = nextLn < summitLane ? laneObj(nextLn) : null;
-    if (nextL && (nextL.fragile?.size || nextL.type === 'snowballs')) {
-      s.clearedShelves.add(nextLn);
-    }
-    for (const key of [...s.crumble.keys()]) {
-      const [cl] = key.split(',').map(Number);
-      if (cl === shelfLane || cl === nextLn) s.crumble.delete(key);
-    }
-    s.anchorUsed = true;
-    emit('snow_shelf_clear', { lane: shelfLane, x });
-    return true;
+  function isSolidSafeCell(ln, col) {
+    if (ln < 0 || Math.abs(col) > COLS) return false;
+    const L = laneObj(ln);
+    if (!L) return false;
+    if (isChasmLane(L.type)) return isBridgeAt(L, col) && !s.collapsed.has(`${ln},${col}`);
+    return !isObstacleBlocking(L, ln, col, s) && !isHoleAt(L, col) && !s.collapsed.has(`${ln},${col}`);
   }
 
   function input(dir) {
@@ -322,15 +282,9 @@ export function createSim(world, opts = {}) {
     if (s.summitWait) { plantSummitFlag(); return; }
     s.started = true;
     if (s.anchor > 0) {
-      const used = s.anchorUsed;
-      s.anchor = 0;
-      s.anchorHeld = false;
-      s.anchorAction = null;
-      s.anchorUsed = false;
-      if (used) s.anchorCd = Math.max(s.anchorCd, +(ANCHOR_CD * getModifiers().axeCooldownScale).toFixed(3));
-      emit('anchor_off', { cancelled: true, used });
+      endAnchor(true);
     }
-    if (s.hop >= 0) { s.queue = dir; return; } // buffer one input during a hop
+    if (s.hop >= 0 || s.windShove) { s.queue = dir; return; } // buffer one input during a hop or wind shove
     startHop(dir);
   }
 
@@ -353,89 +307,178 @@ export function createSim(world, opts = {}) {
   function finishSummit() {
     if (!s.alive || !s.summitExplore) return false;
     s.alive = false; s.cause = 'summit'; s.deathT = s.t; s.riding = null; s.hop = -1;
-    s.vaulting = false; s.hooking = false;
+    s.leaping = false; s.vaulting = false; s.hooking = false; s.shoving = false; s.windShove = null;
     emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) });
     return true;
   }
 
-  // K2 3-role context-sensitive Ice-Axe (Shift/E or touch button):
-  // Instant keydown dispatch (zero hold-timer lag): Frozen Crate -> Stabilize -> Platform Hook / Pick-Vault -> Anchor.
+  // K2 2-verb context-sensitive Ice-Axe (Shift/E or touch button):
+  // Instant keydown dispatch: Emergency Wind-Shove Arrest -> Glassy Ice Brake -> Gap Leap -> Brace / Anchor.
   function setAnchor(held) {
     if (!s.alive || s.pendingCamp || s.reviveSpirit?.active || world.mountain !== 'k2') return;
     s.anchorHeld = !!held;
     const mods = getModifiers();
-    if (held && s.anchor <= 0 && s.anchorCd <= 0) {
-      const action = getActionPrompt(s.t);
+    if (held) {
       s.started = true;
       s.axeSeen = true;
 
-      // Role 1: Instant Frozen Crate / Frozen Cache smash
-      if (action.kind === 'crate' && action.targetLane != null && action.targetX != null) {
-        s.anchorAction = 'crate';
-        smashCrate(action.targetLane, action.targetX);
-        s.anchorCd = +(ANCHOR_CD * 0.3 * mods.axeCooldownScale).toFixed(3);
-        s.anchorAction = null;
+      // 1. Emergency Wind-Shove Arrest: stops remaining wind shove & snaps safely to last solid tile (never into a hole/cliff!)
+      if ((s.windShove || s.shoving) && s.braceCd <= 0) {
+        s.windShove = null;
+        if (s.shoving && s.hop >= 0) {
+          const toCol = Math.round(s.toX);
+          const fromCol = Math.max(-COLS, Math.min(COLS, Math.round(s.fromX)));
+          const safeCol = isSolidSafeCell(s.toLane, toCol) ? toCol : fromCol;
+          s.lane = s.toLane;
+          s.x = safeCol;
+          s.hop = -1;
+          s.shoving = false;
+          s.queue = null;
+        }
+        const rx = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
+        s.x = rx;
+        s.anchor = 0.65;
+        s.anchorAction = 'brace';
+        s.anchorUsed = true;
+        s.braceRefunded = false;
+        s.braceStartedAt = s.t;
+        s.idle = 0;
+        s.braceCd = +(BRACE_CD * mods.axeCooldownScale).toFixed(3);
+        emit('shove_arrest', { lane: s.lane, x: rx });
         getActionPrompt(s.t);
         return;
       }
 
-      // Role 3a: Instant 2-lane Pick-Vault (pre-clamped via scanCrossedLanes so forks/camps are NEVER skipped)
-      if (action.kind === 'vault' && s.hop < 0) {
-        const scan = scanCrossedLanes(world, s.lane, s.lane + 2);
-        const destLane = scan.landLane;
-        const tx = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
-        const destObj = laneObj(destLane);
-        const destPlat = isPlatformLane(destObj.type);
-        const destBlocked = !destPlat && (isObstacleBlocking(destObj, destLane, tx, s) || s.collapsed.has(`${destLane},${tx}`));
-        const destPlatOk = !destPlat || !!findHookPlatform(destObj, tx, laneT(destLane), LAND_TOL);
-        if (destLane > s.lane && !destBlocked && destPlatOk) {
-          s.fromX = s.x; s.fromLane = s.lane; s.toX = tx; s.toLane = destLane; s.hop = 0;
-          s.riding = null; s.sliding = false; s.vaulting = true; s.hooking = false;
-          s.facing = 'up'; s.idle = 0; s.queue = null;
-          s.anchorAction = 'vault';
-          s.anchorCd = +(ANCHOR_CD * mods.axeCooldownScale).toFixed(3);
-          emit('pick_vault', { fromLane: s.fromLane, toLane: destLane, x: tx });
+      // 2. Glassy Ice Brake: arrest slide cleanly onto solid tile (never snaps forward into a hole!)
+      if (s.sliding && s.anchor <= 0 && s.braceCd <= 0) {
+        const toLane = s.toLane;
+        const toCol = Math.round(s.toX);
+        const fromLane = s.fromLane;
+        const fromCol = Math.max(-COLS, Math.min(COLS, Math.round(s.fromX)));
+        const snapToTarget = isSolidSafeCell(toLane, toCol);
+        s.sliding = false;
+        s.hop = -1;
+        s.lane = snapToTarget ? toLane : fromLane;
+        s.x = snapToTarget ? toCol : fromCol;
+        s.queue = null;
+        const rx = Math.round(s.x);
+        const [dl, dx] = s.facing === 'up' ? [1, 0] : s.facing === 'down' ? [-1, 0] : s.facing === 'left' ? [0, -1] : [0, 1];
+        const nl = s.lane + dl;
+        const nx = rx + dx;
+        let clutch = !snapToTarget;
+        if (!clutch) {
+          if (Math.abs(nx) > COLS || nl < 0) {
+            clutch = true;
+          } else {
+            const nextL = laneObj(nl);
+            if (
+              !nextL
+              || isHoleAt(nextL, nx)
+              || (isChasmLane(nextL.type) && !isBridgeAt(nextL, nx))
+              || s.collapsed.has(`${nl},${nx}`)
+              || isDeadlyType(nextL.type)
+              || !!hazardAt(nextL, nx, laneT(nl))
+            ) {
+              clutch = true;
+            }
+          }
+        }
+        s.anchor = 0.45;
+        s.anchorAction = 'brace';
+        s.anchorUsed = true;
+        s.braceRefunded = false;
+        s.braceStartedAt = s.t;
+        s.idle = 0;
+        s.braceCd = +(BRACE_CD * mods.axeCooldownScale).toFixed(3);
+        emit('ice_brake', { lane: s.lane, x: rx, clutch });
+        if (clutch) addFlowCharge('ice_brake');
+        getActionPrompt(s.t);
+        return;
+      }
+
+      if (s.anchor <= 0) {
+        const action = getActionPrompt(s.t);
+
+        // 3. Gap Leap: athletic 2-tile jump ONLY across open holes or platformless chasms (uses its own leapCd!)
+        if (action.kind === 'leap' && s.hop < 0 && s.leapCd <= 0) {
+          const dir = action.dir || 'up';
+          const destLane = action.targetLane;
+          const origX = action.targetX;
+          let destX = origX;
+          let deflected = false;
+
+          // Wind-Shear Deflection: leaping while UNSHELTERED during an active Wind Zone gust deflects destX downwind
+          const zw = s.zoneWind || zoneWindAt(world, s.lane, s.t);
+          if (
+            zw?.phase === 'gust'
+            && !s.windSheltered
+            && !mods.windSail
+            && !(s.crampons > 0)
+            && !(s.coldBuf > 0)
+            && !isPracticeOrRefugeLane(laneObj(s.lane))
+          ) {
+            const defDist = mods.heavyWindPoise ? 1 : 2;
+            destX += zw.dir * defDist;
+            deflected = true;
+            if (Math.abs(destX) > COLS) {
+              destX = Math.sign(destX) * (COLS + 0.6);
+            } else {
+              const destL = laneObj(destLane);
+              if (isObstacleBlocking(destL, destLane, Math.round(destX), s)) {
+                const backX = Math.round(destX) - zw.dir;
+                if (Math.abs(backX) <= COLS && !isObstacleBlocking(destL, destLane, backX, s)) {
+                  destX = backX;
+                }
+              }
+            }
+          }
+
+          s.fromX = s.x;
+          s.fromLane = s.lane;
+          s.toX = destX;
+          s.toLane = destLane;
+          s.hop = 0;
+          s.riding = null;
+          s.sliding = false;
+          s.shoving = false;
+          s.leaping = true;
+          s.vaulting = true;
+          s.hooking = false;
+          s.leapDir = dir;
+          s.leapGapLane = action.gapLane ?? null;
+          s.leapGapX = action.gapX ?? null;
+          s.leapDeflected = deflected;
+          s.facing = dir;
+          s.idle = 0;
+          s.queue = null;
+          s.anchorAction = 'leap';
+          s.leapCd = +(LEAP_CD * mods.axeCooldownScale).toFixed(3);
+          emit('gap_leap', {
+            fromLane: s.fromLane,
+            toLane: destLane,
+            fromX: s.fromX,
+            toX: destX,
+            curved: !!action.curved,
+            deflected,
+          });
           getActionPrompt(s.t);
           return;
         }
-      }
 
-      // Role 3b: Instant Platform Hook pull from solid bank onto nearby moving floe/ladder
-      if (action.kind === 'hook' && action.targetLane != null && action.targetLane !== s.lane && s.hop < 0) {
-        s.fromX = s.x; s.fromLane = s.lane; s.toX = action.targetX; s.toLane = action.targetLane; s.hop = 0;
-        s.riding = null; s.sliding = false; s.hooking = true; s.vaulting = false;
-        s.facing = 'up'; s.idle = 0; s.queue = null;
-        s.anchorAction = 'hook';
-        s.anchorCd = +(ANCHOR_CD * mods.axeCooldownScale).toFixed(3);
-        emit('platform_hook', { lane: action.targetLane, fromX: s.fromX, toX: action.targetX });
-        getActionPrompt(s.t);
-        return;
+        // 4. Brace / Anchor (uses separate braceCd so leaping NEVER locks you out of bracing!)
+        if (s.braceCd <= 0) {
+          s.anchor = ANCHOR_MAX + mods.anchorDurationBonus;
+          s.anchorAction = action.kind || 'brace';
+          s.anchorUsed = false;
+          s.braceRefunded = false;
+          s.braceStartedAt = s.t;
+          const curL = laneObj(s.lane);
+          emit('anchor_on', { lane: s.lane, x: s.x, action: s.anchorAction, onPlatform: isPlatformLane(curL.type) });
+          emit('brace_on', { lane: s.lane, x: s.x, action: s.anchorAction });
+        }
       }
-
-      // Role 2: Stabilize (wind / slide / crumble / snow-shelf clear) OR on-platform hook hold OR fallback anchor
-      s.anchor = ANCHOR_MAX + mods.anchorDurationBonus;
-      s.anchorAction = action.kind || 'anchor';
-      s.anchorUsed = false;
-      if (s.sliding) {
-        // Immediately brake a glassy slide cleanly onto the target/current cell
-        s.sliding = false; s.hop = -1; s.lane = s.toLane; s.x = Math.round(s.toX); s.queue = null;
-        s.anchorUsed = true;
-      }
-      // Interaction #3: Planting the Ice-Axe on a snowShelf triggers a controlled snow-shelf clear ahead
-      const curL = laneObj(s.lane);
-      if (curL.snowShelf && !s.clearedShelves.has(s.lane)) {
-        clearSnowShelf(s.lane, Math.round(s.x));
-      } else if (s.lane + 1 < summitLane && laneObj(s.lane + 1)?.snowShelf && !s.clearedShelves.has(s.lane + 1)) {
-        clearSnowShelf(s.lane + 1, Math.round(s.x));
-      }
-      emit('anchor_on', { lane: s.lane, x: s.x, action: s.anchorAction, onPlatform: isPlatformLane(curL.type) });
     } else if (!held && s.anchor > 0) {
-      const used = s.anchorUsed;
-      s.anchor = 0;
-      s.anchorAction = null;
-      s.anchorUsed = false;
-      s.anchorCd = used ? +(ANCHOR_CD * mods.axeCooldownScale).toFixed(3) : 0;
-      emit('anchor_off', { used });
+      endAnchor(false);
     }
   }
 
@@ -465,17 +508,11 @@ export function createSim(world, opts = {}) {
     if (s.summitExplore && tl < summitLane) { emit('bump', { dir, edge: true }); return; }
     const target = laneObj(tl);
     if (!targetPlat && isObstacleBlocking(target, tl, tx, s)) {
-      // Friendly 2-bump forgiveness on K2 Frozen Crates (so players never stall at ~lane 28 before pressing E/Shift)
-      if (world.mountain === 'k2' && hasCrateAt(target, tx) && !isCrateBroken(s, tl, tx)) {
-        bumpCrate(tl, tx);
-        getActionPrompt(s.t);
-        return;
-      }
       emit('bump', { dir, prop: target.obstacles.get(tx) });
       return;
     }
     s.fromX = s.x; s.fromLane = s.lane; s.toX = tx; s.toLane = tl; s.hop = 0;
-    s.riding = null; s.sliding = false; s.vaulting = false; s.hooking = false;
+    s.riding = null; s.sliding = false; s.leaping = false; s.vaulting = false; s.hooking = false; s.shoving = false;
     emit('hop', { dir, fromLane: s.lane, toLane: tl });
   }
 
@@ -493,6 +530,9 @@ export function createSim(world, opts = {}) {
 
   function land() {
     const wasSliding = s.sliding;
+    const wasLeaping = s.leaping;
+    const wasDeflected = s.leapDeflected;
+    const wasShoving = s.shoving;
     const wasHooking = s.hooking;
     const fromLane = s.fromLane;
     if (s.toLane > s.fromLane + 1) {
@@ -502,11 +542,16 @@ export function createSim(world, opts = {}) {
         const clampedLane = laneObj(s.toLane);
         if (!isPlatformLane(clampedLane.type)) {
           const rx = Math.max(-COLS, Math.min(COLS, Math.round(s.toX)));
-          if (isObstacleBlocking(clampedLane, s.toLane, rx, s) || s.collapsed.has(`${s.toLane},${rx}`)) {
+          if (isObstacleBlocking(clampedLane, s.toLane, rx, s) || s.collapsed.has(`${s.toLane},${rx}`) || isHoleAt(clampedLane, rx)) {
             for (let d = 1; d <= COLS * 2; d++) {
               let freeCol = null;
               for (const cand of [rx - d, rx + d]) {
-                if (Math.abs(cand) <= COLS && !isObstacleBlocking(clampedLane, s.toLane, cand, s) && !s.collapsed.has(`${s.toLane},${cand}`)) {
+                if (
+                  Math.abs(cand) <= COLS
+                  && !isObstacleBlocking(clampedLane, s.toLane, cand, s)
+                  && !s.collapsed.has(`${s.toLane},${cand}`)
+                  && !isHoleAt(clampedLane, cand)
+                ) {
                   freeCol = cand;
                   break;
                 }
@@ -517,17 +562,56 @@ export function createSim(world, opts = {}) {
         }
       }
     }
-    s.hop = -1; s.x = s.toX; s.lane = s.toLane; s.sliding = false; s.vaulting = false; s.hooking = false;
+    s.hop = -1; s.x = s.toX; s.lane = s.toLane;
+    s.sliding = false; s.leaping = false; s.vaulting = false; s.hooking = false; s.shoving = false;
+    s.leapDeflected = false; s.leapGapLane = null; s.leapGapX = null;
+
+    if (world.mountain === 'k2' && Math.abs(s.x) > COLS + 0.35) return die('wind');
+
     const lane = laneObj(s.lane);
     const rx = Math.round(s.x);
     const tileKey = `${s.lane},${rx}`;
-    if (s.collapsed.has(tileKey)) return die('crumble');
+    const mods = getModifiers();
+
+    // K2 platformless chasm landing check (snow bridges crack and collapse in BRIDGE_CRUMBLE_TIME)
+    if (isChasmLane(lane.type)) {
+      if (isBridgeAt(lane, rx) && !s.collapsed.has(tileKey)) {
+        if (mods.leapSurge && wasLeaping && !wasDeflected) {
+          s.clearedTiles.add(`${s.lane}:${rx}`);
+          s.crumble.delete(tileKey);
+        } else if (!s.crumble.has(tileKey)) {
+          s.crumble.set(tileKey, Math.max(0, CRUMBLE_TIME - BRIDGE_CRUMBLE_TIME));
+          emit('crumble_warn', { lane: s.lane, x: rx, bridge: true });
+        }
+      } else {
+        return die('chasm');
+      }
+    }
+
+    if (s.collapsed.has(tileKey)) return die(wasShoving ? 'wind_hole' : 'crumble');
+    if (isHoleAt(lane, rx)) return die(wasShoving ? 'wind_hole' : 'hole');
+
+    // Clean Leap rewards (K2 only): Leaper/Leap Surge landing poise + reinforce + bonus flags + Alpine Flow charge
+    if (wasLeaping && !wasDeflected && world.mountain === 'k2') {
+      if (mods.leapPoiseSec > 0) {
+        s.leapPoise = Math.max(s.leapPoise, mods.leapPoiseSec);
+      }
+      if (mods.leapSurge) {
+        s.clearedTiles.add(`${s.lane}:${rx}`);
+        s.crumble.delete(tileKey);
+      }
+      const bonus = mods.leapFlagBonus * (s.alpineFlow ? 2 : 1);
+      if (bonus > 0) s.tokens += bonus;
+      addFlowCharge('clean_leap');
+      emit('clean_leap', { lane: s.lane, x: rx, bonus });
+    }
+
     if (isTileFragile(lane, s.lane, rx) && !s.crumble.has(tileKey)) {
       s.crumble.set(tileKey, 0);
       emit('crumble_warn', { lane: s.lane, x: rx });
     }
+
     if (isPlatformLane(lane.type)) {
-      // Hard gate: wide-gap Hook chasms cannot be crossed from the south bank with a plain WASD hop — E / Shift Hook required!
       if (lane.hookRequired && !wasHooking && fromLane < s.lane) {
         return die(lane.type === 'stream' ? 'stream' : 'crevasse');
       }
@@ -542,32 +626,15 @@ export function createSim(world, opts = {}) {
       s.x = Math.max(a + 0.2, Math.min(b - 0.2, s.x)); // pulled safely onto it
       s.riding = p;
       s.rideOffset = s.x - (moverX(lane, p, lt) + drift);
-    } else if (!isTileFragile(lane, s.lane, rx) && !s.collapsed.has(tileKey)) {
+    } else if (!isChasmLane(lane.type) && !isHoleAt(lane, rx) && !isTileFragile(lane, s.lane, rx) && !s.collapsed.has(tileKey)) {
       // Track last solid safe tile for Piton Tether rescue
       s.lastSafeLane = s.lane;
       s.lastSafeX = rx;
     }
 
-    // Meterless Alpine Flow tracking on K2
-    if (world.mountain === 'k2' && s.started && !s.summited) {
-      const mods = getModifiers();
-      if (s.lane > fromLane) {
-        const isHazardRow = isDeadlyType(lane.type) || isSlideLane(lane.type) || isTileFragile(lane, s.lane, rx) || !!lane.snowShelf;
-        if (isHazardRow && !wasSliding) {
-          s.flowStreak++;
-          s.flowTimer = mods.flowGraceSec;
-          if (!s.alpineFlow && s.flowStreak >= mods.flowThreshold) {
-            s.alpineFlow = true;
-            getModifiers();
-            emit('alpine_flow_on', { streak: s.flowStreak });
-          }
-        } else if (s.flowStreak > 0) {
-          // Breathers/camps preserve flow grace rather than punishing calm rows
-          s.flowTimer = Math.max(s.flowTimer, mods.flowGraceSec);
-        }
-      } else if (s.lane < fromLane) {
-        resetFlow();
-      }
+    // Retreating on K2 resets Alpine Flow
+    if (world.mountain === 'k2' && s.started && !s.summited && s.lane < fromLane) {
+      resetFlow();
     }
 
     if (s.lane > s.maxLane) {
@@ -613,8 +680,9 @@ export function createSim(world, opts = {}) {
         emit('avalanche_warn', { lane: s.lane });
       }
       if (s.chase && s.chase.phase !== 'done' && s.lane >= s.chase.start + CHASE_LEN) {
-        s.chase.phase = 'done'; s.chase.t0 = s.t; s.chasesDone.add(s.chase.start); s.tokens += 5;
-        emit('avalanche_end', { bonus: 5 });
+        const avBonus = (world.mountain === 'k2' && s.alpineFlow) ? 10 : 5;
+        s.chase.phase = 'done'; s.chase.t0 = s.t; s.chasesDone.add(s.chase.start); s.tokens += avBonus;
+        emit('avalanche_end', { bonus: avBonus });
       }
       // K2 Campfire 1-of-3 Choice Cards: triggers once per K2 camp (Camp I..V) when climbing in
       if (world.mountain === 'k2' && lane.campEntry) {
@@ -642,12 +710,13 @@ export function createSim(world, opts = {}) {
     const pk = lane.pickups.get(s.x);
     if (pk && !s.collected.has(key)) {
       s.collected.add(key);
-      const mods = getModifiers();
+      const flowMul = (world.mountain === 'k2' && s.alpineFlow) ? 2 : 1;
       const wxBonus = s.weather?.phase === 'clear' ? 2 : 1;
       const forkBonus = world.flagBonusAt ? world.flagBonusAt(s.lane) : 1;
       const risky = isDeadlyType(lane.type);
       const huntBonus = risky ? mods.riskyFlagMultiplier : 1;
-      const bonus = pk === 'token_flag' ? Math.max(wxBonus, forkBonus, huntBonus) : 1;
+      let bonus = pk === 'token_flag' ? Math.max(wxBonus, forkBonus, huntBonus) * flowMul : 1;
+      let converted = false;
       if (pk === 'token_flag') {
         s.tokens += bonus;
         if (risky && mods.riskyFlagsBrewTea) {
@@ -661,9 +730,10 @@ export function createSim(world, opts = {}) {
       if (pk === 'tea_thermos') addTea();
       if (pk === 'litter') {
         s.litter++;
-        s.tokens += 1; // +1 flag for every piece of litter picked up
+        s.tokens += 1 * flowMul; // +1 flag (×2 in K2 Alpine Flow) for every piece of litter picked up
         if (s.litter % 3 === 0) {
-          s.tokens += 5; // +5 flag streak bonus every 3 pieces in a run
+          const streakBonus = 5 * flowMul;
+          s.tokens += streakBonus; // +5 flag streak bonus every 3 pieces in a run
           let buff = 'warmth';
           if (s.lane >= o2From && !s.summited) {
             s.o2 = Math.min(1, s.o2 + 0.22);
@@ -671,14 +741,23 @@ export function createSim(world, opts = {}) {
           } else {
             s.coldBuf = Math.max(s.coldBuf, 12);
           }
-          emit('litter_streak', { count: s.litter, bonus: 5, buff, lane: s.lane, x: s.x });
+          emit('litter_streak', { count: s.litter, bonus: streakBonus, buff, lane: s.lane, x: s.x });
         }
       }
       if (pk === 'o2_bottle') s.o2 = Math.min(1, s.o2 + O2_BOTTLE);
-      if (pk === 'crampons') s.crampons = CRAMPON_ROWS;
+      if (pk === 'crampons') {
+        if (world.mountain === 'k2' && mods.kitCrampons) {
+          bonus = 3 * flowMul;
+          converted = true;
+          s.tokens += bonus;
+          addFlowCharge('crampon_bonus');
+        } else {
+          s.crampons = CRAMPON_ROWS;
+        }
+      }
       if (pk === 'sherpa_rope') s.rope = 1;
       if (pk === 'ice_axe_pickup') { s.axe = 1; s.anchorCd = 0; }
-      emit('pickup', { kind: pk, lane: s.lane, x: s.x, bonus });
+      emit('pickup', converted ? { kind: pk, lane: s.lane, x: s.x, bonus, converted: true } : { kind: pk, lane: s.lane, x: s.x, bonus });
     }
     // Everest Starlight Stepping Stones: chime + 2.8 s O2 pause on glowing Death Zone tiles
     const starKey = `${s.lane},${rx}`;
@@ -688,7 +767,7 @@ export function createSim(world, opts = {}) {
       emit('starlight', { lane: s.lane, x: rx, idx: s.starlightCount++ });
     }
     // Close call ("Близко!"): reward bold forward timing once per lane (prevents sideways farming)
-    if (s.started && s.alive && s.facing === 'up' && s.nearMissCd <= 0 && !wasSliding && !s.nearMissLanes.has(s.lane)) {
+    if (s.started && s.alive && s.facing === 'up' && s.nearMissCd <= 0 && !wasSliding && !wasShoving && !s.nearMissLanes.has(s.lane)) {
       const lt = laneT(s.lane);
       const drift = lane.gustDrift ? gustDriftOffset(lane, lt) : 0;
       const nm = isHeld(s.lane) ? null : nearMissAt(lane, s.x - drift, lt);
@@ -696,13 +775,26 @@ export function createSim(world, opts = {}) {
         s.nearMissLanes.add(s.lane);
         s.nearMissCd = 1.05;
         s.nearMisses++;
-        s.tokens += 1;
-        emit('near_miss', { lane: s.lane, x: s.x, kind: nm, bonus: 1 });
+        const nmBonus = (world.mountain === 'k2' && s.alpineFlow) ? 2 : 1;
+        s.tokens += nmBonus;
+        if (world.mountain === 'k2') addFlowCharge('near_miss');
+        emit('near_miss', { lane: s.lane, x: s.x, kind: nm, bonus: nmBonus });
+      }
+    }
+    // Finish active wind shove cleanly if no remaining tiles; otherwise let step() drive remaining shove steps
+    if (wasShoving && s.windShove) {
+      if (s.windShove.remaining <= 0) {
+        s.windShove = null;
+      } else {
+        updatePartnerNear();
+        checkSharedCampfire();
+        if (world.mountain === 'k2') getActionPrompt(s.t);
+        return;
       }
     }
     // Let the player actively break out of a multi-cell ice slide with a new direction input so ice feels crisp, not sticky
     const steerOut = wasSliding && s.queue && s.queue !== s.facing;
-    const next = steerOut ? null : nextSlide();
+    const next = (wasShoving || steerOut) ? null : nextSlide();
     if (next) {
       // keep sliding: a flat, fast "hop" to the next cell
       s.fromX = s.x; s.fromLane = s.lane; s.toLane = next[0]; s.toX = next[1]; s.hop = 0; s.sliding = true;
@@ -716,7 +808,7 @@ export function createSim(world, opts = {}) {
     if (s.queue) { const q = s.queue; s.queue = null; startHop(q); }
   }
 
-  // Piton Tether (K2 verb-changing card): once per camp segment, pulls climber back to previous safe tile on fall
+  // Piton Tether (K2 card & Belay starter kit): once per camp segment, pulls climber back to previous safe tile on fall
   function pitonRescue() {
     const fromLane = s.lane;
     const fromX = s.x;
@@ -724,11 +816,12 @@ export function createSim(world, opts = {}) {
     const tryPlace = (k, col) => {
       if (k < minSafeLane) return false;
       const L = laneObj(k);
-      if (isPlatformLane(L.type)) return false;
-      if (Math.abs(col) > COLS || isObstacleBlocking(L, k, col, s) || s.collapsed.has(`${k},${col}`) || isTileFragile(L, k, col)) return false;
+      if (isPlatformLane(L.type) || isChasmLane(L.type)) return false;
+      if (Math.abs(col) > COLS || isObstacleBlocking(L, k, col, s) || isHoleAt(L, col) || s.collapsed.has(`${k},${col}`) || isTileFragile(L, k, col)) return false;
       s.pitonUsedInSeg = true;
       s.invuln = ROPE_INVULN;
-      s.riding = null; s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false; s.queue = null;
+      s.riding = null; s.hop = -1; s.sliding = false; s.leaping = false; s.vaulting = false; s.hooking = false;
+      s.shoving = false; s.windShove = null; s.queue = null;
       emit('piton_save', { fromLane, fromX, lane: k, x: col });
       s.fromLane = fromLane; s.fromX = fromX;
       s.lane = k; s.x = col; s.toLane = k; s.toX = col; s.idle = 0;
@@ -736,7 +829,9 @@ export function createSim(world, opts = {}) {
     };
     if (tryPlace(s.lastSafeLane, s.lastSafeX)) return true;
     const want = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
-    for (let k = s.lane - (isPlatformLane(laneObj(s.lane).type) ? 1 : 0); k >= minSafeLane; k--) {
+    const curL = laneObj(s.lane);
+    const startOffset = (isPlatformLane(curL.type) || isChasmLane(curL.type)) ? 1 : 0;
+    for (let k = s.lane - startOffset; k >= minSafeLane; k--) {
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
         if (tryPlace(k, want + dx)) return true;
       }
@@ -747,13 +842,16 @@ export function createSim(world, opts = {}) {
   // Sherpa rope: a fall is caught and she's pulled back onto the nearest solid ground behind
   function rescue() {
     const want = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
-    for (let k = s.lane - (isPlatformLane(laneObj(s.lane).type) ? 1 : 0); k >= s.lane - 4; k--) {
+    const curL = laneObj(s.lane);
+    const startOffset = (isPlatformLane(curL.type) || isChasmLane(curL.type)) ? 1 : 0;
+    for (let k = s.lane - startOffset; k >= s.lane - 4; k--) {
       const L = laneObj(k);
-      if (isPlatformLane(L.type)) continue;
+      if (isPlatformLane(L.type) || isChasmLane(L.type)) continue;
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
         const x = want + dx;
-        if (Math.abs(x) > COLS || isObstacleBlocking(L, k, x, s)) continue;
-        s.rope = 0; s.invuln = ROPE_INVULN; s.riding = null; s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false; s.queue = null;
+        if (Math.abs(x) > COLS || isObstacleBlocking(L, k, x, s) || isHoleAt(L, x) || s.collapsed.has(`${k},${x}`)) continue;
+        s.rope = 0; s.invuln = ROPE_INVULN; s.riding = null; s.hop = -1; s.sliding = false;
+        s.leaping = false; s.vaulting = false; s.hooking = false; s.shoving = false; s.windShove = null; s.queue = null;
         s.lane = k; s.x = x; s.idle = 0;
         emit('rope', { lane: k, x });
         return true;
@@ -762,21 +860,17 @@ export function createSim(world, opts = {}) {
     return false;
   }
 
-  // Ice-axe self-arrest (K2): catches a crumbling cornice or edge gust, anchoring you to solid ground
+  // Ice-axe self-arrest (K2): catches a crumbling cornice or wind fall, anchoring you to solid ground
   function axeArrest(cause) {
     const want = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
-    if (cause === 'wind') {
-      s.axe = 0; s.invuln = ROPE_INVULN; s.hop = -1; s.vaulting = false; s.hooking = false; s.queue = null; s.idle = 0;
-      emit('axe_save', { lane: s.lane, x: want, cause });
-      return true;
-    }
     for (let k = s.lane; k >= s.lane - 3; k--) {
       const L = laneObj(k);
-      if (isPlatformLane(L.type)) continue;
+      if (isPlatformLane(L.type) || isChasmLane(L.type)) continue;
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
         const x = want + dx;
-        if (Math.abs(x) > COLS || isObstacleBlocking(L, k, x, s) || s.collapsed.has(`${k},${x}`) || isTileFragile(L, k, x)) continue;
-        s.axe = 0; s.invuln = ROPE_INVULN; s.riding = null; s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false; s.queue = null;
+        if (Math.abs(x) > COLS || isObstacleBlocking(L, k, x, s) || isHoleAt(L, x) || s.collapsed.has(`${k},${x}`) || isTileFragile(L, k, x)) continue;
+        s.axe = 0; s.invuln = ROPE_INVULN; s.riding = null; s.hop = -1; s.sliding = false;
+        s.leaping = false; s.vaulting = false; s.hooking = false; s.shoving = false; s.windShove = null; s.queue = null;
         s.lane = k; s.x = x; s.idle = 0;
         emit('axe_save', { lane: k, x, cause });
         return true;
@@ -798,11 +892,11 @@ export function createSim(world, opts = {}) {
     for (const ln of candidateLanes) {
       if (ln < minSafeLane || ln > summitLane) continue;
       const L = laneObj(ln);
-      if (isPlatformLane(L.type)) continue;
+      if (isPlatformLane(L.type) || isChasmLane(L.type)) continue;
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
         const col = want + dx;
         if (Math.abs(col) > COLS) continue;
-        if (isObstacleBlocking(L, ln, col, s) || s.collapsed.has(`${ln},${col}`) || isTileFragile(L, ln, col)) continue;
+        if (isObstacleBlocking(L, ln, col, s) || isHoleAt(L, col) || s.collapsed.has(`${ln},${col}`) || isTileFragile(L, ln, col)) continue;
         return { lane: ln, x: col, onPlatform: false };
       }
     }
@@ -819,19 +913,19 @@ export function createSim(world, opts = {}) {
     }
     for (let ln = baseLane; ln >= minSafeLane; ln--) {
       const L = laneObj(ln);
-      if (isPlatformLane(L.type)) continue;
+      if (isPlatformLane(L.type) || isChasmLane(L.type)) continue;
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
         const col = want + dx;
-        if (Math.abs(col) > COLS || isObstacleBlocking(L, ln, col, s) || s.collapsed.has(`${ln},${col}`)) continue;
+        if (Math.abs(col) > COLS || isObstacleBlocking(L, ln, col, s) || isHoleAt(L, col) || s.collapsed.has(`${ln},${col}`)) continue;
         return { lane: ln, x: col, onPlatform: false };
       }
     }
     for (let ln = baseLane + 1; ln <= Math.min(summitLane, baseLane + 4); ln++) {
       const L = laneObj(ln);
-      if (isPlatformLane(L.type)) continue;
+      if (isPlatformLane(L.type) || isChasmLane(L.type)) continue;
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
         const col = want + dx;
-        if (Math.abs(col) > COLS || isObstacleBlocking(L, ln, col, s) || s.collapsed.has(`${ln},${col}`)) continue;
+        if (Math.abs(col) > COLS || isObstacleBlocking(L, ln, col, s) || isHoleAt(L, col) || s.collapsed.has(`${ln},${col}`)) continue;
         return { lane: ln, x: col, onPlatform: false };
       }
     }
@@ -879,7 +973,8 @@ export function createSim(world, opts = {}) {
       s.x = spot.x;
       s.fromLane = spot.lane; s.toLane = spot.lane;
       s.fromX = spot.x; s.toX = spot.x;
-      s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false; s.queue = null;
+      s.hop = -1; s.sliding = false; s.leaping = false; s.vaulting = false; s.hooking = false;
+      s.shoving = false; s.windShove = null; s.queue = null;
       s.riding = spot.onPlatform ? spot.plat : null;
       s.rideOffset = spot.onPlatform ? spot.rideOffset : 0;
       s.invuln = ROPE_INVULN;
@@ -916,11 +1011,14 @@ export function createSim(world, opts = {}) {
   function die(cause, opts = {}) {
     if (!s.alive) return;
     if (!opts.skipSpirit) {
-      if (s.axe && (cause === 'crumble' || cause === 'wind') && axeArrest(cause)) return;
+      if (s.axe && (cause === 'crumble' || cause === 'wind' || cause === 'wind_hole') && axeArrest(cause)) return;
       if (world.mountain === 'k2' && getModifiers().pitonTether && !s.pitonUsedInSeg && FALLS.has(cause) && pitonRescue()) return;
       if (s.rope && FALLS.has(cause) && rescue()) return;
       if (s.shield && !FALLS.has(cause) && !['vulture', 'avalanche', 'oxygen'].includes(cause)) {
-        s.shield -= 1; s.invuln = SHIELD_INVULN; emit('shield', { left: s.shield }); return;
+        s.shield -= 1; s.invuln = SHIELD_INVULN;
+        if (world.mountain === 'k2') resetFlow();
+        emit('shield', { left: s.shield });
+        return;
       }
       // K2 Climb Together: 5 s nearby Touch-Revive floating spirit when partner is connected within TOUCH_REVIVE_RANGE
       const p = s.partner;
@@ -935,8 +1033,9 @@ export function createSim(world, opts = {}) {
         && Math.abs(pLaneInt - Math.round(s.lane)) <= TOUCH_REVIVE_RANGE
       ) {
         resetFlow();
-        s.riding = null; s.hop = -1; s.sliding = false; s.vaulting = false; s.hooking = false;
-        s.queue = null; s.anchor = 0; s.anchorHeld = false; s.anchorAction = null; s.anchorUsed = false;
+        s.riding = null; s.hop = -1; s.sliding = false; s.leaping = false; s.vaulting = false; s.hooking = false;
+        s.shoving = false; s.windShove = null;
+        s.queue = null; s.anchor = 0; s.anchorHeld = false; s.anchorAction = null; s.anchorUsed = false; s.braceRefunded = false;
         s.reviveSpirit = {
           active: true,
           remaining: TOUCH_REVIVE_WINDOW,
@@ -956,7 +1055,7 @@ export function createSim(world, opts = {}) {
     resetFlow();
     s.reviveSpirit = null;
     s.alive = false; s.cause = cause; s.deathT = s.t; s.riding = null; s.hop = -1;
-    s.vaulting = false; s.hooking = false;
+    s.leaping = false; s.vaulting = false; s.hooking = false; s.shoving = false; s.windShove = null;
     emit('death', { cause, lane: s.lane, x: s.x, alt: altOf(s.maxLane) });
   }
 
@@ -976,9 +1075,9 @@ export function createSim(world, opts = {}) {
     getModifiers();
     let jumped = false;
     if (card.id === 'campfire_rest') {
-      s.shield = Math.max(1, s.shield); s.o2 = 1; s.o2Low = false; s.axe = 1; s.anchorCd = 0;
+      s.shield = Math.max(1, s.shield); s.o2 = 1; s.o2Low = false; s.axe = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
     } else if (card.id === 'spare_rope') {
-      s.rope = 1; s.axe = 1; s.anchorCd = 0;
+      s.rope = 1; s.axe = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
     } else if (card.id === 'sherpa_scout') {
       startGuide();
     } else if (card.id === 'bold_shortcut') {
@@ -987,7 +1086,8 @@ export function createSim(world, opts = {}) {
         s.lane = target.lane;
         s.maxLane = Math.max(s.maxLane, target.lane);
         s.x = target.x; s.fromX = target.x; s.toX = target.x; s.fromLane = target.lane; s.toLane = target.lane;
-        s.hop = -1; s.riding = null; s.sliding = false; s.vaulting = false; s.hooking = false; s.queue = null;
+        s.hop = -1; s.riding = null; s.sliding = false; s.leaping = false; s.vaulting = false; s.hooking = false;
+        s.shoving = false; s.windShove = null; s.queue = null;
         s.invuln = Math.max(s.invuln, 1.8);
         s.squallT = 7.5;
         jumped = true;
@@ -997,22 +1097,19 @@ export function createSim(world, opts = {}) {
     return card;
   }
 
-  // Interaction #1: Falling chute boulders shatter unsmashed crates or intact fragile cornices in their column
+  // Falling chute boulders shatter intact fragile cornices in their column
   function stepBoulderShatter() {
     if (world.mountain !== 'k2') return;
     const lo = Math.max(0, s.lane - 8);
     const hi = Math.min(summitLane - 1, s.lane + 8);
     for (let ln = lo; ln <= hi; ln++) {
       const L = laneObj(ln);
-      if (!L || L.type !== 'chute' || !L.chutes) continue;
-      if (L.hazardInteraction !== 'boulder_shatter' && !L.crates?.length && !L.fragile?.size) continue;
+      if (!L || L.type !== 'chute' || !L.chutes || !L.fragile?.size) continue;
       const lt = laneT(ln);
       for (const ch of L.chutes) {
         const st = chuteState(ch, lt);
         if (!st.falling || st.progress < 0.65) continue;
-        if (hasCrateAt(L, ch.col) && !isCrateBroken(s, ln, ch.col)) {
-          smashCrate(ln, ch.col, { byBoulder: true });
-        } else if (isTileFragile(L, ln, ch.col) && !s.collapsed.has(`${ln},${ch.col}`)) {
+        if (isTileFragile(L, ln, ch.col) && !s.collapsed.has(`${ln},${ch.col}`)) {
           s.crumble.delete(`${ln},${ch.col}`);
           s.collapsed.add(`${ln},${ch.col}`);
           emit('boulder_shatter', { lane: ln, x: ch.col, target: 'cornice' });
@@ -1042,6 +1139,7 @@ export function createSim(world, opts = {}) {
       if (s.t >= doneAt) { s.alive = false; s.cause = 'summit'; s.deathT = s.t; emit('death', { cause: 'summit', lane: s.lane, x: s.x, alt: altOf(s.maxLane) }); return; }
     }
     if (s.invuln > 0) s.invuln -= dt;
+    if (s.leapPoise > 0) s.leapPoise = Math.max(0, s.leapPoise - dt);
     if (s.reviveCd > 0) s.reviveCd = Math.max(0, s.reviveCd - dt);
     if (s.coldBuf > 0) s.coldBuf = Math.max(0, s.coldBuf - dt);
     if (s.o2Pause > 0) s.o2Pause = Math.max(0, s.o2Pause - dt);
@@ -1056,23 +1154,21 @@ export function createSim(world, opts = {}) {
       if (s.flowTimer <= 0) resetFlow();
     }
 
-    // Active ice-axe anchor timer & cooldown (K2)
+    // Active ice-axe brace timer & separate leap/brace cooldowns (K2)
+    const rechargeMult = (world.mountain === 'k2' && s.partnerNear) ? PARTNER_RECHARGE_MULT : 1;
+    if (s.leapCd > 0) {
+      s.leapCd = Math.max(0, s.leapCd - dt * rechargeMult);
+    }
     if (s.anchor > 0) {
       s.anchor -= dt;
       if (s.anchor <= 0 || !s.anchorHeld) {
-        const used = s.anchorUsed;
-        s.anchor = 0;
-        s.anchorAction = null;
-        s.anchorUsed = false;
-        s.anchorCd = used ? +(ANCHOR_CD * getModifiers().axeCooldownScale).toFixed(3) : 0;
-        emit('anchor_off', { used });
+        endAnchor(false);
       }
-    } else if (s.anchorCd > 0) {
-      const rechargeMult = (world.mountain === 'k2' && s.partnerNear) ? PARTNER_RECHARGE_MULT : 1;
-      s.anchorCd = Math.max(0, s.anchorCd - dt * rechargeMult);
+    } else if (s.braceCd > 0) {
+      s.braceCd = Math.max(0, s.braceCd - dt * rechargeMult);
     }
 
-    // Crumbling snow cornices (K2): once stepped on, collapse after CRUMBLE_TIME (slowed while anchored!)
+    // Crumbling snow cornices & chasm snow bridges (K2): once stepped on, collapse after CRUMBLE_TIME (slowed while braced!)
     if (s.crumble.size > 0) {
       const rate = s.anchor > 0 ? 0.35 : 1;
       if (s.anchor > 0 && s.hop < 0 && s.crumble.has(`${s.lane},${Math.round(s.x)}`)) s.anchorUsed = true;
@@ -1090,12 +1186,146 @@ export function createSim(world, opts = {}) {
       }
     }
 
-    // Interaction #1: Falling chute boulders shatter crates & cornices near player
+    // Falling chute boulders shatter fragile cornices near player
     stepBoulderShatter();
     if (!s.alive) return;
 
+    const mods = getModifiers();
+
+    // K2 Continuous Zone-Wide Wind Physics (calm -> warn -> continuous gust with hold-to-survive, rock cover, & cliff-edge teeter)
+    if (world.mountain === 'k2') {
+      const zw = zoneWindAt(world, s.lane, s.t);
+      s.zoneWind = zw;
+      const windLaneObj = laneObj(s.lane);
+      s.windSheltered = !!(zw && isObstacleBlocking(windLaneObj, s.lane, Math.round(s.x) - zw.dir, s));
+
+      if (zw?.phase === 'warn' && zw.gustId !== s.windWarnId) {
+        s.windWarnId = zw.gustId;
+        emit('wind_warn', { dir: zw.dir, gustId: zw.gustId, zoneFrom: zw.zoneFrom, zoneTo: zw.zoneTo });
+      }
+
+      if (zw?.phase === 'gust') {
+        if (zw.gustId !== s.windGustId) {
+          s.windGustId = zw.gustId;
+          emit('wind_gust_start', { dir: zw.dir, gustId: zw.gustId, strength: zw.strength });
+        }
+        const calmSafe = isPracticeOrRefugeLane(windLaneObj) || s.summited || isHeld(s.lane);
+        if (!calmSafe) {
+          const curX = Math.round(s.x);
+          // 1. Active Brace checked FIRST (crampons/coldBuf never disable Perfect Brace!)
+          if (s.anchor > 0) {
+            s.anchorUsed = true;
+            s.idle = 0;
+            if (zw.gustId !== s.gustRewardedId) {
+              s.gustRewardedId = zw.gustId;
+              const braceAge = s.t - s.braceStartedAt;
+              if (braceAge >= 0 && braceAge <= mods.perfectBraceWindow + 0.25) {
+                s.braceRefunded = true;
+                s.braceCd = 0;
+                const progressed = s.maxLane >= s.lastBraceRewardLane + 2;
+                let bonus = 0;
+                if (progressed) {
+                  s.lastBraceRewardLane = s.maxLane;
+                  s.perfectBraces++;
+                  bonus = mods.perfectBraceFlags * (s.alpineFlow ? 2 : 1);
+                  s.tokens += bonus;
+                  addFlowCharge('perfect_brace');
+                  if (mods.perfectBraceCard && s.perfectBraces % 3 === 0) {
+                    addTea();
+                    emit('thermos_brew', { lane: s.lane, x: curX, count: s.perfectBraces, perfectBrace: true });
+                  }
+                }
+                emit('perfect_brace', { lane: s.lane, x: curX, bonus, count: s.perfectBraces });
+              } else {
+                emit('wind_shelter', { lane: s.lane, x: curX, anchored: true });
+              }
+            }
+          } else if (mods.windSail) {
+            if (zw.gustId !== s.gustRewardedId) {
+              s.gustRewardedId = zw.gustId;
+              const fwdLn = s.lane + 1;
+              const fwdObj = fwdLn <= (world.summitTop ?? summitLane) ? laneObj(fwdLn) : null;
+              const canBoost = !!fwdObj
+                && !isPlatformLane(fwdObj.type)
+                && !isChasmLane(fwdObj.type)
+                && !isHoleAt(fwdObj, curX)
+                && !isObstacleBlocking(fwdObj, fwdLn, curX, s)
+                && !isTileFragile(fwdObj, fwdLn, curX)
+                && !s.collapsed.has(`${fwdLn},${curX}`)
+                && !hazardAt(fwdObj, curX, laneT(fwdLn) + HOP_TIME);
+              if (canBoost && s.hop < 0) {
+                s.fromX = s.x; s.fromLane = s.lane; s.toX = curX; s.toLane = fwdLn; s.hop = 0; s.facing = 'up';
+                emit('wind_shelter', { lane: s.lane, x: curX, sail: true, boosted: true });
+              } else {
+                emit('wind_shelter', { lane: s.lane, x: curX, sail: true, boosted: false });
+              }
+            }
+          } else if (s.windSheltered) {
+            if (zw.gustId !== s.gustRewardedId) {
+              s.gustRewardedId = zw.gustId;
+              emit('wind_shelter', { lane: s.lane, x: curX, rock: true });
+            }
+          } else if (s.crampons > 0 || s.coldBuf > 0) {
+            // Temporary crampons / litter warmth shields from shove without blocking active Perfect Brace above
+          } else if (zw.gustId !== s.gustShovedId && !s.windShove && !s.leaping && s.leapPoise <= 0) {
+            // Releasing Brace early OR stepping out of rock cover mid-gust catches you immediately!
+            s.gustShovedId = zw.gustId;
+            const dist = mods.heavyWindPoise ? 1 : (zw.strength || 2);
+            resetFlow();
+            s.windShove = { dir: zw.dir, remaining: dist, total: dist, edgeTeeter: 0 };
+            emit('gust', { dir: zw.dir, dist });
+          }
+        }
+      }
+
+      // Step active physical windShove tile-by-tile when grounded (with human-reactable cliff-edge teeter!)
+      if (s.windShove && s.hop < 0) {
+        if (s.windShove.edgeTeeter > 0) {
+          s.windShove.edgeTeeter -= dt;
+          if (s.windShove.edgeTeeter <= 0) {
+            s.windShove = null;
+            die('wind');
+            return;
+          }
+        } else if (s.windShove.remaining <= 0) {
+          s.windShove = null;
+        } else {
+          const curL = laneObj(s.lane);
+          const dir = s.windShove.dir;
+          const nx = Math.round(s.x) + dir;
+          if (Math.abs(nx) > COLS) {
+            // Give a clutch 0.17s cliff-edge teeter window so a player can hit E / Shift to self-arrest at the rim!
+            s.windShove.edgeTeeter = SHOVE_STEP_TIME;
+            emit('wind_shove', { lane: s.lane, fromX: Math.round(s.x), toX: nx, dir, edge: true });
+          } else if (isObstacleBlocking(curL, s.lane, nx, s)) {
+            s.windShove = null;
+            emit('bump', { dir: dir > 0 ? 'right' : 'left', windBump: true });
+          } else {
+            s.fromX = s.x;
+            s.fromLane = s.lane;
+            s.toX = nx;
+            s.toLane = s.lane;
+            s.hop = 0;
+            s.riding = null;
+            s.sliding = false;
+            s.shoving = true;
+            s.leaping = false;
+            s.vaulting = false;
+            s.hooking = false;
+            s.windShove.remaining--;
+            emit('wind_shove', { lane: s.lane, fromX: Math.round(s.fromX), toX: nx, dir });
+          }
+        }
+      }
+    }
+
     if (s.hop >= 0) {
-      const dur = s.sliding ? SLIDE_TIME : s.vaulting ? VAULT_TIME : s.hooking ? HOOK_TIME : HOP_TIME;
+      const dur = s.shoving ? SHOVE_STEP_TIME
+        : s.sliding ? SLIDE_TIME
+        : s.leaping ? LEAP_TIME
+        : s.vaulting ? VAULT_TIME
+        : s.hooking ? HOOK_TIME
+        : HOP_TIME;
       s.hop += dt / dur;
       const k = Math.min(1, s.hop);
       s.x = s.fromX + (s.toX - s.fromX) * k;
@@ -1120,12 +1350,25 @@ export function createSim(world, opts = {}) {
     for (const n of s.hold.keys()) if (!s.guide || (n !== s.guide.lane && n !== s.guide.lane - 1)) setHeld(n, false);
     if (s.guide) { setHeld(s.guide.lane, true); setHeld(s.guide.lane - 1, true); }
 
+    // Mid-air chasm shard collision during K2 Gap Leap
+    if (s.leaping && s.hop > 0.25 && s.hop < 0.75 && s.leapGapLane != null) {
+      const gapL = laneObj(s.leapGapLane);
+      if (gapL && isChasmLane(gapL.type) && s.invuln <= 0 && s.leapPoise <= 0) {
+        const ch = chasmHazardAt(gapL, s.x, laneT(s.leapGapLane));
+        if (ch) {
+          die('chasm_shard');
+          if (!s.alive) return;
+        }
+      }
+    }
+
     // Hazards on the lane we're (mostly) in
-    // Pick-Vault clears over the vaulted intermediate lane mid-air (hop in (0.15, 0.85))
-    const midVaultAir = s.vaulting && s.hop > 0.15 && s.hop < 0.85;
-    const curLane = s.hop >= 0 && s.hop > 0.8 ? s.toLane : (s.hop >= 0 ? s.fromLane : s.lane);
+    // During K2 Gap Leap, skip ground hazards only while mid-air (< 0.78); landing into a moving hazard on s.toLane still hits!
+    const midLeapAir = s.leaping && s.hop > 0.15 && s.hop < 0.78;
+    const hopSwitch = s.leaping ? 0.78 : 0.8;
+    const curLane = s.hop >= 0 && s.hop >= hopSwitch ? s.toLane : (s.hop >= 0 ? s.fromLane : s.lane);
     const lane = laneObj(curLane);
-    if (s.invuln <= 0 && !midVaultAir) {
+    if (s.invuln <= 0 && !midLeapAir) {
       const shelfSweptSnowballs = s.clearedShelves.has(curLane) && lane.type === 'snowballs';
       if (!shelfSweptSnowballs) {
         const lt = laneT(curLane);
@@ -1170,33 +1413,15 @@ export function createSim(world, opts = {}) {
       if (s.o2 <= 0) { s.o2 = 0; die('oxygen'); return; }
     }
 
-    // Wind gusts push you one column (Death Zone & K2 ridges). Crampons, grip twist, wind_sail, cold buffer, active anchor, or standing leeward of a boulder shields you!
-    const mods = getModifiers();
-    if (lane.type === 'wind' && s.hop < 0 && !isHeld(curLane) && !(s.crampons > 0) && !mods.blocksWind && !(s.coldBuf > 0)) {
+    // Everest Death Zone per-lane wind gusts (untouched for Everest; K2 uses zone-wide wind above)
+    if (world.mountain !== 'k2' && lane.type === 'wind' && s.hop < 0 && !isHeld(curLane) && !(s.crampons > 0) && !mods.blocksWind && !(s.coldBuf > 0)) {
       const w = windState(lane, s.t);
       const gustId = Math.floor((s.t + lane.phase) / lane.period);
       if (w.blowing && s.windGust.get(curLane) !== gustId) {
         s.windGust.set(curLane, gustId);
         const curX = Math.round(s.x);
-        if (s.anchor > 0) {
-          s.anchorUsed = true;
-          emit('wind_shelter', { lane: curLane, x: curX, anchored: true });
-        } else if (mods.windSail) {
-          // Wind-Sail Parka: gusts never kill you and smoothly boost 1 tile forward if unobstructed
-          const fwdLn = curLane + 1;
-          const fwdObj = fwdLn <= (world.summitTop ?? summitLane) ? laneObj(fwdLn) : null;
-          const canBoost = !!fwdObj && !isPlatformLane(fwdObj.type) && !isObstacleBlocking(fwdObj, fwdLn, curX, s) && !s.collapsed.has(`${fwdLn},${curX}`);
-          if (canBoost) {
-            s.fromX = s.x; s.fromLane = s.lane; s.toX = curX; s.toLane = fwdLn; s.hop = 0; s.facing = 'up';
-            emit('wind_shelter', { lane: curLane, x: curX, sail: true, boosted: true });
-          } else {
-            emit('wind_shelter', { lane: curLane, x: curX, sail: true, boosted: false });
-          }
-        } else if (!lane.exposedWind && isObstacleBlocking(lane, curLane, curX - w.dir, s)) {
+        if (isObstacleBlocking(lane, curLane, curX - w.dir, s)) {
           emit('wind_shelter', { lane: curLane, x: curX });
-        } else if (lane.exposedWind) {
-          // Hard gate: exposed gale ridge throws unanchored climbers off unless holding E/Shift (or crampons/wind_sail)
-          die('wind');
         } else {
           const nx = curX + w.dir;
           if (Math.abs(nx) > COLS) die('wind');

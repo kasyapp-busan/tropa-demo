@@ -1,6 +1,6 @@
 // Visual layer: lanes, movers, props, player animation, effects, sky. Reads world + sim; never mutates them.
 import * as THREE from '../vendor/three.module.min.js';
-import { COLS, DECO, WRAP, moverX, seracState, windState, chuteState, isPlatformLane, isDeadlyType, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving, SUMMIT_TOP, SUMMIT_POIS } from './world.js';
+import { COLS, DECO, WRAP, moverX, seracState, windState, chuteState, isPlatformLane, isChasmLane, isHoleAt, isBridgeAt, zoneWindAt, isDeadlyType, FLAG_6650_LANE, SUMMIT_LANE, GATE_LANE, queueMoving, SUMMIT_TOP, SUMMIT_POIS } from './world.js';
 import { HOP_TIME, CRUMBLE_TIME } from './sim.js';
 import { makePropMesh, getPropGeometry, FACES_PLUS_X, propMaterial } from './props.js';
 import { createBatch, placeMatrix, batchStats } from './batch.js';
@@ -133,7 +133,7 @@ export const SIGNS = new Map([
 const _geo = new Map(), _mat = new Map();
 function sgeo(w, h, d) { const k = `${w},${h},${d}`; let g = _geo.get(k); if (!g) { g = new THREE.BoxGeometry(w, h, d); g.userData.shared = true; _geo.set(k, g); } return g; }
 function smat(hex) { let m = _mat.get(hex); if (!m) { m = new THREE.MeshLambertMaterial({ color: hex }); _mat.set(hex, m); } return m; }
-let _shineMat = null, _chuteRingGeo = null;
+let _shineMat = null, _chasmShimmerMat = null, _abyssVoidMat = null, _chuteRingGeo = null, _shardCoreGeo = null;
 function chuteRingGeo() {
   if (_chuteRingGeo) return _chuteRingGeo;
   const b = createBatch();
@@ -145,6 +145,22 @@ function chuteRingGeo() {
   _chuteRingGeo.deleteAttribute('color');
   _chuteRingGeo.userData.shared = true;
   return _chuteRingGeo;
+}
+function shardCoreGeo() {
+  if (_shardCoreGeo) return _shardCoreGeo;
+  const b = createBatch();
+  // Pointed glowing crystalline ice-shard cluster centered at 0, spear tip facing +X (total span ~1.32)
+  b.addBox(-0.28, -0.11, -0.12, 0.64, 0.22, 0.24, '#C6F4FF', false);
+  b.addBox( 0.26, -0.075, -0.08, 0.28, 0.15, 0.16, '#E8FBFF', false);
+  b.addBox( 0.50, -0.04, -0.04, 0.18, 0.08, 0.08, '#FFFFFF', false);
+  b.addBox(-0.56, -0.06, -0.07, 0.34, 0.12, 0.14, '#7CD8FA', false);
+  b.addBox(-0.16,  0.09, -0.07, 0.36, 0.09, 0.14, '#EAFBFF', false);
+  b.addBox(-0.20, -0.17, -0.06, 0.32, 0.07, 0.12, '#69CCF6', false);
+  b.addBox(-0.08, -0.05,  0.10, 0.34, 0.10, 0.08, '#A6ECFF', false);
+  b.addBox(-0.08, -0.05, -0.18, 0.34, 0.10, 0.08, '#A6ECFF', false);
+  _shardCoreGeo = b.build({ keepArrays: true }).geometry;
+  _shardCoreGeo.userData.shared = true;
+  return _shardCoreGeo;
 }
 
 // Sign cloth textures are ref-counted and kept in a small idle LRU, so rebuilding a lane (restart, camp start,
@@ -208,7 +224,7 @@ function addDetails(batch, lane, n, platform, span = DECO, calmView = true) {
   const snowy = ['snow', 'ice', 'blueice', 'deepice'].includes(ground);
   const calm = opts.calmView !== false;
   for (let x = -span; x <= span; x++) {
-    if (lane.obstacles.has(x) || lane.fragile?.has(x)) continue;
+    if (lane.obstacles.has(x) || lane.fragile?.has(x) || lane.holes?.has(x)) continue;
     const inside = Math.abs(x) <= COLS;
     const r = hash2(x * 13, n * 7), r2 = hash2(n * 11, x * 3);
     const ox = x + (r2 - 0.5) * 0.6, oz = (r - 0.5) * 0.6;
@@ -331,7 +347,8 @@ export function createView(scene, world, sim, opts = {}) {
   const plainMat = new THREE.MeshLambertMaterial({ vertexColors: false });
   const c = new THREE.Color();
   const m4 = new THREE.Matrix4();
-  chuteRingGeo(); // build the shared ring now, never mid-lane (batches share scratch buffers)
+  chuteRingGeo(); // build shared geometries now, never mid-lane (batches share scratch buffers)
+  shardCoreGeo();
   // ---------- per-lane pools: walking 1,200 lanes creates no new materials or instanced buffers ----------
   const matPools = new Map(), instPools = new Map();
   const POOL_MAX = 48;
@@ -445,10 +462,63 @@ export function createView(scene, world, sim, opts = {}) {
     a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
   }
 
+  // Shared instanced pools for K2 chasm sweeping ice-shards (1 draw call for glowing crystal cores + 1 for frost trails)
+  const shardCoreMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const shardTrailMat = new THREE.MeshBasicMaterial({ color: '#9AEBFF', transparent: true, opacity: 0.44, depthWrite: false, blending: THREE.AdditiveBlending });
+  const shardTrailGeo = sgeo(1.25, 0.13, 0.10);
+  let shardCap = 32;
+  let shardCoreMesh = new THREE.InstancedMesh(shardCoreGeo(), shardCoreMat, shardCap);
+  let shardTrailMesh = new THREE.InstancedMesh(shardTrailGeo, shardTrailMat, shardCap);
+  shardCoreMesh.frustumCulled = shardTrailMesh.frustumCulled = false;
+  shardCoreMesh.count = shardTrailMesh.count = 0;
+  shardCoreMesh.visible = shardTrailMesh.visible = false;
+  root.add(shardCoreMesh, shardTrailMesh);
+  function pushChasmShard(idx, cx, cy, cz, dir, rx) {
+    if (idx >= shardCap) {
+      shardCap *= 2;
+      const nextCore = new THREE.InstancedMesh(shardCoreGeo(), shardCoreMat, shardCap);
+      const nextTrail = new THREE.InstancedMesh(shardTrailGeo, shardTrailMat, shardCap);
+      nextCore.frustumCulled = nextTrail.frustumCulled = false;
+      nextCore.instanceMatrix.array.set(shardCoreMesh.instanceMatrix.array.subarray(0, idx * 16));
+      nextTrail.instanceMatrix.array.set(shardTrailMesh.instanceMatrix.array.subarray(0, idx * 16));
+      root.remove(shardCoreMesh, shardTrailMesh);
+      shardCoreMesh.dispose(); shardTrailMesh.dispose();
+      root.add(nextCore, nextTrail);
+      shardCoreMesh = nextCore; shardTrailMesh = nextTrail;
+    }
+    const cs = Math.cos(rx), sn = Math.sin(rx);
+    const ac = shardCoreMesh.instanceMatrix.array;
+    const o = idx * 16;
+    ac[o] = dir; ac[o + 1] = 0;   ac[o + 2] = 0;         ac[o + 3] = 0;
+    ac[o + 4] = 0;   ac[o + 5] = cs;  ac[o + 6] = dir * sn;  ac[o + 7] = 0;
+    ac[o + 8] = 0;   ac[o + 9] = -sn; ac[o + 10] = dir * cs; ac[o + 11] = 0;
+    ac[o + 12] = cx; ac[o + 13] = cy; ac[o + 14] = cz;       ac[o + 15] = 1;
+    const at = shardTrailMesh.instanceMatrix.array;
+    const txLen = 0.92 + 0.18 * Math.sin(rx * 2);
+    at[o] = txLen; at[o + 1] = 0; at[o + 2] = 0; at[o + 3] = 0;
+    at[o + 4] = 0; at[o + 5] = 1; at[o + 6] = 0; at[o + 7] = 0;
+    at[o + 8] = 0; at[o + 9] = 0; at[o + 10] = 1; at[o + 11] = 0;
+    at[o + 12] = cx - dir * 0.62; at[o + 13] = cy; at[o + 14] = cz; at[o + 15] = 1;
+  }
+
+  // Shared 3D Zone-Wide Alpine Wind Ribbon Pool (1 InstancedMesh = 1 draw call across all visible K2 lanes)
+  const ZONE_WIND_N = 48;
+  let lastZoneWindDir = 1;
+  const zoneWindMat = new THREE.MeshBasicMaterial({ color: '#E8F8FF', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const zoneWindMesh = new THREE.InstancedMesh(sgeo(1.4, 0.035, 0.035), zoneWindMat, ZONE_WIND_N);
+  zoneWindMesh.frustumCulled = false;
+  zoneWindMesh.visible = false;
+  root.add(zoneWindMesh);
+  const zoneWindRibbons = Array.from({ length: ZONE_WIND_N }, (_, idx) => ({
+    x: (hash2(idx, 17) - 0.5) * 20,
+    y: 0.22 + hash2(23, idx) * 2.15,
+    u: (idx + hash2(idx, 31) * 0.7) / ZONE_WIND_N,
+    spd: 0.78 + hash2(idx, 43) * 0.48,
+    len: 0.75 + hash2(53, idx) * 0.65,
+  }));
+
   // ---------- Everest summit: five things to find, a sea of clouds, distant 8-thousanders, the mountain's shadow ----------
   const hasDoc = typeof document !== 'undefined' && typeof document.createElement === 'function';
-  const crateBroken = (n, x) => !!(sim.state.brokenCrates?.has?.(`${n}:${x}`) || sim.state.brokenCrates?.has?.(`${n},${x}`));
-  const crateHitsOf = (n, x) => Number(sim.state.crateHits?.get?.(`${n}:${x}`) ?? sim.state.crateHits?.get?.(`${n},${x}`) ?? 0);
   function labelSprite(text, { bg = 'rgba(24,39,68,0.62)', fg = '#FFFBF5', h = 0.32, font = 700 } = {}) {
     const w0 = Math.max(160, Math.min(600, text.length * 17 + 48));
     const cv = document.createElement('canvas'); cv.width = w0 * 2; cv.height = 112;
@@ -757,6 +827,7 @@ export function createView(scene, world, sim, opts = {}) {
     g.position.z = -n;
     const view = { n, lane, group: g, movers: [], pickups: new Map(), extras: {} };
     const platform = isPlatformLane(lane.type);
+    const isChasm = isChasmLane(lane.type);
     const calm = opts.getCalmView ? !!opts.getCalmView() : true;
     const gMap = calm ? CALM_GROUNDS : GROUNDS;
     const pal = gMap[lane.type === 'camp' && !lane.summitZone ? 'camp' : lane.ground] || gMap.snow;
@@ -772,13 +843,20 @@ export function createView(scene, world, sim, opts = {}) {
       if (drop) {
         hex = lane.ridge ? '#6D6898' : lane.sky === 'night' ? '#121E3D' : '#6A8BB8';
         y = -3.4; // sheer high-altitude drop-off into floating clouds
+      } else if (isChasm) {
+        // Deep platformless K2 crevasse abyss (zero platforms!)
+        hex = outer ? '#050D1C' : '#061022';
+        y = -2.25;
+      } else if (isHoleAt(lane, x)) {
+        // Open floor pit carved right into snow/rock/obsidian/glass lanes
+        hex = '#061022';
+        y = -2.15;
       } else if (lane.fragile?.has(x)) {
         // Dark crevasse chasm sits underneath a crumbling cornice slab
         hex = '#263B5E'; y = -0.95;
       } else if (lane.type === 'slide') { hex = pal[Math.floor(r * pal.length)]; if (outer) { hex = '#C9DEEE'; y += 0.06 + r * 0.05; } }
       else if (platform) {
-        if (lane.hookRequired) { hex = r < 0.5 ? '#1B3A63' : '#153155'; y = -1.25; }
-        else if (lane.type === 'stream') { hex = r < 0.5 ? '#9CC6E4' : '#8FBDDF'; y = -0.32; }
+        if (lane.type === 'stream') { hex = r < 0.5 ? '#9CC6E4' : '#8FBDDF'; y = -0.32; }
         else { hex = r < 0.5 ? '#3E5F8F' : '#355585'; y = -0.95; }
       } else {
         hex = pal[Math.floor(r * pal.length)];
@@ -788,7 +866,7 @@ export function createView(scene, world, sim, opts = {}) {
         if (lane.type === 'gate_closed') hex = '#E3ECF8';
       }
       c.set(hex).offsetHSL(0, 0, (hash2(x, n * 3) - 0.5) * (calm && !outer ? 0.012 : 0.03));
-      if (outer && calm && !drop) c.multiplyScalar(0.68);
+      if (outer && calm && !drop && !isChasm) c.multiplyScalar(0.68);
       if (lane.summitZone && !drop) {
         // the summit dome: bright wind-packed snow that falls away at the edges (cornice rim)
         const sTop = world.summitTop ?? SUMMIT_TOP;
@@ -820,6 +898,57 @@ export function createView(scene, world, sim, opts = {}) {
         if (sim.state.collapsed?.has(`${n},${fxCol}`)) fg.visible = false;
         g.add(fg);
         view.extras.fragile.set(fxCol, fg);
+      }
+    }
+    // K2 cracking snow bridges spanning platformless chasms (collapse in 0.65s via sim.state.crumble / collapsed)
+    if (isChasm && lane.bridges?.size) {
+      if (!view.extras.fragile) view.extras.fragile = new Map();
+      for (const bx of lane.bridges) {
+        if (!isBridgeAt(lane, bx)) continue;
+        const bg = new THREE.Group();
+        const deck = new THREE.Mesh(sgeo(0.92, 0.18, 1.06), smat('#EAF6FF'));
+        deck.position.y = -0.09; deck.receiveShadow = true; bg.add(deck);
+        const archCore = new THREE.Mesh(sgeo(0.86, 0.12, 0.56), smat('#B7DCF2'));
+        archCore.position.y = -0.20; bg.add(archCore);
+        const abutA = new THREE.Mesh(sgeo(0.84, 0.16, 0.22), smat('#92C5E6')); abutA.position.set(0, -0.26, 0.42); bg.add(abutA);
+        const abutB = new THREE.Mesh(sgeo(0.84, 0.16, 0.22), smat('#92C5E6')); abutB.position.set(0, -0.26, -0.42); bg.add(abutB);
+        const trimF = new THREE.Mesh(sgeo(0.92, 0.035, 0.06), smat('#FFFFFF')); trimF.position.set(0, 0, 0.49); bg.add(trimF);
+        const trimB = new THREE.Mesh(sgeo(0.92, 0.035, 0.06), smat('#FFFFFF')); trimB.position.set(0, 0, -0.49); bg.add(trimB);
+        // Clear blue crack lines across the top so bridges read as temporary/fragile at a glance
+        const cr1 = new THREE.Mesh(sgeo(0.76, 0.018, 0.055), smat('#3D6FA8')); cr1.position.set(0, 0.008, -0.14); cr1.rotation.y = 0.32; bg.add(cr1);
+        const cr2 = new THREE.Mesh(sgeo(0.62, 0.018, 0.05), smat('#3D6FA8')); cr2.position.set(0.08, 0.008, 0.16); cr2.rotation.y = -0.46; bg.add(cr2);
+        bg.userData.cracks = [cr1, cr2];
+        bg.userData.key = `${n},${bx}`; bg.userData.tileKey = `${n}:${bx}`;
+        if (sim.state.clearedTiles?.has(`${n}:${bx}`)) { cr1.visible = cr2.visible = false; }
+        bg.position.set(bx, 0, 0);
+        if (sim.state.collapsed?.has(`${n},${bx}`)) bg.visible = false;
+        g.add(bg);
+        view.extras.fragile.set(bx, bg);
+      }
+    }
+    if (isChasm) {
+      // Unlit deep midnight abyss plane inside the crevasse so it reads unmistakably as a bottomless drop even in bright sun
+      const abyss = new THREE.Mesh(
+        sgeo(SPAN * 2 + 1, 0.04, 0.86),
+        _abyssVoidMat || (_abyssVoidMat = new THREE.MeshBasicMaterial({ color: '#071326' }))
+      );
+      abyss.position.set(0, -0.34, 0);
+      g.add(abyss);
+      // Subtle cold mist highlight far down the centreline
+      const shimmer = new THREE.Mesh(
+        sgeo(COLS * 2 + 2.5, 0.02, 0.16),
+        _chasmShimmerMat || (_chasmShimmerMat = new THREE.MeshBasicMaterial({ color: '#1E5B88', transparent: true, opacity: 0.28, depthWrite: false }))
+      );
+      shimmer.position.set(0, -0.31, 0);
+      g.add(shimmer);
+      view.extras.chasmShimmer = shimmer;
+    }
+    if (lane.holes?.size && !lane.summitVoid) {
+      const voidMat = _abyssVoidMat || (_abyssVoidMat = new THREE.MeshBasicMaterial({ color: '#071326' }));
+      for (const hx of lane.holes) {
+        const pit = new THREE.Mesh(sgeo(0.84, 0.04, 0.84), voidMat);
+        pit.position.set(hx, -0.27, 0);
+        g.add(pit);
       }
     }
 
@@ -897,24 +1026,6 @@ export function createView(scene, world, sim, opts = {}) {
       };
       view.extras.windSocks = [mkSock(-COLS - 0.65), mkSock(COLS + 0.65)];
     }
-    // Gust-drift subtle wind-streak cue on snowballs / stream floe lanes carrying lane.gustDrift
-    if (lane.gustDrift && lane.type !== 'wind') {
-      const gMesh = takeInst('gustStreak', sgeo(0.48, 0.026, 0.026), () => new THREE.MeshBasicMaterial({ color: '#E8F7FF', transparent: true }), 8, (m) => { m.opacity = 0; });
-      const gMat = gMesh.material;
-      gMesh.frustumCulled = false;
-      const gPos = new Float32Array(8 * 3);
-      const ga = gMesh.instanceMatrix.array;
-      for (let k = 0; k < 8; k++) {
-        const sx = (k / 8) * 16 - 8, sy = 0.16 + (k % 3) * 0.22, sz = (k % 3 - 1) * 0.28;
-        gPos[k * 3] = sx; gPos[k * 3 + 1] = sy; gPos[k * 3 + 2] = sz;
-        const o = k * 16;
-        ga[o] = 1; ga[o + 5] = 1; ga[o + 10] = 1; ga[o + 15] = 1;
-        ga[o + 12] = sx; ga[o + 13] = sy; ga[o + 14] = sz;
-      }
-      gMesh.instanceMatrix.needsUpdate = true;
-      g.add(gMesh);
-      view.extras.gustStreaks = { mat: gMat, mesh: gMesh, pos: gPos };
-    }
 
     // ---- static scenery: everything that doesn't move goes into ONE merged mesh per lane ----
     const batch = createBatch();
@@ -923,7 +1034,7 @@ export function createView(scene, world, sim, opts = {}) {
       batch.addGeometry(e.geometry, placeMatrix(x, y, 0, rot, scale));
     };
     for (const [x, kind] of lane.obstacles) {
-      if (kind === 'tent_mess_tail' || kind === 'snowman' || kind === 'frozen_crate' || kind === 'ice_crate' || kind.startsWith('summit_')) continue;
+      if (kind === 'tent_mess_tail' || kind === 'snowman' || kind.startsWith('summit_')) continue;
       const rot = (hash2(n, x * 5) < 0.5 ? 0 : Math.PI / 2) * (kind.startsWith('tent') ? 1 : hash2(x, n));
       place(kind, kind === 'tent_mess' ? x + 0.5 : x, 1, kind === 'tent_mess' ? 0 : rot);
     }
@@ -941,7 +1052,26 @@ export function createView(scene, world, sim, opts = {}) {
     }
     // Sculpted indie cliffs, glacial ice spires & snowdrift corridor rims along the unplayable sides (merged into lane batch = 0 extra draw calls)
     // Keyed by both biome AND lane.silhouette so consecutive K2 encounter chunks read with unmistakable 3D edge contrast!
-    const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac';
+    const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac' || isChasm;
+    // K2 Zone-Wide Wind-Socks / Alpine Prayer-Pennants on outer cliff edges every 4 lanes inside Wind Zones
+    if (lane.inWindZone && (n % 4 === 0) && !hasCrossTraffic && !lane.summitVoid && !lane.summitZone) {
+      const mkZoneSock = (x) => {
+        const pole = new THREE.Group();
+        const post = new THREE.Mesh(sgeo(0.05, 1.25, 0.05), smat('#8C6A4A')); post.position.y = 0.625;
+        const pivot = new THREE.Group();
+        pivot.position.set(0, 1.15, 0);
+        pivot.rotation.order = 'YXZ';
+        const seg1 = new THREE.Mesh(sgeo(0.22, 0.14, 0.04), smat('#F06A3E')); seg1.position.set(0.12, 0, 0);
+        const seg2 = new THREE.Mesh(sgeo(0.20, 0.11, 0.035), smat('#FFFBF5')); seg2.position.set(0.33, 0, 0);
+        const seg3 = new THREE.Mesh(sgeo(0.18, 0.08, 0.03), smat(n % 8 === 0 ? '#F2C872' : '#D8415B')); seg3.position.set(0.52, 0, 0);
+        pivot.add(seg1, seg2, seg3);
+        pole.add(post, pivot);
+        pole.position.set(x, 0, -0.28);
+        g.add(pole);
+        return pivot;
+      };
+      view.extras.zoneWindSocks = [mkZoneSock(-(COLS + 0.72)), mkZoneSock(COLS + 0.72)];
+    }
     if (!platform && !hasCrossTraffic) {
       const sil = lane.silhouette || null;
       const silIce = sil === 'serac_sweep' || sil === 'bottleneck_arch' || sil === 'crevasse_bridge' || sil === 'ice_slide' || sil === 'snow_shelf';
@@ -1023,12 +1153,42 @@ export function createView(scene, world, sim, opts = {}) {
     if (lane.type === 'slide') {
       // long white glints and a few blue cracks: reads as polished, slippery ice
       for (let x = -COLS; x <= COLS; x++) {
-        if (lane.obstacles.has(x)) continue;
+        if (lane.obstacles.has(x) || lane.holes?.has(x)) continue;
         const r = hash2(x * 5, n * 3);
         if (r < 0.55) batch.addBox(x - 0.32 + r * 0.2, 0.004, -0.3 + hash2(n, x) * 0.5, 0.42 + r * 0.3, 0.006, 0.05, '#F4FBFF', false);
         if (r > 0.8) batch.addBox(x - 0.2, 0.004, -0.1, 0.03, 0.006, 0.36, '#6FA6D6', false);
       }
-    } else if (!lane.summitVoid) addDetails(batch, lane, n, platform, SPAN, calm);
+    } else if (!lane.summitVoid && !isChasm) addDetails(batch, lane, n, platform, SPAN, calm);
+    // Open floor holes: crisp overhanging snow/ice lips around all 4 edges (merged into lane batch = 0 extra draw calls)
+    if (lane.holes?.size && !lane.summitVoid) {
+      for (const hx of lane.holes) {
+        // Outer bright snow/ice bevel frame (#EAF5FE) at x ± 0.45, z ± 0.45
+        batch.addBox(hx - 0.50, -0.04,  0.41, 1.00, 0.065, 0.09, '#EAF5FE');
+        batch.addBox(hx - 0.50, -0.04, -0.50, 1.00, 0.065, 0.09, '#EAF5FE');
+        batch.addBox(hx - 0.50, -0.04, -0.41, 0.09, 0.065, 0.82, '#EAF5FE');
+        batch.addBox(hx + 0.41, -0.04, -0.41, 0.09, 0.065, 0.82, '#EAF5FE');
+        // Inner dark-blue icy vertical walls dropping into the deep midnight pit
+        batch.addBox(hx - 0.42, -0.28,  0.35, 0.84, 0.25, 0.06, '#2A5580');
+        batch.addBox(hx - 0.42, -0.28, -0.41, 0.84, 0.25, 0.06, '#1E4066');
+        batch.addBox(hx - 0.41, -0.28, -0.35, 0.06, 0.25, 0.70, '#2A5580');
+        batch.addBox(hx + 0.35, -0.28, -0.35, 0.06, 0.25, 0.70, '#1E4066');
+      }
+    }
+    // Platformless chasm: crisp overhanging snow lips along both z = +0.46 and z = -0.46 edges + hanging icicles (merged into batch)
+    if (isChasm && !lane.summitVoid) {
+      let lipLo = -SPAN, lipHi = SPAN;
+      while (lipLo < -COLS && isDropCell(lane, lipLo)) lipLo++;
+      while (lipHi > COLS && isDropCell(lane, lipHi)) lipHi--;
+      const lipW = lipHi - lipLo + 1;
+      const lipX0 = lipLo - 0.5;
+      batch.addBox(lipX0, -0.09,  0.40, lipW, 0.11, 0.12, '#EAF5FE');
+      batch.addBox(lipX0, -0.09, -0.52, lipW, 0.11, 0.12, '#EAF5FE');
+      batch.addBox(lipX0, -0.34,  0.42, lipW, 0.25, 0.08, '#28527C');
+      batch.addBox(lipX0, -0.34, -0.50, lipW, 0.25, 0.08, '#1B3A5E');
+      for (let x = lipLo; x <= lipHi; x++) {
+        if (hash2(x, n * 5) < 0.38) batch.addBox(x - 0.04 + (hash2(n, x) - 0.5) * 0.55, -0.52, 0.42, 0.07, 0.24, 0.05, '#CFE8FA');
+      }
+    }
     if (lane.type === 'queue') for (let x = -SPAN; x <= SPAN; x += 3) { batch.addBox(x - 0.03, 0, -0.15, 0.06, 0.62, 0.06, '#C9D2DC'); }
     if (lane.type === 'chute' && lane.chutes) {
       // Static impact scree pebbles merged into the lane batch (0 extra draw calls)
@@ -1082,19 +1242,6 @@ export function createView(scene, world, sim, opts = {}) {
         place('k2_summit_beacon', bx, lane.special === 'summit' ? 1.2 : 1.05, 0.1);
       }
     }
-    if (lane.snowShelf && !platform && !lane.summitVoid) {
-      batch.addBox(-COLS - 0.45, 0.015, -0.48, COLS * 2 + 0.9, 0.08, 0.14, '#EFF7FD', false);
-    }
-    // Hard-gate 3D telegraphs: bright ice-cyan grapple rim on wide-gap Hook chasms, crisp crest highlight on Pick-Vault walls
-    if (lane.hookRequired && platform) {
-      batch.addBox(-COLS - 0.45, 0.02, 0.44, COLS * 2 + 0.9, 0.07, 0.11, '#7CE0FF', false);
-      for (let c = -COLS; c <= COLS; c += 2) {
-        batch.addBox(c - 0.14, 0.06, 0.42, 0.28, 0.06, 0.14, '#EAF9FF', false);
-      }
-    }
-    if (lane.hardGate === 'vault') {
-      batch.addBox(-COLS - 0.45, 0.03, 0.43, COLS * 2 + 0.9, 0.06, 0.12, '#A7D8FF', false);
-    }
     if (lane.special === 'fork' && lane.fork) {
       // Glowing left/right fork floor markers leading into each branch
       for (let c = -COLS; c <= -1; c++) batch.addBox(c - 0.42, 0.015, -0.42, 0.84, 0.02, 0.84, '#6FB7E8', false);
@@ -1104,8 +1251,11 @@ export function createView(scene, world, sim, opts = {}) {
       batch.addBox(-COLS - 1, 0.52, 0.27, COLS * 2 + 2, 0.06, 0.06, '#8F263F');
       for (let k = -COLS - 1; k <= COLS + 1; k++) batch.addBox(k - 0.11, 0.3, 0.29, 0.22, 0.24, 0.02, PALETTE.prayerFlags[(k + 10) % 5]);
     }
-    // prayer-flag strings over camps, Base Camp and Prayer Pass lanes (merged, no extra draw calls)
-    if ((n < -4 || n > 3) && !lane.summitVoid && !lane.summitZone && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'prayer_pass' && !platform && hash2(n, 99) < 0.45) || ((lane.biome === 'base_camp' || lane.biome === 'k2_base') && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
+    // prayer-flag strings over camps, Base Camp and Prayer Pass lanes (never slice visually across a chasm!)
+    const nearChasm = isChasm
+      || (n > 0 && world.getLane(n - 1)?.type === 'chasm')
+      || (n < (world.summitLane ?? SUMMIT_LANE) && world.getLane(n + 1)?.type === 'chasm');
+    if (!nearChasm && (n < -4 || n > 3) && !lane.summitVoid && !lane.summitZone && ((lane.type === 'camp' && hash2(n, 99) < 0.6) || (lane.biome === 'prayer_pass' && !platform && hash2(n, 99) < 0.45) || ((lane.biome === 'base_camp' || lane.biome === 'k2_base') && lane.type === 'safe' && hash2(n, 99) < 0.22))) {
       const y0 = 1.7, x0 = -DECO + 1.5, x1 = DECO - 1.5, N = 30;
       for (let k = 0; k <= N; k++) {
         const u = k / N, x = x0 + (x1 - x0) * u, y = y0 - Math.sin(u * Math.PI) * 0.45;
@@ -1123,58 +1273,6 @@ export function createView(scene, world, sim, opts = {}) {
       const mesh = makePropMesh(kind); if (!mesh) continue;
       mesh.castShadow = false;
       mesh.position.set(x, 0.12, 0); g.add(mesh); view.pickups.set(x, mesh);
-    }
-    // K2 breakable Frozen Supply Crates & shimmering off-line Frozen Cache dares
-    const crateEntries = [];
-    const seenCrateX = new Set();
-    if (Array.isArray(lane.crates)) {
-      for (const cr of lane.crates) { crateEntries.push(cr); seenCrateX.add(cr.x); }
-    }
-    for (const [cx, kind] of lane.obstacles) {
-      if ((kind === 'frozen_crate' || kind === 'ice_crate') && !seenCrateX.has(cx)) {
-        crateEntries.push({ x: cx, kind: kind === 'ice_crate' ? 'cache' : 'supply', hits: 0, smashed: false });
-      }
-    }
-    if (crateEntries.length) {
-      view.extras.crates = [];
-      for (const cr of crateEntries) {
-        const isCache = cr.kind === 'cache';
-        const cg = new THREE.Group();
-        const meshKind = isCache ? 'ice_crate' : 'frozen_crate';
-        const cm = makePropMesh(meshKind);
-        if (cm) cg.add(cm);
-        // Crack overlay shown after 1st friendly bump
-        const crackGrp = new THREE.Group();
-        const c1 = new THREE.Mesh(sgeo(0.56, 0.02, 0.055), smat('#1E2A40'));
-        c1.position.set(0, 0.72, 0.02); c1.rotation.y = 0.42;
-        const c2 = new THREE.Mesh(sgeo(0.42, 0.02, 0.045), smat('#1E2A40'));
-        c2.position.set(0.06, 0.72, -0.06); c2.rotation.y = -0.68;
-        crackGrp.add(c1, c2);
-        const initHits = Math.max(cr.hits || 0, crateHitsOf(n, cr.x));
-        crackGrp.visible = initHits > 0;
-        cg.add(crackGrp);
-        // Off-line Frozen Cache dares get a floating golden crystal topper + warm amber halo;
-        // supply crates get a crisp ice-blue frost sheen halo
-        let crystal = null;
-        if (isCache) {
-          crystal = new THREE.Mesh(sgeo(0.18, 0.18, 0.18), smat('#FFD875'));
-          crystal.rotation.set(Math.PI / 4, 0, Math.PI / 4);
-          crystal.position.set(0, 0.96, 0);
-          cg.add(crystal);
-        }
-        let halo = null;
-        if (hasDoc) {
-          halo = new THREE.Sprite(isCache ? warmGlowMatFn() : iceGlowMatFn());
-          const sc = isCache ? 1.95 : (lane.practice === 'crate' ? 1.65 : 1.4);
-          halo.scale.set(sc, sc, 1);
-          halo.position.set(0, isCache ? 0.62 : 0.48, 0);
-          cg.add(halo);
-        }
-        cg.position.set(cr.x, 0, 0);
-        cg.visible = !cr.smashed && !crateBroken(n, cr.x);
-        g.add(cg);
-        view.extras.crates.push({ cr, grp: cg, mesh: cm, halo, crystal, crackGrp, wobbleT: 0 });
-      }
     }
     // Partner Camp Gift parcel sitting glowing right beside the path
     if (lane.partnerGift && !sim.state.giftsClaimed?.has(lane.partnerGift.key)) {
@@ -1254,7 +1352,7 @@ export function createView(scene, world, sim, opts = {}) {
   // ---------- player ----------
   const player = opts.player; // { root, body }
   root.add(player.root);
-  let facingAngle = Math.PI, landSquash = 0, deathAnim = null, bumpT = 0, bumpDir = null, slideLean = 0, ropeT = 0;
+  let facingAngle = Math.PI, landSquash = 0, deathAnim = null, bumpT = 0, bumpDir = null, slideLean = 0, ropeT = 0, windTilt = 0;
   const FACING = { up: Math.PI, down: 0, left: -Math.PI / 2, right: Math.PI / 2 };
 
   // ---------- effects (pooled so bursts never allocate meshes mid-frame) ----------
@@ -1273,6 +1371,21 @@ export function createView(scene, world, sim, opts = {}) {
       p.position.set(x, y, z);
       const a = Math.random() * Math.PI * 2;
       fx.push({ p, vx: Math.cos(a) * speed * (0.4 + Math.random()), vz: Math.sin(a) * speed * (0.4 + Math.random()), vy: up * (0.6 + Math.random() * 0.6), life, t: 0 });
+    }
+  }
+  function spray(x, y, z, dx, dz, hex, count, speed = 2.6, up = 1.4, life = 0.38, size = 0.85) {
+    const mat = fxMat(hex);
+    const baseAngle = Math.atan2(dz, dx);
+    for (let k = 0; k < count; k++) {
+      let p;
+      if (fxPool.length) { p = fxPool.pop(); p.material = mat; p.visible = true; }
+      else if (fx.length < 110) { p = new THREE.Mesh(fxGeo, mat); root.add(p); }
+      else { const oldest = fx.shift(); p = oldest.p; p.material = mat; p.visible = true; }
+      p.scale.setScalar(size * (0.65 + Math.random() * 0.55));
+      p.position.set(x + (Math.random() - 0.5) * 0.16, y, z + (Math.random() - 0.5) * 0.16);
+      const a = baseAngle + (Math.random() - 0.5) * 0.95;
+      const spd = speed * (0.55 + Math.random() * 0.85);
+      fx.push({ p, vx: Math.cos(a) * spd, vz: Math.sin(a) * spd, vy: up * (0.5 + Math.random() * 0.7), life, t: 0 });
     }
   }
   const prints = [];
@@ -1378,6 +1491,12 @@ export function createView(scene, world, sim, opts = {}) {
   const anchorRing = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.52, 20), anchorRingMat);
   anchorRing.rotation.x = -Math.PI / 2; anchorRing.position.y = 0.04;
   player.root.add(anchorRing);
+  // Crisp cyan landing reticle showing the exact tile a K2 Gap Leap will land on (including Leaper curve-leap!)
+  const leapTargetMat = new THREE.MeshBasicMaterial({ color: '#5AE4F0', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const leapTargetRing = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.42, 24), leapTargetMat);
+  leapTargetRing.rotation.x = -Math.PI / 2; leapTargetRing.position.y = 0.045;
+  leapTargetRing.visible = false;
+  root.add(leapTargetRing);
 
   // Warm pulsing Tea Shield protective aura around the player while carrying tea_thermos
   const teaAuraMat = new THREE.MeshBasicMaterial({ color: '#F2A35E', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
@@ -1392,7 +1511,7 @@ export function createView(scene, world, sim, opts = {}) {
   flowRing.rotation.x = -Math.PI / 2; flowRing.position.y = 0.05;
   player.root.add(flowRing);
   const flowGold = new THREE.Color('#FFE08A'), flowCyan = new THREE.Color('#8EE6FF');
-  let vaultFxT = 0, hookFxT = 0, flowSparkT = 0;
+  let vaultFxT = 0, flowSparkT = 0;
 
   // Piton-save brief glowing rope-tether snap flash back to the saved tile
   const pitonTetherMat = new THREE.MeshBasicMaterial({ color: '#FFE08A', transparent: true, opacity: 0, depthWrite: false });
@@ -1712,7 +1831,7 @@ export function createView(scene, world, sim, opts = {}) {
       if (near && u >= 1 && p.hopSeq && p.hopSeq !== P.lastPrintSeq) { // far-behind partners never touch world.getLane
         P.lastPrintSeq = p.hopSeq;
         const ln = world.getLane(Math.round(lane));
-        if (ln && !isPlatformLane(ln.type)) dropPartnerPrint(px, Math.round(lane));
+        if (ln && !isPlatformLane(ln.type) && !isChasmLane(ln.type) && !isHoleAt(ln, Math.round(px))) dropPartnerPrint(px, Math.round(lane));
       }
       // resting lantern
       P.lanternK += ((p.resting && !p.spirit ? 1 : 0) - P.lanternK) * Math.min(1, dt * 4);
@@ -1803,7 +1922,7 @@ export function createView(scene, world, sim, opts = {}) {
         const z = -e.lane;
         const lane = world.getLane(e.lane);
         if (!e.riding) burst(e.x, 0.05, z, lane.ground === 'moraine' || lane.ground === 'scree' ? '#C9C1B4' : '#FFFFFF', reduced ? 2 : 5, 1.1, 1.2, 0.35, 0.8);
-        if (['snow', 'ice', 'blueice'].includes(lane.ground) && !e.riding && !isPlatformLane(lane.type)) footprint(e.x, z);
+        if (['snow', 'ice', 'blueice'].includes(lane.ground) && !e.riding && !isPlatformLane(lane.type) && !isChasmLane(lane.type) && !isHoleAt(lane, Math.round(e.x))) footprint(e.x, z);
       }
       if (e.type === 'bump') { bumpT = 0.12; bumpDir = e.dir; }
       if (e.type === 'pickup') {
@@ -1844,7 +1963,52 @@ export function createView(scene, world, sim, opts = {}) {
         burst(e.x, 0.55, -e.lane, '#EBF7FF', 14, 1.9, 2.6, 0.55, 0.95);
         shake(0.13); landSquash = 1; ropeT = 0.5;
       }
-      if (e.type === 'anchor_on') { burst(e.x, 0.12, -e.lane, '#F2C872', 8, 1.5, 1.8, 0.35, 0.85); landSquash = 0.85; }
+      if (e.type === 'anchor_on' && !events.some((ev) => ev.type === 'brace_on')) {
+        burst(e.x, 0.12, -e.lane, '#F2C872', 8, 1.5, 1.8, 0.35, 0.85); landSquash = 0.85;
+      }
+      if (e.type === 'brace_on') {
+        const bx = e.x ?? s.x, bl = e.lane ?? s.lane;
+        burst(bx, 0.14, -bl, '#FFE07A', reduced ? 3 : 7, 1.6, 1.9, 0.35, 0.85);
+        burst(bx, 0.16, -bl, '#D4F4FF', reduced ? 2 : 5, 1.4, 1.6, 0.30, 0.72);
+        landSquash = 0.95;
+      }
+      if (e.type === 'perfect_brace') {
+        const bx = e.x ?? s.x, bl = e.lane ?? s.lane;
+        spawnRing(bx, 0.14, -bl, '#FFE07A', 3.1, 0.48);
+        spawnRing(bx, 0.18, -bl, '#FFF8DC', 1.95, 0.34);
+        burst(bx, 0.52, -bl, '#FFE07A', reduced ? 5 : 9, 2.3, 2.8, 0.55, 1.0);
+        burst(bx, 0.58, -bl, '#FFFFFF', reduced ? 3 : 5, 1.9, 2.5, 0.48, 0.88);
+        shake(0.06); landSquash = 0.9;
+      }
+      if (e.type === 'ice_brake') {
+        const bx = e.x ?? s.x, bl = e.lane ?? s.lane;
+        const [fdx, fdz] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[s.facing] || [0, -1];
+        spray(bx, 0.12, -bl, fdx, fdz, '#AEEBFF', reduced ? 4 : 8, 2.9, 1.5, 0.38, 0.86);
+        spray(bx, 0.15, -bl, fdx, fdz, '#FFFFFF', reduced ? 2 : 4, 2.4, 1.3, 0.34, 0.78);
+        spawnRing(bx, 0.10, -bl, e.clutch ? '#FFE07A' : '#9CEBFF', e.clutch ? 2.35 : 1.9, 0.36);
+        shake(0.05); landSquash = 0.85;
+      }
+      if (e.type === 'wind_shove' || (e.type === 'gust' && world.mountain === 'k2')) {
+        const sx = e.x ?? s.x, sl = e.lane ?? s.lane, wdir = e.dir || s.zoneWind?.dir || 1;
+        spray(sx, 0.16, -sl, wdir, 0, '#EAF7FF', reduced ? 4 : 10, 3.0, 1.2, 0.40, 0.82);
+        shake(0.05);
+      }
+      if (e.type === 'shove_arrest') {
+        const ax = e.x ?? s.x, al = e.lane ?? s.lane;
+        spawnRing(ax, 0.12, -al, '#FFE07A', 2.25, 0.40);
+        burst(ax, 0.40, -al, '#FFE07A', reduced ? 4 : 8, 2.0, 2.4, 0.46, 0.92);
+        burst(ax, 0.42, -al, '#9CEEFF', reduced ? 3 : 6, 1.8, 2.1, 0.42, 0.82);
+        shake(0.06); landSquash = 0.95;
+      }
+      if (e.type === 'wind_warn') {
+        const wdir = e.dir || s.zoneWind?.dir || 1;
+        if (!reduced) spray(s.x - wdir * 1.4, 0.45, -s.lane, wdir, 0, '#DFF5FF', 4, 3.4, 0.7, 0.36, 0.65);
+      }
+      if (e.type === 'wind_gust_start') {
+        const wdir = e.dir || s.zoneWind?.dir || 1;
+        spray(s.x - wdir * 2.2, 0.55, -s.lane, wdir, 0, '#FFFFFF', reduced ? 4 : 10, 4.6, 0.9, 0.44, 0.82);
+        shake(0.045);
+      }
       if (e.type === 'fork_choice') {
         burst(s.x, 0.8, -s.lane, e.side === 'left' ? '#6FB7E8' : '#E89B5F', 18, 2.2, 3.0, 0.75, 1.15);
         rebuildAbove(s.lane - 1);
@@ -1903,41 +2067,24 @@ export function createView(scene, world, sim, opts = {}) {
         burst(s.x, 0.9, -s.lane, '#FFF6E8', 12, 1.4, 3.0, 0.75, 0.95);
         shake(0.14); saveBounce = 0.45;
       }
-      // K2 Phase 3 FX events
-      if (e.type === 'crate_bump') {
-        const v = laneViews.get(e.lane);
-        const item = v?.extras?.crates?.find((it) => it.cr.x === e.x);
-        if (item) { item.wobbleT = 0.30; if (item.crackGrp) item.crackGrp.visible = true; }
-        burst(e.x, 0.55, -e.lane, '#D6F2FF', reduced ? 3 : 6, 1.2, 1.6, 0.34, 0.75);
-        burst(e.x, 0.50, -e.lane, e.kind === 'cache' ? '#FFD875' : '#A8D8F0', reduced ? 2 : 4, 1.0, 1.4, 0.32, 0.68);
-        shake(0.04);
-      }
-      if (e.type === 'crate_smash') {
-        const v = laneViews.get(e.lane);
-        const item = v?.extras?.crates?.find((it) => it.cr.x === e.x);
-        if (item) { item.cr.smashed = true; item.grp.visible = false; }
-        const isCache = e.kind === 'cache';
-        spawnRing(e.x, 0.14, -e.lane, isCache ? '#FFE08A' : '#9EE0FF', isCache ? 2.6 : 2.1, 0.46);
-        burst(e.x, 0.55, -e.lane, '#C6EAFF', reduced ? 5 : 14, 2.2, 2.8, 0.58, 0.95);
-        burst(e.x, 0.60, -e.lane, isCache ? '#FFD875' : '#D4A36A', reduced ? 5 : 14, 2.0, 3.1, 0.65, 1.0);
-        if (isCache) burst(e.x, 0.75, -e.lane, '#FFF6DC', reduced ? 3 : 8, 1.5, 3.3, 0.7, 0.85);
-        shake(0.09);
-      }
-      if (e.type === 'pick_vault') {
-        vaultFxT = 0.34;
-        const fxX = e.x ?? s.x, fromL = e.fromLane ?? s.lane, toL = e.toLane ?? (fromL + 2);
-        spawnRing(fxX, 0.14, -fromL, '#A6EEFF', 1.9, 0.38);
-        burst(fxX, 0.65, -fromL, '#C8F4FF', reduced ? 4 : 10, 1.6, 2.6, 0.42, 0.82);
-        burst(fxX, 0.85, -((fromL + toL) * 0.5), '#FFFFFF', reduced ? 3 : 8, 1.4, 2.2, 0.38, 0.72);
-      }
-      if (e.type === 'platform_hook') {
-        hookFxT = 0.32;
-        const ln = e.lane ?? s.lane, fx0 = e.fromX ?? s.x, fx1 = e.toX ?? s.x;
-        spawnRing(fx1, 0.12, -ln, '#A6EEFF', 2.0, 0.40);
-        for (let k = 0; k < (reduced ? 3 : 7); k++) {
-          const u = k / (reduced ? 2 : 6);
-          burst(fx0 + (fx1 - fx0) * u, 0.55 + Math.sin(u * Math.PI) * 0.35, -ln, k % 2 ? '#FFFFFF' : '#9EE8FF', 2, 1.1, 1.5, 0.36, 0.7);
+      // K2 Gap Leap, Alpine Flow, Boulder Shatter, Piton Save & Sunrise Break FX
+      if (e.type === 'gap_leap') {
+        vaultFxT = 0.28;
+        const fxX = e.fromX ?? s.x, fromL = e.fromLane ?? s.lane;
+        spawnRing(fxX, 0.12, -fromL, '#9CEEFF', 1.8, 0.35);
+        burst(fxX, 0.18, -fromL, '#FFFFFF', reduced ? 3 : 8, 1.5, 2.1, 0.36, 0.78);
+        burst(fxX, 0.55, -fromL, '#9CEEFF', reduced ? 3 : 8, 1.6, 2.5, 0.40, 0.78);
+        if (e.deflected) {
+          const wdir = s.zoneWind?.dir || Math.sign((e.toX ?? fxX) - fxX) || 1;
+          spray(fxX, 0.65, -fromL, wdir, 0, '#E8F8FF', reduced ? 4 : 9, 3.6, 1.3, 0.45, 0.88);
+          spray(fxX, 0.70, -fromL, wdir, 0, '#8CE2FF', reduced ? 2 : 5, 3.1, 1.1, 0.42, 0.78);
+          shake(0.06);
         }
+      }
+      if (e.type === 'clean_leap') {
+        const lx = e.x ?? s.x, ll = e.lane ?? s.lane;
+        spawnRing(lx, 0.12, -ll, '#8EEBFF', 2.05, 0.38);
+        burst(lx, 0.22, -ll, '#C8F5FF', reduced ? 3 : 7, 1.4, 1.8, 0.38, 0.75);
       }
       if (e.type === 'alpine_flow_on') {
         spawnRing(s.x, 0.10, -s.lane, '#9CE8FF', 1.95, 0.44);
@@ -1952,15 +2099,7 @@ export function createView(scene, world, sim, opts = {}) {
         spawnRing(bx, 0.14, -bl, '#E89B5F', 2.4, 0.48);
         burst(bx, 0.55, -bl, '#5B6378', reduced ? 5 : 14, 2.4, 2.9, 0.62, 1.1);
         burst(bx, 0.60, -bl, '#C6EAFF', reduced ? 4 : 12, 2.2, 2.7, 0.56, 0.92);
-        if (e.target === 'crate' || e.target === 'cache') burst(bx, 0.55, -bl, '#E8C07A', reduced ? 3 : 8, 1.8, 2.6, 0.55, 0.9);
         shake(0.11);
-      }
-      if (e.type === 'snow_shelf_clear') {
-        const sl = e.lane ?? s.lane, sx = e.x ?? s.x;
-        spawnRing(sx, 0.12, -sl, '#EFF7FD', 3.4, 0.55);
-        for (let cCol = -COLS; cCol <= COLS; cCol += (reduced ? 3 : 2)) {
-          burst(cCol, 0.25, -sl, cCol % 2 ? '#FFFFFF' : '#D6EEFF', reduced ? 2 : 5, 1.8, 1.9, 0.52, 0.95);
-        }
       }
       if (e.type === 'piton_save') {
         const tx = e.x ?? s.x, tl = e.lane ?? s.lane;
@@ -1989,9 +2128,14 @@ export function createView(scene, world, sim, opts = {}) {
   function startDeath(cause) {
     const s = sim.state;
     deathAnim = { cause, t: 0 };
-    shake(cause === 'serac' ? 0.35 : 0.18);
+    shake(cause === 'serac' ? 0.35 : cause === 'chasm_shard' ? 0.24 : 0.18);
     if (cause === 'avalanche') burst(s.x, 0.4, -s.lane, '#FFFFFF', reduced ? 6 : 26, 2.8, 3.2, 0.9, 1.6);
     if (cause.startsWith('hit') || cause === 'serac' || cause === 'queue') burst(s.x, 0.4, -s.lane, '#FFFFFF', reduced ? 4 : 14, 2.4, 2.6, 0.6, 1.2);
+    if (cause === 'chasm_shard') {
+      burst(s.x, 0.55, -s.lane, '#9CEEFF', reduced ? 5 : 12, 2.4, 2.8, 0.6, 1.1);
+      burst(s.x, 0.55, -s.lane, '#FFFFFF', reduced ? 3 : 8, 2.0, 2.4, 0.52, 0.95);
+    }
+    if (cause === 'chasm' || cause === 'hole' || cause === 'wind_hole') burst(s.x, 0.05, -s.lane, '#DDF2FF', reduced ? 4 : 10, 1.5, 1.8, 0.5, 0.9);
     if (cause === 'stream') burst(s.x, 0.0, -s.lane, '#9CC6E4', 14, 1.6, 3.2, 0.7, 1.0);
     if (cause === 'vulture') { birdAnim = { t: 0, x: s.x, z: -s.lane }; birdHolder.visible = true; }
   }
@@ -2050,18 +2194,19 @@ export function createView(scene, world, sim, opts = {}) {
     // movers + lane extras
     for (const pool of moverPools.values()) pool.count = 0;
     let glowCount = 0;
+    let shardCount = 0;
     const camCenterX = s.x * 0.55;
     const visHalfX = opts.getSpan ? Math.max(4.8, opts.getSpan() - 2.0) : 6.0;
     const tG = t;
+    const zw = world.mountain === 'k2' ? (s.zoneWind || zoneWindAt(world, Math.max(0, Math.round(laneF)), tG)) : null;
     for (const v of laneViews.values()) {
       const t = sim.laneT ? sim.laneT(v.n, tG) : tG; // a row held by the Lantern Sherpa keeps its own stopped clock
       const lane = v.lane;
       if (v.movers.length && !(lane.type === 'snowballs' && sim.state.clearedShelves?.has(v.n))) {
         const stepperMov = lane.stepper ? queueMoving(lane, t) : false;
         const zBase = -v.n;
-        const driftX = (lane.gustDrift && (lane.type === 'snowballs' || lane.type === 'stream')) ? gustDriftOffset(lane, t) : 0;
         for (const mv of v.movers) {
-          const mx = moverX(lane, mv.m, t) + driftX;
+          const mx = moverX(lane, mv.m, t);
           const cx = mx - lane.dir * mv.m.len * 0.5;
           if (Math.abs(cx - camCenterX) > visHalfX + mv.m.len * 0.5) continue;
           let dy = 0, rz = 0;
@@ -2083,22 +2228,39 @@ export function createView(scene, world, sim, opts = {}) {
           if (mv.nightGlow) pushClimberGlow(glowCount++, cx + lane.dir * 0.3, mv.baseY + 0.9, zBase + mv.baseZ);
         }
       }
-      if (v.extras.gustStreaks && lane.gustDrift) {
-        const gs = v.extras.gustStreaks;
-        const drift = gustDriftOffset(lane, t);
-        const strength = Math.min(1, Math.abs(drift) / 1.15);
-        gs.mat.opacity += (strength * 0.62 - gs.mat.opacity) * 0.25;
-        gs.mesh.visible = gs.mat.opacity > 0.02;
-        if (gs.mesh.visible) {
-          const step = (lane.gustDrift.dir || 1) * dt * (4 + strength * 12);
-          const ga = gs.mesh.instanceMatrix.array;
-          for (let i = 0; i < 8; i++) {
-            let sx = gs.pos[i * 3] + step * (0.75 + (i % 3) * 0.2);
-            if (sx > 8.5) sx = -8.5; else if (sx < -8.5) sx = 8.5;
-            gs.pos[i * 3] = sx;
-            ga[i * 16 + 12] = sx;
-          }
-          gs.mesh.instanceMatrix.needsUpdate = true;
+      // Glowing sweeping ice-shards zipping at leap height (y = 0.48) across K2 platformless chasms
+      if (lane.chasmShards?.length) {
+        const zBase = -v.n;
+        for (let si = 0; si < lane.chasmShards.length; si++) {
+          const m = lane.chasmShards[si];
+          const mx = moverX(lane, m, t);
+          const cx = mx - lane.dir * m.len * 0.5;
+          if (Math.abs(cx - camCenterX) > visHalfX + m.len + 1.2) continue;
+          const cy = 0.48 + Math.sin(t * 7.5 + si * 2.1 + v.n) * 0.05;
+          const rx = t * 4.2 + si * 1.7 + v.n;
+          pushChasmShard(shardCount++, cx, cy, zBase, lane.dir, rx);
+        }
+      }
+      if (v.extras.chasmShimmer) {
+        v.extras.chasmShimmer.position.x = Math.sin(t * 1.1 + v.n) * 0.45;
+      }
+      if (v.extras.zoneWindSocks) {
+        const lzw = world.mountain === 'k2' ? zoneWindAt(world, v.n, tG) : null;
+        const wdir = lzw ? lzw.dir : 1;
+        const baseYaw = wdir > 0 ? 0 : Math.PI;
+        let droopZ = -0.58 + Math.sin(tG * 3.4 + v.n) * 0.07;
+        let flutterY = Math.sin(tG * 4.2 + v.n) * 0.14;
+        if (lzw?.phase === 'warn') {
+          const wf = lzw.warnFrac ?? 0.5;
+          droopZ = -0.52 * (1 - wf) + Math.sin(tG * 22 + v.n) * 0.09;
+          flutterY = Math.sin(tG * (18 + 14 * wf) + v.n) * (0.22 + 0.24 * wf);
+        } else if (lzw?.phase === 'gust') {
+          droopZ = Math.sin(tG * 38 + v.n) * 0.05;
+          flutterY = Math.sin(tG * 34 + v.n) * 0.30;
+        }
+        for (const sock of v.extras.zoneWindSocks) {
+          sock.rotation.z = droopZ;
+          sock.rotation.y = baseYaw + flutterY;
         }
       }
       if (v.extras.fragile) {
@@ -2220,33 +2382,6 @@ export function createView(scene, world, sim, opts = {}) {
           pg.mesh.rotation.y = Math.sin(t * 1.4) * 0.25;
         }
       }
-      if (v.extras.crates) {
-        for (const item of v.extras.crates) {
-          const alive = !item.cr.smashed && !crateBroken(v.n, item.cr.x);
-          item.grp.visible = alive;
-          if (!alive) continue;
-          const isCache = item.cr.kind === 'cache';
-          const hits = Math.max(item.cr.hits || 0, crateHitsOf(v.n, item.cr.x));
-          if (item.crackGrp) item.crackGrp.visible = hits > 0 || item.wobbleT > 0;
-          if (item.wobbleT > 0) {
-            item.wobbleT = Math.max(0, item.wobbleT - dt);
-            item.grp.rotation.z = Math.sin(item.wobbleT * 54) * 0.22 * (item.wobbleT / 0.30);
-          } else if (hits > 0) {
-            item.grp.rotation.z = Math.sin(t * 8 + item.cr.x) * 0.035;
-          } else {
-            item.grp.rotation.z = 0;
-          }
-          if (item.crystal) {
-            item.crystal.rotation.y = t * 2.6 + item.cr.x;
-            item.crystal.position.y = 0.96 + Math.sin(t * 3.4 + item.cr.x) * 0.065;
-          }
-          if (item.halo) {
-            const base = isCache ? 1.95 : 1.4;
-            const pulse = base * (0.9 + (isCache ? 0.16 : 0.10) * Math.sin(t * (isCache ? 4.2 : 2.8) + item.cr.x));
-            item.halo.scale.set(pulse, pulse, 1);
-          }
-        }
-      }
       if (v.extras.sparkles) {
         for (const sp of v.extras.sparkles.values()) {
           if (!sp.visible) continue;
@@ -2274,6 +2409,45 @@ export function createView(scene, world, sim, opts = {}) {
     climberGlowMesh.count = glowCount;
     climberGlowMesh.visible = glowCount > 0;
     if (glowCount > 0) climberGlowMesh.instanceMatrix.needsUpdate = true;
+    shardCoreMesh.count = shardTrailMesh.count = shardCount;
+    shardCoreMesh.visible = shardTrailMesh.visible = shardCount > 0;
+    if (shardCount > 0) {
+      shardCoreMesh.instanceMatrix.needsUpdate = true;
+      shardTrailMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Shared 3D Zone-Wide Alpine Wind Ribbon Pool (calm -> warn -> gust across all visible K2 lanes)
+    const zwWarn = zw?.phase === 'warn';
+    const zwGust = zw?.phase === 'gust';
+    if (zw) lastZoneWindDir = zw.dir || 1;
+    const zwTargetOp = zwGust ? 0.85 : zwWarn ? (0.18 + 0.37 * (zw.warnFrac ?? 0.5)) : 0;
+    zoneWindMat.opacity += (zwTargetOp - zoneWindMat.opacity) * Math.min(1, dt * (zwGust ? 14 : 9));
+    zoneWindMesh.visible = zoneWindMat.opacity > 0.01;
+    if (zoneWindMesh.visible) {
+      zoneWindMat.color.set(zwGust ? '#FFFFFF' : '#DFF5FF');
+      const wDir = zw ? zw.dir : lastZoneWindDir;
+      const wSpd = zwGust ? 34 : zwWarn ? (14 + 10 * (zw.warnFrac ?? 0.5)) : 8;
+      const lenMul = zwGust ? 1.85 : zwWarn ? (1.0 + 0.52 * (zw.warnFrac ?? 0.5)) : 0.9;
+      const thickMul = zwGust ? 1.55 : zwWarn ? (1.0 + 0.25 * (zw.warnFrac ?? 0.5)) : 0.9;
+      const zStart = -(laneF - BEHIND);
+      const zSpan = AHEAD + BEHIND + 2;
+      const za = zoneWindMesh.instanceMatrix.array;
+      for (let i = 0; i < ZONE_WIND_N; i++) {
+        const rb = zoneWindRibbons[i];
+        rb.x += wDir * dt * wSpd * rb.spd;
+        if (rb.x > 11) rb.x -= 22;
+        else if (rb.x < -11) rb.x += 22;
+        const o = i * 16;
+        za[o] = rb.len * lenMul; za[o + 1] = 0;        za[o + 2] = 0;        za[o + 3] = 0;
+        za[o + 4] = 0;           za[o + 5] = thickMul; za[o + 6] = 0;        za[o + 7] = 0;
+        za[o + 8] = 0;           za[o + 9] = 0;        za[o + 10] = thickMul; za[o + 11] = 0;
+        za[o + 12] = s.x * 0.4 + rb.x;
+        za[o + 13] = rb.y;
+        za[o + 14] = zStart - rb.u * zSpan;
+        za[o + 15] = 1;
+      }
+      zoneWindMesh.instanceMatrix.needsUpdate = true;
+    }
 
     // player transform
     const pr = player.root;
@@ -2282,19 +2456,17 @@ export function createView(scene, world, sim, opts = {}) {
     if (!birdAnim) pr.position.y = 0;
     let y = 0, sy = 1;
     if (s.hop >= 0 && !s.sliding) { y = Math.sin(k * Math.PI) * 0.42; sy = 1 + Math.sin(k * Math.PI) * 0.14; }
-    // Elevated athletic Pick-Vault & Platform Hook leap arc + bright cyan/white ice-axe glint trail
+    // Elevated athletic Gap Leap arc + icy cyan/white spark trail
     if (vaultFxT > 0) vaultFxT = Math.max(0, vaultFxT - dt);
-    if (hookFxT > 0) hookFxT = Math.max(0, hookFxT - dt);
-    if (s.vaulting || vaultFxT > 0) {
-      const vp = s.vaulting ? (s.hop >= 0 ? k : 0.5) : (1 - vaultFxT / 0.34);
-      y += Math.sin(Math.min(1, Math.max(0, vp)) * Math.PI) * 0.52;
-      sy *= 1 + Math.sin(Math.min(1, Math.max(0, vp)) * Math.PI) * 0.12;
-      if (!reduced && Math.random() < 0.55) burst(s.x, 0.5 + y, -laneF, Math.random() < 0.5 ? '#C8F4FF' : '#FFFFFF', 1, 0.9, 1.1, 0.28, 0.62);
+    if (s.leaping || s.vaulting || vaultFxT > 0) {
+      const vp = (s.leaping || s.vaulting) ? (s.hop >= 0 ? k : 0.5) : (1 - vaultFxT / 0.28);
+      const arc = Math.sin(Math.min(1, Math.max(0, vp)) * Math.PI);
+      y += arc * 0.56;
+      sy *= 1 + arc * 0.14;
+      if (!reduced && Math.random() < 0.65) burst(s.x, 0.45 + y, -laneF, Math.random() < 0.55 ? '#9CEEFF' : '#FFFFFF', 1, 0.9, 1.1, 0.26, 0.62);
     }
-    if (s.hooking || hookFxT > 0) {
-      const hp = s.hooking ? (s.hop >= 0 ? k : 0.5) : (1 - hookFxT / 0.32);
-      y += Math.sin(Math.min(1, Math.max(0, hp)) * Math.PI) * 0.34;
-      if (!reduced && Math.random() < 0.55) burst(s.x, 0.45 + y, -laneF, Math.random() < 0.5 ? '#9EE8FF' : '#FFFFFF', 1, 1.0, 0.9, 0.26, 0.6);
+    if (s.shoving && !reduced && Math.random() < 0.7) {
+      burst(s.x, 0.08, -laneF, '#EAF6FF', 1, 1.3, 0.9, 0.26, 0.72);
     }
     if (s.sliding) { slideLean = 1; if (!reduced && Math.random() < 0.35) burst(s.x, 0.04, -laneF, '#F4FBFF', 1, 0.6, 0.6, 0.25, 0.6); }
     if (ropeT > 0) { ropeT = Math.max(0, ropeT - dt); y += Math.sin((ropeT / 0.6) * Math.PI) * 0.62; }
@@ -2378,8 +2550,19 @@ export function createView(scene, world, sim, opts = {}) {
         }
       }
     }
-    if (s.anchor > 0) { sy *= 0.88; anchorRingMat.opacity = 0.72 + 0.2 * Math.sin(t * 16); anchorRing.scale.setScalar(1 + 0.08 * Math.sin(t * 14)); }
+    if (s.anchor > 0) { sy *= 0.84; anchorRingMat.opacity = 0.72 + 0.2 * Math.sin(t * 16); anchorRing.scale.setScalar(1 + 0.08 * Math.sin(t * 14)); }
     else { anchorRingMat.opacity += (0 - anchorRingMat.opacity) * Math.min(1, dt * 14); }
+    const apLeap = world.mountain === 'k2' && s.alive && !s.summited && s.actionPrompt?.kind === 'leap' ? s.actionPrompt : null;
+    if (apLeap && apLeap.targetLane != null && apLeap.targetX != null) {
+      leapTargetRing.visible = true;
+      leapTargetRing.position.set(apLeap.targetX, 0.045, -apLeap.targetLane);
+      const tgtOp = apLeap.ready ? (0.62 + 0.22 * Math.sin(t * 7)) : 0.22;
+      leapTargetMat.opacity += (tgtOp - leapTargetMat.opacity) * Math.min(1, dt * 14);
+      leapTargetRing.scale.setScalar(1 + 0.08 * Math.sin(t * 6));
+    } else {
+      leapTargetMat.opacity += (0 - leapTargetMat.opacity) * Math.min(1, dt * 16);
+      if (leapTargetMat.opacity < 0.02) leapTargetRing.visible = false;
+    }
     if (bumpT > 0) { bumpT -= dt; const d = Math.sin((bumpT / 0.12) * Math.PI) * 0.12; const dir = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[bumpDir] || [0, 0]; pr.position.x += dir[0] * d; pr.position.z += dir[1] * d; }
     const target = FACING[s.facing] ?? Math.PI;
     let diff = target - facingAngle; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -2387,6 +2570,18 @@ export function createView(scene, world, sim, opts = {}) {
     let spin = 0; if (danceT > 0) { danceT = Math.max(0, danceT - dt); spin = (1 - danceT / 1.1) * Math.PI * 4; }
     slideLean = Math.max(0, slideLean - dt * (s.sliding ? 0 : 5));
     pr.rotation.set(-slideLean * 0.22, facingAngle + spin, 0);
+    // Lean into the wind when bracing, or tilt downwind when shoved / buffeted by a K2 gust
+    let targetWindTilt = 0;
+    if (s.shoving) targetWindTilt = (s.windShove?.dir || zw?.dir || 1) * 0.28;
+    else if (s.anchor > 0 && zw && (zwWarn || zwGust)) targetWindTilt = -zw.dir * (zwGust ? 0.22 : 0.14);
+    else if (zwGust && !s.windSheltered) targetWindTilt = zw.dir * 0.12;
+    windTilt += (targetWindTilt - windTilt) * Math.min(1, dt * 16);
+    if (!deathAnim) {
+      player.body.rotation.z = -windTilt * Math.cos(facingAngle);
+      player.body.rotation.x = windTilt * Math.sin(facingAngle);
+    } else {
+      player.body.rotation.set(0, 0, 0);
+    }
     headlampPivot.position.set(s.x, 0, -laneF);
     headlampPivot.rotation.y = facingAngle;
     player.body.position.y = y;
@@ -2399,7 +2594,7 @@ export function createView(scene, world, sim, opts = {}) {
       if (d.cause === 'oxygen') { pr.rotation.z = Math.min(1.4, tt * 2.2); player.body.position.y = 0; }
       else if (d.cause === 'avalanche') { player.body.scale.set(1.1, Math.max(0.05, 1 - tt * 3), 1.1); }
       else if (d.cause.startsWith('hit') || d.cause === 'serac' || d.cause === 'queue') { player.body.scale.set(1.25, Math.max(0.12, 1 - tt * 8), 1.25); pr.rotation.z = 0; }
-      else if (d.cause === 'crevasse' || d.cause === 'stream' || d.cause === 'crumble') { player.body.position.y = -tt * tt * 9; pr.rotation.z = tt * 2; }
+      else if (d.cause === 'crevasse' || d.cause === 'stream' || d.cause === 'crumble' || d.cause === 'chasm' || d.cause === 'hole' || d.cause === 'chasm_shard' || d.cause === 'wind_hole') { player.body.position.y = -tt * tt * 9; pr.rotation.z = tt * 2; }
       else if (d.cause === 'swept' || d.cause === 'wind') { player.body.position.y = -tt * tt * 6; pr.position.x += Math.sign(s.x) * tt * 2; }
     }
     if (birdAnim) {
@@ -2495,20 +2690,22 @@ export function createView(scene, world, sim, opts = {}) {
       holdMat.opacity = 0; for (let i = 0; i < holdRows.length; i++) holdRows[i].visible = false;
     }
 
-    // snow & birds (calm ambient snow by default; full 520 flakes only during real storms or avalanches)
+    // snow & birds (calm ambient snow by default; full 520 flakes only during real storms, gusts, or avalanches)
     const snowy = lnow.biome !== 'base_camp';
     const calmNow = opts.getCalmView ? !!opts.getCalmView() : true;
-    const stormy = weatherK > 0.08 || (s.chase && s.chase.phase === 'run');
-    const activeSnow = stormy ? SNOW_N : (calmNow ? 150 : 320);
-    const snowTarget = Math.min(1, (snowy ? (lnow.sky === 'night' ? (calmNow ? 0.55 : 0.85) : (calmNow ? 0.38 : 0.62)) : 0.18) + weatherK * 0.55);
+    const stormy = weatherK > 0.08 || (s.chase && s.chase.phase === 'run') || zwGust;
+    const activeSnow = stormy ? SNOW_N : zwWarn ? Math.max(300, calmNow ? 150 : 320) : (calmNow ? 150 : 320);
+    const zwSnowOp = zwGust ? 0.28 : zwWarn ? 0.14 * (zw.warnFrac ?? 0.5) : 0;
+    const zwSnowVx = zwGust ? zw.dir * 16 : zwWarn ? zw.dir * (3 + 5 * (zw.warnFrac ?? 0.5)) : 0;
+    const snowTarget = Math.min(1, (snowy ? (lnow.sky === 'night' ? (calmNow ? 0.55 : 0.85) : (calmNow ? 0.38 : 0.62)) : 0.18) + weatherK * 0.55 + zwSnowOp);
     snow.material.opacity += (snowTarget - snow.material.opacity) * 0.08;
-    snow.material.size = (calmNow && !stormy ? 0.055 : 0.07) + weatherK * 0.095;
+    snow.material.size = (calmNow && !stormy ? 0.055 : 0.07) + weatherK * 0.095 + (zwGust ? 0.03 : 0);
     const sp = snowGeo.attributes.position.array;
     snowGeo.setDrawRange(0, activeSnow);
     for (let i = 0; i < activeSnow; i++) {
       if (sp[i * 3 + 1] < -5) { sp[i * 3 + 1] = Math.random() * 6; sp[i * 3] = s.x + (Math.random() - 0.5) * 18; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
       sp[i * 3 + 1] -= dt * (0.45 + (i % 5) * 0.1 + weatherK * 1.3);
-      sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * (0.18 + weatherK * 0.5) + (lnow.type === 'wind' ? 2.2 : 0.12) + weatherK * 8.0);
+      sp[i * 3] += dt * (Math.sin(t * 0.7 + i) * (0.18 + weatherK * 0.5) + (lnow.type === 'wind' ? 2.2 : 0.12) + weatherK * 8.0 + zwSnowVx);
       if (sp[i * 3] > s.x + 9) sp[i * 3] -= 18;
       else if (sp[i * 3] < s.x - 9) sp[i * 3] += 18;
       if (sp[i * 3 + 1] < 0) { sp[i * 3 + 1] = 5 + Math.random(); sp[i * 3] = s.x + (Math.random() - 0.5) * 18; sp[i * 3 + 2] = -laneF + (Math.random() - 0.6) * 16; }
@@ -2596,6 +2793,9 @@ export function createView(scene, world, sim, opts = {}) {
     // camera shake offset (returned to caller)
     // reused result object (read immediately by main.js each frame): zero per-frame allocations
     if (shakeAmt > 0.001) { _shake.x = (Math.random() - 0.5) * shakeAmt; _shake.z = (Math.random() - 0.5) * shakeAmt; } else { _shake.x = 0; _shake.z = 0; }
+    if (!reduced && zwGust) {
+      _shake.x += zw.dir * 0.045 * (0.68 + 0.32 * Math.sin(t * 17));
+    }
     shakeAmt *= Math.pow(0.002, dt);
     _upd.laneF = laneF; _upd.x = s.x;
     return _upd;
@@ -2654,15 +2854,17 @@ export function createView(scene, world, sim, opts = {}) {
 
   function reset() {
     for (const v of laneViews.values()) disposeLane(v);
-    deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI; slideLean = 0; ropeT = 0;
+    deathAnim = null; birdAnim = null; birdHolder.visible = false; landSquash = 0; facingAngle = Math.PI; slideLean = 0; ropeT = 0; windTilt = 0;
     aval.visible = false; weatherK = 0; weatherPhase = null;
     rescueAnim = null; rescueGrp.visible = false; rescueRope.visible = false;
     flareAnim = null; flareGrp.visible = false; guideGrp.visible = false; summitFlagsGrp.visible = false; cloudMesh.visible = false;
     for (const p of papers) p.m.visible = false; panoOn = false; panoK = 0;
     for (const pool of moverPools.values()) { pool.count = 0; pool.mesh.count = 0; pool.mesh.visible = false; }
     climberGlowMesh.count = 0; climberGlowMesh.visible = false;
+    shardCoreMesh.count = shardTrailMesh.count = 0; shardCoreMesh.visible = shardTrailMesh.visible = false;
+    zoneWindMat.opacity = 0; zoneWindMesh.visible = false;
     saveBounce = 0; teaAuraMat.opacity = 0;
-    flowRingMat.opacity = 0; vaultFxT = 0; hookFxT = 0; flowSparkT = 0;
+    flowRingMat.opacity = 0; vaultFxT = 0; flowSparkT = 0;
     pitonAnim = null; pitonTether.visible = false; pitonTetherMat.opacity = 0;
     restoreK2SunriseLights();
     skyKey = null;

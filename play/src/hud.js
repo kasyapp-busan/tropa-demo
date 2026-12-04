@@ -7,13 +7,16 @@ import { CARD_BY_ID, STARTER_KIT_BY_ID } from './campcards.js';
 import { PROFILES } from './sync.js';
 
 // [E / Shift] contextual Ice-Axe chip: one short verb + one crisp icon per resolved action kind.
+// K2 has exactly two verbs: tap to leap a hole or chasm, hold to brace against a gust or brake an ice slide.
 const AXE_SVG = '<path d="M5.5 18.5 15 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M10.6 4.2c3.3-1.7 7.3-1.5 9.6.4-2.6-.1-4.9.6-6.4 1.9z" fill="currentColor"/>';
+const LEAP_SVG = '<path d="M2.5 20.5h5.2M16.3 20.5h5.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M9.6 21.6h4.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity=".4"/><path d="M5 17.4C7.2 7.4 16.8 7.4 19 17.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2.4 2.5"/><path d="m15.8 14.9 3.2 2.9 1.3-4.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
 export const ACTION_CHIPS = Object.freeze({
-  crate: { label: 'Разбить', active: 'Разбить', svg: '<rect x="4.5" y="7" width="15" height="12" rx="1.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 11.5h15M12 7v12" stroke="currentColor" stroke-width="1.6"/><path d="M8 3.5 10 6M16 3.5 14 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' },
-  stabilize: { label: 'Удержаться', active: 'Держишься', svg: AXE_SVG },
-  vault: { label: 'Перепрыгнуть', active: 'Прыжок', svg: '<path d="M3.5 18.5c2.5-9 14.5-9 17 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2.6 2.6"/><path d="m17.2 15.6 3.3 2.9 1.3-4.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' },
-  hook: { label: 'Зацепиться', active: 'Держишься', svg: '<path d="M12 3v9.5a4.5 4.5 0 1 1-9 0" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M9.5 3h5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M14 17h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 2.4"/>' },
+  leap: { label: 'Перепрыгнуть', active: 'Прыжок', svg: LEAP_SVG },
+  brace: { label: 'Удержаться', active: 'Держишься', svg: AXE_SVG },
 });
+// Pre-redesign kind names still resolve while callers migrate (never shown as their own chip or card).
+const KIND_ALIAS = { vault: 'leap', hook: 'leap', stabilize: 'brace' };
+const chipKind = (k) => (ACTION_CHIPS[k] ? k : KIND_ALIAS[k] || null);
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
@@ -21,58 +24,55 @@ const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 // Diagrams share one 200×116 stage: snow ground, a small climber, one move. Outer <g> = position (attribute),
 // inner <g class> = CSS motion, so reduced-motion only has to switch the animations off.
 const TD_CLIMBER = '<circle cx="0" cy="-25" r="5.2" fill="#F2C9A0"/><path d="M-6.2-30.5h12.4" stroke="#E9A63B" stroke-width="3.2" stroke-linecap="round"/><path d="M-7-19h14l2 13h-18z" fill="#C84664"/><path d="M-4.4-6v8.5M4.4-6v8.5" stroke="#1E2C4A" stroke-width="3.4" stroke-linecap="round"/>';
-const TD_AXE = '<path d="M0 0 25-11" stroke="#7A5638" stroke-width="3" stroke-linecap="round"/><path d="M21.5-19.5c4.8 1.6 7.4 5.6 7.4 10.4-1.6-2.6-3.9-4-6.6-4.3z" fill="#DDE5EF" stroke="#5E6E8C" stroke-width="1.2" stroke-linejoin="round"/>';
 const TD_GROUND = '<path d="M0 96h200v20H0z" fill="var(--tf-snow)"/><path d="M0 96h200" stroke="var(--tf-line)" stroke-width="1.5"/>';
 const TUT_KINDS = {
-  crate: {
-    title: 'Ледяной завал', line: 'Обычный шаг не пробьёт. Разбей ящик ледорубом.', cta: 'Разбить',
+  leap: {
+    title: 'Открытая трещина', line: 'Обычный шаг не пройдёт. Выбери просвет между льдинами и перепрыгни.', cta: 'Перепрыгнуть',
+    svg: `<defs>
+        <linearGradient id="td-void" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1F4170"/><stop offset=".5" stop-color="#0C1A34"/><stop offset="1" stop-color="#03060E"/></linearGradient>
+        <radialGradient id="td-glow"><stop offset="0" stop-color="#C8F7FF" stop-opacity=".95"/><stop offset="1" stop-color="#C8F7FF" stop-opacity="0"/></radialGradient>
+      </defs>
+      <path d="M64 84h72l-9 32H73z" fill="url(#td-void)"/>
+      <path d="M73 94l5 7-3 8M127 92l-5 9 4 9" stroke="#5E86B5" stroke-width="1.1" fill="none" opacity=".55" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M0 86h64v30H0zM136 86h64v30h-64z" fill="var(--tf-snow)"/>
+      <path d="M0 84h62c5 0 9 .6 10 2.6.9 2-1.6 3.8-5 3.6-2.6-.2-4.2-1.6-6.2-3H0z" fill="var(--tf-snow)"/>
+      <path d="M200 84h-62c-5 0-9 .6-10 2.6-.9 2 1.6 3.8 5 3.6 2.6-.2 4.2-1.6 6.2-3H200z" fill="var(--tf-snow)"/>
+      <path d="M0 84h62c5 0 9 .6 10 2.6.9 2-1.6 3.8-5 3.6M200 84h-62c-5 0-9 .6-10 2.6-.9 2 1.6 3.8 5 3.6" stroke="var(--tf-line)" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+      <path d="M64 90.4l1.6 5.4 1.4-5.2zM70 90.2l1 3.6 1.2-3.8zM130 90.2l1 4 1.2-4.1zM135 90.6l1.2 3.4 1-3.6z" fill="#CFE9F5"/>
+      <g transform="translate(100 58)"><g class="td-shard">
+        <ellipse rx="22" ry="10" fill="url(#td-glow)"/>
+        <path d="M-20 0h-18M-18-4h-11M-18 4h-11" stroke="#BFF6FF" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>
+        <path d="M-11 0-2-6 13-1 3 5z" fill="#E4FAFD" stroke="#1F9AA6" stroke-width="1.3" stroke-linejoin="round"/>
+        <path d="M-4-2 8-1" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round"/>
+      </g></g>
+      <path class="td-arc" d="M50 70Q100-4 152 70" stroke="#1F9AA6" stroke-width="2.2" fill="none" stroke-dasharray="3 5" stroke-linecap="round" opacity=".85"/>
+      <path d="m144 63 8 7 1.4-10" stroke="#1F9AA6" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <g transform="translate(154 84)"><g class="td-land"><ellipse rx="15" ry="4" fill="none" stroke="#1F9AA6" stroke-width="1.8"/><path d="M-13-2q-4-6-9-4M13-2q4-6 9-4" stroke="var(--tf-line)" stroke-width="2" fill="none" stroke-linecap="round"/></g></g>
+      <g transform="translate(46 84)"><g class="td-tx"><g class="td-ty">${TD_CLIMBER}</g></g></g>`,
+  },
+  brace: {
+    title: 'Шквальный ветер', line: 'Порыв сносит в сторону к провалам. Зажми ледоруб или встань за скалой.', cta: 'Удержаться',
     svg: `${TD_GROUND}
-      <g transform="translate(112 52)"><g class="td-shake">
-        <path d="M0 10 10 0h36L36 10z" fill="#E6F5FD"/><path d="M36 10 46 0v34l-10 10z" fill="#8FC3E2"/>
-        <rect x="0" y="10" width="36" height="34" rx="2" fill="#BFE3F5" stroke="#4A9CD6" stroke-width="1.6"/>
-        <path d="M0 22h36M18 10v34" stroke="#4A9CD6" stroke-width="1.1" opacity=".55"/>
-        <path class="td-crack" d="M3 18l7 5-3 6 8 4-2 7M9 23l6-3" stroke="#1E5F8C" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-      </g></g>
-      <g transform="translate(110 70)"><g class="td-shards">
-        <path d="M0 0l-7-3 2 6z" fill="#BFE3F5" stroke="#4A9CD6" stroke-width=".8"/><path d="M2-6l-4-8 7 3z" fill="#E6F5FD" stroke="#4A9CD6" stroke-width=".8"/><path d="M1 7l-6 6 8-1z" fill="#8FC3E2" stroke="#4A9CD6" stroke-width=".8"/>
-      </g></g>
-      <g transform="translate(110 64)"><path class="td-hit" d="M0-11v6M0 5v6M-11 0h6M5 0h6M-8-8l4 4M4 4l4 4M8-8 4-4M-4 4l-4 4" stroke="#F2C872" stroke-width="2.2" stroke-linecap="round"/></g>
-      <g transform="translate(78 96)">${TD_CLIMBER}</g>
-      <g transform="translate(84 78)"><g class="td-swing">${TD_AXE}</g></g>`,
-  },
-  hook: {
-    title: 'Широкая трещина', line: 'Обычный прыжок не дотянет. Зацепись, когда льдина рядом.', cta: 'Зацепиться',
-    svg: `<path d="M0 82h76l4 34H0z" fill="var(--tf-snow)"/><path d="M128 82h72v34h-76z" fill="var(--tf-snow)"/>
-      <path d="M76 82h52l-4 34H80z" fill="var(--tf-deep)"/><path d="M84 92l6 6-4 8M118 90l-5 9 4 8" stroke="var(--tf-line)" stroke-width="1.2" fill="none" opacity=".6"/>
-      <path d="M0 82h76M128 82h72" stroke="var(--tf-line)" stroke-width="1.5"/>
-      <path d="M148 82V46l5-6 8 3 2 39z" fill="#9FD7E0" stroke="#1F9AA6" stroke-width="1.6" stroke-linejoin="round"/><path d="M152 50l4 12-2 10" stroke="#E6F7FA" stroke-width="2" fill="none" stroke-linecap="round"/>
-      <path d="M58 70Q78 50 96 104" stroke="#C84664" stroke-width="1.8" fill="none" stroke-dasharray="2 4" stroke-linecap="round" opacity=".7"/>
-      <path d="M92 100l8 8M100 100l-8 8" stroke="#C84664" stroke-width="2.2" stroke-linecap="round" opacity=".8"/>
-      <path class="td-rope" d="M60 64Q102 16 150 50" stroke="#1F9AA6" stroke-width="2.4" fill="none" stroke-linecap="round" pathLength="100"/>
-      <g transform="translate(150 50)"><g class="td-pop"><circle r="7" fill="none" stroke="#1F9AA6" stroke-width="2"/><path d="M0-4v4.5a2.6 2.6 0 1 1-5.2 0" stroke="#1F9AA6" stroke-width="2" fill="none" stroke-linecap="round"/></g></g>
-      <g transform="translate(52 82)"><g class="td-tx"><g class="td-ty">${TD_CLIMBER}</g></g></g>`,
-  },
-  stabilize: {
-    title: 'Ураганный порыв', line: 'На открытом гребне сдует. Зажми ледоруб на время порыва.', cta: 'Удержаться',
-    svg: `<path d="M0 108 64 72l40-6 40 6 56 32v12H0z" fill="var(--tf-snow)"/><path d="M0 108 64 72l40-6 40 6 56 32" stroke="var(--tf-line)" stroke-width="1.5" fill="none"/>
+      <path d="M156 96h30l-4 20h-22z" fill="var(--tf-deep)"/><path d="M153 96h4M185 96h4" stroke="var(--tf-line)" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M10 96c-1-14 7-26 19-28 12-1 22 8 24 20l1 8z" fill="#8C96A8" stroke="var(--tf-rock-line)" stroke-width="1.3" stroke-linejoin="round"/>
+      <path d="M16 78c4-5 11-8 18-7" stroke="#F4F8FC" stroke-width="2.8" fill="none" stroke-linecap="round"/>
+      <path d="M26 84l6 4M40 80l-3 6" stroke="var(--tf-rock-line)" stroke-width="1" opacity=".5" stroke-linecap="round"/>
       <g class="td-wind" stroke="var(--tf-wind)" stroke-width="2.6" stroke-linecap="round" fill="none">
-        <path class="w1" d="M200 30h-46a6 6 0 1 0-6-6"/><path class="w2" d="M200 48h-64"/><path class="w3" d="M200 58h-40a5 5 0 1 1-5 5"/>
+        <path class="w1" d="M0 34h46a6 6 0 1 1 6-6"/><path class="w2" d="M0 50h64"/><path class="w3" d="M0 60h40a5 5 0 1 0 5 5"/>
       </g>
-      <g transform="translate(104 66)"><g class="td-lean">${TD_CLIMBER}</g></g>
-      <path d="M110 52 118 70" stroke="#7A5638" stroke-width="3" stroke-linecap="round"/><path d="M114 48c4 0 7 2 8 5l-8-1z" fill="#DDE5EF" stroke="#5E6E8C" stroke-width="1.1" stroke-linejoin="round"/>
-      <g transform="translate(118 70)"><circle class="td-hold" r="6" fill="none" stroke="#E9A63B" stroke-width="2.2"/></g>
-      <rect x="60" y="100" width="80" height="6" rx="3" fill="var(--tf-line)" opacity=".5"/><rect class="td-gauge" x="60" y="100" width="80" height="6" rx="3" fill="#E9A63B"/>`,
-  },
-  vault: {
-    title: 'Каменная стена', line: 'Стену не обойти — перепрыгни её с ледорубом через 2 ряда.', cta: 'Перепрыгнуть',
-    svg: `${TD_GROUND}
-      <g stroke="var(--tf-rock-line)" stroke-width="1.2"><rect x="90" y="78" width="28" height="18" rx="2" fill="#8C96A8"/><rect x="92" y="62" width="14" height="16" rx="2" fill="#A3ACBC"/><rect x="106" y="62" width="11" height="16" rx="2" fill="#7D8799"/><rect x="94" y="48" width="20" height="14" rx="2" fill="#959FB1"/></g>
-      <path d="M94 49l6-3 9 1 5 3" stroke="#F4F8FC" stroke-width="2.4" fill="none" stroke-linecap="round"/>
-      <path d="M58 100v5M104 100v5M150 100v5" stroke="var(--tf-line)" stroke-width="2" stroke-linecap="round"/>
-      <text x="104" y="114" text-anchor="middle" class="td-num">1</text><text x="150" y="114" text-anchor="middle" class="td-num">2</text>
-      <path class="td-arc" d="M60 74Q104 0 150 74" stroke="#C84664" stroke-width="2.2" fill="none" stroke-dasharray="3 5" stroke-linecap="round"/>
-      <path d="m143 66 7 8 2-10" stroke="#C84664" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-      <g transform="translate(58 96)"><g class="td-tx"><g class="td-ty">${TD_CLIMBER}</g></g></g>`,
+      <g class="td-chev" transform="translate(82 12)" stroke="var(--tf-deep)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M2 0 8 6l-6 6"/><path d="M12 0l6 6-6 6"/><path d="M22 0l6 6-6 6"/>
+      </g>
+      <g transform="translate(96 96)"><g class="td-lean">${TD_CLIMBER}</g></g>
+      <path d="M101 72 113 95" stroke="#7A5638" stroke-width="3" stroke-linecap="round"/>
+      <path d="M106 96.6c1.6-3 5-4.6 9-4.4l3.6 1.4-3.2 1.3c-2.8-.4-5.6.3-7.6 2z" fill="#DDE5EF" stroke="#5E6E8C" stroke-width="1.1" stroke-linejoin="round"/>
+      <g transform="translate(114 95)">
+        <circle class="td-hold" r="7" fill="none" stroke="#E9A63B" stroke-width="2.2"/>
+        <g class="td-spark" stroke="#F4BE5E" stroke-width="1.8" stroke-linecap="round"><path d="M0-9v-4M7-7l3-3M9 0h4M-7-7l-3-3M-9 0h-4"/></g>
+      </g>
+      <rect x="56" y="104" width="88" height="6" rx="3" fill="var(--tf-line)" opacity=".55"/>
+      <rect class="td-gauge" x="56" y="104" width="88" height="6" rx="3" fill="#E9A63B"/>
+      <rect x="115" y="102.6" width="20" height="8.8" rx="3.4" fill="none" stroke="#B07A12" stroke-width="1.4"/>`,
   },
 };
 const TUT_KEYS = '<span class="tut-keys"><kbd>E</kbd><i>/</i><kbd>Shift</kbd></span>';
@@ -91,6 +91,13 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       <div class="o2" id="hud-o2"><b>O₂</b><i><u id="hud-o2bar"></u></i></div>
       <div class="wx" id="hud-wx"><span id="hud-wxtxt"></span><em id="hud-wxnext"></em><i><u id="hud-wxbar"></u></i></div>
       <div class="anchor-hud" id="hud-anchor" aria-hidden="true"><svg class="a-ic" viewBox="0 0 24 24">${AXE_SVG}</svg><i><u id="hud-abar"></u></i><span class="acharge" id="hud-acharge">★</span></div>
+      <div class="flow-hud" id="hud-flow" aria-hidden="true"><span class="fl-spark">✨</span>Поток<i>·</i><b>×2</b></div>
+    </div>
+    <div class="wind-edge" id="hud-wind-edge" aria-hidden="true"></div>
+    <div class="wind-pill" id="hud-wind" role="status" aria-live="polite">
+      <span class="wp-chev" aria-hidden="true"><svg viewBox="0 0 34 14"><path d="M8 1 2.5 7 8 13"/><path d="M18 1l-5.5 6 5.5 6"/><path d="M28 1l-5.5 6 5.5 6"/></svg></span>
+      <span class="wp-lb" id="hud-wind-lb"></span>
+      <i class="wp-bar"><u id="hud-wind-bar"></u></i>
     </div>
     <div class="hud-right">
       <div class="tokens"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i><span id="hud-tokens">0</span></div>
@@ -147,14 +154,15 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
   let apKey = '', apPos = '', apCd = -1, apOn = false;
   // World-projected [E / Shift] chip (own slot, never shares #hud-toast). px/py are viewport pixels.
   function setActionPrompt(p) {
-    const on = !!p && !!ACTION_CHIPS[p.kind];
+    const kind = p ? chipKind(p.kind) : null;
+    const on = !!kind;
     if (on !== apOn) { apOn = on; apEl.classList.toggle('on', on); }
     if (!on) return;
-    const chip = ACTION_CHIPS[p.kind];
-    const key = `${p.kind}|${p.state}`;
+    const chip = ACTION_CHIPS[kind];
+    const key = `${kind}|${p.state}`;
     if (key !== apKey) {
       apKey = key;
-      apEl.dataset.kind = p.kind;
+      apEl.dataset.kind = kind;
       apEl.dataset.state = p.state;
       $('hud-ap-ic').innerHTML = chip.svg;
       $('hud-ap-lb').textContent = p.state === 'active' ? chip.active : chip.label;
@@ -308,14 +316,15 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
   }
   window.addEventListener('resize', () => { if (tut) layoutTut(); });
   function showTutorial(o = {}) {
-    const def = TUT_KINDS[o.kind];
+    const kind = TUT_KINDS[o.kind] ? o.kind : KIND_ALIAS[o.kind];
+    const def = TUT_KINDS[kind];
     if (!def) return;
     clearTimeout(tutHideT); tutHideT = 0;
-    tut = { ...o };
-    const total = Math.max(1, Math.round(o.totalSteps || 4));
+    tut = { ...o, kind };
+    const total = Math.max(1, Math.round(o.totalSteps || 2));
     const step = Math.max(1, Math.min(total, Math.round(o.stepIndex || 1)));
     const dots = Array.from({ length: total }, (_, i) => `<i class="${i + 1 < step ? 'done' : i + 1 === step ? 'cur' : ''}"></i>`).join('');
-    tutEl.dataset.kind = o.kind;
+    tutEl.dataset.kind = kind;
     tutEl.innerHTML = `
       <svg class="tut-veil" aria-hidden="true" preserveAspectRatio="none">
         <defs>
@@ -355,6 +364,46 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     clearTimeout(tutHideT);
     tutHideT = setTimeout(() => { tutHideT = 0; if (!tut) { tutEl.innerHTML = ''; delete tutEl.dataset.kind; } }, 280);
   }
+  // ---------- K2 zone-wide wind telegraph: top-centre pill + windward edge veil ----------
+  // w = null | { phase: 'calm'|'warn'|'gust', dir: -1|1, k, warnFrac, left, dur }. dir > 0 shoves to the right,
+  // so the gale enters from the left edge. Pill: data-to = where it blows. Veil: data-dir = windward edge.
+  const windEl = $('hud-wind'), windEdgeEl = $('hud-wind-edge'), windLbEl = $('hud-wind-lb'), windBarEl = $('hud-wind-bar');
+  let windKey = '', windBar = -1, windTone = '', windEk = -1;
+  function setZoneWind(w, sheltered = false) {
+    const on = !!w && (w.phase === 'warn' || w.phase === 'gust');
+    const phase = on ? w.phase : '';
+    const to = on ? ((w.dir || 1) > 0 ? 'right' : 'left') : '';
+    const mode = on ? (sheltered ? 'shelter' : phase) : '';
+    const key = `${mode}|${to}`;
+    if (key !== windKey) {
+      windKey = key;
+      windEl.classList.toggle('on', on);
+      windEdgeEl.classList.toggle('on', on);
+      if (on) {
+        windEl.dataset.mode = mode; windEl.dataset.to = to;
+        windEdgeEl.dataset.dir = to === 'right' ? 'left' : 'right';
+        windEdgeEl.dataset.phase = phase;
+        windEdgeEl.dataset.sheltered = sheltered ? '1' : '0';
+        windLbEl.innerHTML = mode === 'shelter' ? '🪨 Укрытие за скалой'
+          : mode === 'warn' ? 'Шквал<i>·</i>Зажми <kbd>E</kbd><i>/</i><kbd>Shift</kbd>' : 'ШКВАЛ!';
+      }
+      windBar = -1; windTone = ''; windEk = -1;
+      windBarEl.style.background = '';
+    }
+    if (!on) return;
+    const frac = phase === 'warn'
+      ? Math.max(0, Math.min(1, w.warnFrac ?? 0))
+      : Math.max(0, Math.min(1, (w.left ?? 0) / Math.max(0.01, w.dur || 1)));
+    const b = Math.round(frac * 50);
+    if (b !== windBar) { windBar = b; windBarEl.style.transform = `scaleX(${b / 50})`; }
+    if (mode === 'warn') {
+      const tone = `hsl(${Math.round(38 - 30 * frac)} 84% 57%)`; // amber -> coral as the gale builds
+      if (tone !== windTone) { windTone = tone; windBarEl.style.background = tone; }
+    }
+    const ek = Math.round((phase === 'gust' ? 1 : 0.3 + 0.55 * frac) * 20);
+    if (ek !== windEk) { windEk = ek; windEdgeEl.style.setProperty('--wk', (ek / 20).toFixed(2)); }
+  }
+  const popTokens = (state) => { const t = $('hud-tokens'); t.textContent = state.tokens; t.parentElement.classList.remove('pop'); void t.offsetWidth; t.parentElement.classList.add('pop'); };
   return {
     toast,
     showGiftBanner,
@@ -364,6 +413,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     hideTutorial,
     chirpPulse,
     setActionPrompt,
+    setZoneWind,
     setPlayerPos(px, py) {
       const rpx = Math.round(px * 1000) / 1000;
       const rpy = Math.round(py * 1000) / 1000;
@@ -384,20 +434,27 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       $('hud-camp-gift')?.classList.remove('on');
       const tw = $('hud-twists'); if (tw) tw.innerHTML = '';
       setActionPrompt(null);
+      setZoneWind(null);
+      $('hud-flow').classList.remove('on');
     },
     setPaused(p) { $('hud-veil').classList.toggle('on', p); },
     onEvents(events, state, world) {
       const isK2 = world?.mountain === 'k2';
       for (const e of events) {
-        if ((e.type === 'pickup' && (e.kind === 'token_flag' || e.kind === 'litter')) || e.type === 'crate_smash' || e.type === 'avalanche_end' || e.type === 'litter_streak' || e.type === 'near_miss' || e.type === 'golden_yak') { const t = $('hud-tokens'); t.textContent = state.tokens; t.parentElement.classList.remove('pop'); void t.offsetWidth; t.parentElement.classList.add('pop'); }
+        if ((e.type === 'pickup' && (e.kind === 'token_flag' || e.kind === 'litter')) || e.type === 'avalanche_end' || e.type === 'litter_streak' || e.type === 'near_miss' || e.type === 'golden_yak'
+          || ((e.type === 'perfect_brace' || e.type === 'clean_leap') && e.bonus > 0)) popTokens(state);
+        // K2 skill beats: crisp floating pops by the climber (never the top-centre toast slot)
+        if (e.type === 'perfect_brace') nearPop('✦ Идеальный упор!' + (e.bonus ? ' +' + e.bonus : ''));
+        if (e.type === 'clean_leap' && e.bonus > 0) nearPop('⛏ Чистый прыжок +' + e.bonus);
+        if (e.type === 'ice_brake') nearPop(e.clutch ? '❄ Тормоз у края!' : '❄ Тормоз!');
+        if (e.type === 'shove_arrest') nearPop('⛏ Упор на ветру!');
+        if (e.type === 'alpine_flow_on') nearPop('✨ Поток · ×2!');
         if (e.type === 'near_miss') nearPop('✨ Близко! +1');
         if (e.type === 'golden_yak') toast('✨ Золотой як!', '+3 флажка и горячий чай', 2200);
         if (e.type === 'starlight') nearPop('✦ Звёздный свет · O₂ пауза');
         if (e.type === 'balcony') toast('🔥 Балкон · 8 400 м', 'кислород снова 100%', 2400);
         if (e.type === 'guide') toast('🏮 Шерпа с фонарём', 'иди за ним: ряды под фонарём замирают', 2600);
         if (e.type === 'summit_plant') toast('🏔 Флаги на вершине!', isK2 ? '8 611 м · рассвет над Каракорумом' : '8 848 м · открытка с вершины сохранена', 2800);
-        if (e.type === 'crate_smash') nearPop(e.kind === 'cache' ? '✦ Тайник! +3 флажка' : '🧊 Ящик разбит · ☕');
-        if (e.type === 'crate_bump') nearPop('⛏ Разбей: E / Shift');
         if (e.type === 'piton_save') toast('📌 Крюк удержал!', 'страховка вернула на надёжный выступ', 1700);
         if (e.type === 'thermos_brew') nearPop('☕ Чай заварен!');
         if (e.type === 'camp_pick' && e.card) toast(`${e.card.icon} ${e.card.name}`, e.jumped ? 'короткая тропа вывела выше в снежный заряд' : '', 1900);
@@ -413,10 +470,13 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'rope') toast('Шерпа вытащил!', 'верёвка потрачена', 1500);
         if (e.type === 'axe_save') toast('Ледоруб спас!', 'зацепилась за склон', 1600);
         if (e.type === 'crumble_warn' && !crumbleSeen) { crumbleSeen = true; toast('Хрупкий карниз!', 'не стой на треснувшем снегу — прыгай дальше', 2100); }
-        if (e.type === 'wind_shelter' && e.sail && !sailSeen) { sailSeen = true; toast('⛵ Парус ветра!', e.boosted ? 'порыв подтолкнул вверх по склону' : 'парка поймала ветер — ты на месте', 1500); }
+        if (e.type === 'wind_shelter' && isK2) {
+          if (e.sail) nearPop(e.boosted ? '🪁 Попутный шаг!' : '🪁 Парус удержал');
+          else if (e.rock) nearPop('🪨 Укрытие');
+        } else if (e.type === 'wind_shelter' && e.sail && !sailSeen) { sailSeen = true; toast('⛵ Парус ветра!', e.boosted ? 'порыв подтолкнул вверх по склону' : 'парка поймала ветер — ты на месте', 1500); }
         else if (e.type === 'wind_shelter' && !e.sail && !shelterSeen) { shelterSeen = true; toast(e.anchored ? 'Ледоруб удержал!' : 'Укрытие за скалой!', 'ветер прошёл мимо', 1600); }
         if (e.type === 'fork_choice') toast(`Выбран путь: ${e.branch.name}`, e.branch.flagBonus > 1 ? 'на этом участке флажки ×2' : 'новый участок маршрута', 2100);
-        if (e.type === 'slide' && !slidSeen) { slidSeen = true; toast('Гладкий лёд', isK2 ? 'жми E / Shift — ледоруб тормозит' : 'скользишь до упора · кошки держат', 2000); }
+        if (e.type === 'slide' && !slidSeen) { slidSeen = true; toast('Гладкий лёд', isK2 ? 'зажми E / Shift, и ледоруб затормозит' : 'скользишь до упора · кошки держат', 2000); }
         if (e.type === 'avalanche_warn') toast('Лавина!', 'беги вверх и не останавливайся', 2000);
         if (e.type === 'avalanche_end') toast('Ушла от лавины!', `+${e.bonus} флажков`, 1800);
         if (e.type === 'o2_low') toast('Кислород на исходе!', 'баллоны лежат на тропе', 1600);
@@ -539,6 +599,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       const aGate = isK2 && (state.axeSeen || state.lane > 25);
       const aBusy = state.anchor > 0 || state.anchorCd > 0 || !!state.axe || (tgOn && !!state.partnerNear);
       set('k2a', aGate && aBusy, (v) => $('hud-anchor').classList.toggle('on', v));
+      // Alpine Flow: a small golden pill only while the streak bonus is live
+      set('flow', isK2 && !!state.alpineFlow, (v) => $('hud-flow').classList.toggle('on', v));
       if (isK2) {
         const aState = state.anchor > 0 ? 'active' : state.anchorCd > 0 ? 'cool' : 'ready';
         const aMax = ANCHOR_MAX + (state.modifiers?.anchorDurationBonus || 0);

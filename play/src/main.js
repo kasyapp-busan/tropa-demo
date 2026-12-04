@@ -4,7 +4,7 @@ import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
 import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SOUTH_COL_LANE, SUMMIT_LANE, COLS, K2_CHAPTERS, isPlatformLane } from './world.js';
 import * as THREE from '../vendor/three.module.min.js';
-import { createSim, ANCHOR_CD, HOP_TIME, VAULT_TIME, SLIDE_TIME } from './sim.js';
+import { createSim, ANCHOR_CD, LEAP_CD, BRACE_CD, HOP_TIME, VAULT_TIME, SLIDE_TIME } from './sim.js';
 import { createLiveSession, makeHopPacket, LIVE_NAMES } from './live.js';
 import { createView, SIGNS } from './view.js';
 import { createInput } from './input.js';
@@ -325,7 +325,7 @@ async function boot() {
   }
   summitUI.setHandlers({ onFinish: () => { if (onSummitNow()) sim.finishSummit(); }, onPhoto: takePhoto });
   let qaFreeze = false, qaGod = false; // ?qa=1 only (window.__tropaQA)
-  const TUTORIAL_ORDER = ['crate', 'hook', 'stabilize', 'vault'];
+  const TUTORIAL_ORDER = ['leap', 'brace'];
   let tutorialActive = null;
   let autoAnchorReleaseTimer = 0;
 
@@ -480,7 +480,7 @@ async function boot() {
       }
     }
   }
-  let kitPick = false; // Run 2+ K2 Base Camp starter-kit sheet is open
+  let kitPick = false; // K2 Base Camp starter-kit sheet is open
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyF' && !e.repeat && !e.metaKey && !e.ctrlKey && onSummitNow()) { e.preventDefault(); takePhoto(); }
   });
@@ -616,8 +616,7 @@ async function boot() {
     }
     runStartLane = startLane;
     kitPick = false;
-    // K2 Run 1 from Base Camp: the default kit goes in the pack silently (no modal before the WASD welcome)
-    if (isK2 && startLane === 0 && k2RunsDone() === 0) sim.setStarterKit(DEFAULT_RUN1_KIT);
+    if (isK2 && startLane === 0 && AUTOPLAY) sim.setStarterKit(DEFAULT_RUN1_KIT);
     const rival = sync?.getRival?.();
     runRivalLane = rival ? (isK2 ? (rival.bestK2 || 0) : (rival.best || 0)) : (!isK2 && save.profile() !== 'kasym' ? KASYM_BEST_LANE : 0);
     runRivalPassed = runRivalLane <= 4 || startLane >= runRivalLane;
@@ -726,7 +725,7 @@ async function boot() {
     onTogether: (on) => setTogether(on),
     getTutorial: () => {
       const d = save.get();
-      const seen = Array.isArray(d.k2TutSeen) ? d.k2TutSeen : [];
+      const seen = (Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []).filter((k) => TUTORIAL_ORDER.includes(k));
       return { on: d.k2Tutorial !== false, seenCount: seen.length, total: TUTORIAL_ORDER.length };
     },
     onTutorial: (on) => {
@@ -864,11 +863,13 @@ async function boot() {
       beginK2Run();
     }
   }
-  // K2: Run 2+ from Base Camp opens the 1-of-3 starter kit sheet (with the radio's word on the last fall);
-  // Run 1 already carries the default kit and goes straight into the WASD welcome.
+  // K2: every run from Base Camp (Run 1 included) opens the 1-of-3 starter kit sheet.
   function beginK2Run() {
     if (mode !== 'play' || world?.mountain !== 'k2' || sim.state.started) return;
-    if (runStartLane === 0 && !sim.state.starterKit && k2RunsDone() >= 1 && !sim.state.summitExplore) { openStarterKit(); return; }
+    if (runStartLane === 0 && !sim.state.starterKit && !sim.state.summitExplore && !AUTOPLAY && !CAMP_CARD_DEMO && !GIFT_DEMO) {
+      openStarterKit();
+      return;
+    }
     k2IntroRadio(500);
   }
   function k2IntroRadio(delay = 500) {
@@ -882,13 +883,14 @@ async function boot() {
     kitPick = true;
     shell.starterKit({
       kits: K2_STARTER_KITS,
-      selectedId: STARTER_KIT_BY_ID.has(d.lastK2Kit) ? d.lastK2Kit : DEFAULT_RUN1_KIT,
+      selectedId: STARTER_KIT_BY_ID.get(d.lastK2Kit)?.id || DEFAULT_RUN1_KIT,
       radio: d.lastK2Cause ? k2Radio(d.lastK2Cause, d.lastK2Lane || 0, { past: true }) : null,
       onPick: (id) => {
         kitPick = false;
         const kit = STARTER_KIT_BY_ID.get(id);
-        sim.setStarterKit(id);
-        save.set({ lastK2Kit: id });
+        const kitId = kit?.id || DEFAULT_RUN1_KIT;
+        sim.setStarterKit(kitId);
+        save.set({ lastK2Kit: kitId });
         audio.play('unlock');
         if (kit) hud.toast(`${kit.icon} ${kit.name}`, 'в рюкзаке на весь путь', 1700);
         k2IntroRadio(1300);
@@ -897,9 +899,13 @@ async function boot() {
   }
   // ---------- K2 Alpine Radio dispatches (tailored to the last fall and the chapter it happened in) ----------
   const K2_RADIO_CAUSE = {
-    wind: 'Порыв сдул тебя с гребня. Когда снег на склоне начинает виться — жми E и держись.',
+    chasm: 'Открытая трещина: дождись просвета между льдинами и перепрыгни кнопкой E / Shift, или пробеги по снежному мосту.',
+    hole: 'Провал в снегу: обойди его сбоку или перепрыгни кнопкой E / Shift.',
+    chasm_shard: 'Ледяной порыв в трещине сбил в полёте. Следи за ритмом льдин перед прыжком.',
+    wind: 'Шквал снёс за край гребня. Как только ветер завывает, зажми E / Shift или встань за скалой.',
+    wind_hole: 'Порыв снёс прямо в провал. Зажми E / Shift на время шквала или укройся за камнем.',
     crumble: 'Карниз ушёл из-под ног. Треснувший снег держит меньше секунды — шагай дальше сразу.',
-    swept: 'Гладкий лёд унёс вниз. На льду жми E — ледоруб тормозит сразу.',
+    swept: 'Гладкий лёд унёс в сторону. Нажми E / Shift, чтобы затормозить ледорубом.',
     crevasse: 'Трещина не прощает спешки. Дождись лестницу прямо перед собой — или зацепись ледорубом.',
     stream: 'Ледяная вода забрала. Прыгай на льдину, когда она прямо перед тобой.',
     avalanche: 'Лавина догнала. Услышишь гул — только вверх, без остановок.',
@@ -1113,15 +1119,15 @@ async function boot() {
       sim.triggerAction(true);
       clearTimeout(autoAnchorReleaseTimer);
       if (!heldByKey) {
-        const holdMs = kind === 'stabilize' ? 1250 : 60;
+        const holdMs = kind === 'brace' ? 1350 : 60;
         autoAnchorReleaseTimer = setTimeout(() => { sim?.triggerAction(false); }, holdMs);
       }
     }
   }
 
-  function openTutorialCard(kind, targetWorldPos) {
+  function openTutorialCard(kind, targetWorldPos, stepOverride = null) {
     const d = save.get();
-    const seen = new Set(Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []);
+    const seen = new Set((Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []).filter((k) => TUTORIAL_ORDER.includes(k)));
     const W = window.innerWidth, H = window.innerHeight;
     let px = W * 0.5, py = H * 0.48;
     if (targetWorldPos) {
@@ -1131,7 +1137,7 @@ async function boot() {
     }
     const playerPx = Math.max(80, Math.min(W - 80, (projV.x * 0.5 + 0.5) * W));
     const playerPy = Math.max(80, Math.min(H - 80, (0.5 - projV.y * 0.5) * H));
-    const stepIndex = Math.min(TUTORIAL_ORDER.length, seen.size + 1);
+    const stepIndex = stepOverride != null ? stepOverride : Math.min(TUTORIAL_ORDER.length, seen.size + 1);
     tutorialActive = { kind, px, py, playerPx, playerPy, stepIndex, totalSteps: TUTORIAL_ORDER.length };
     audio.play('ui');
     hud.showTutorial?.({
@@ -1154,11 +1160,19 @@ async function boot() {
     if (!p?.kind || !p.ready || !TUTORIAL_ORDER.includes(p.kind)) return;
     const seen = new Set(Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []);
     if (seen.has(p.kind)) return;
-    // Ensure each pop-up triggers at a genuinely meaningful moment (prefer hard gates when applicable)
-    if (p.kind === 'hook' && !p.hardGate && s.lane < 20) return;
-    if (p.kind === 'vault' && !p.hardGate && s.lane < 60) return;
-    const z = p.kind === 'vault' && p.targetLane != null ? -((s.lane + p.targetLane) / 2) : p.worldPos.z;
-    openTutorialCard(p.kind, { x: p.worldPos.x, y: p.worldPos.y ?? 0.9, z });
+    if (p.kind === 'leap') {
+      if (s.lane < 8 && p.gapLane !== 12) return;
+      openTutorialCard('leap', {
+        x: p.gapX ?? p.worldPos.x,
+        y: 0.4,
+        z: -(p.gapLane ?? ((s.lane + p.targetLane) / 2)),
+      });
+      return;
+    }
+    if (p.kind === 'brace') {
+      if (!s.zoneWind || (s.zoneWind.phase !== 'warn' && s.zoneWind.phase !== 'gust')) return;
+      openTutorialCard('brace', { x: s.x, y: 0.65, z: -s.lane });
+    }
   }
 
   const inputBlocked = () => game.paused || campGiftPause || !!tutorialActive || shell.visible() || !!sim?.state?.pendingCamp || summitUI.isOpen();
@@ -1177,7 +1191,7 @@ async function boot() {
     isBlocked: inputBlocked,
     isTutorialActive: () => !!tutorialActive,
     onChirp: () => chirp(),
-    // E / Shift: instant keydown 3-role Ice-Axe dispatch (crate → stabilize → vault / hook → anchor); keyup releases
+    // E / Shift: instant keydown 2-verb Ice-Axe dispatch (brace / leap + anchor fallback); keyup releases
     onAction: (held) => {
       if (!held) { clearTimeout(autoAnchorReleaseTimer); sim?.triggerAction(false); return; }
       if (tutorialActive) { dismissTutorial({ execute: true, heldByKey: true }); return; }
@@ -1225,21 +1239,57 @@ async function boot() {
 
   // ---------- ?qa=1 only: deterministic jump/inspect hooks for headless 1440×900 checks ----------
   if (params.get('qa') === '1') {
-    const SPOTS = { base: [0], crate: [11, 'crate'], hook: [23, 'hook'], wind: [53], windStorm: [54, 'stabilize'], vault: [67, 'vault'], chimney: [209], pyramid: [420], sunrise: [1180], summit: [1200] };
+    const SPOTS = { base: [0], chasm: [11, 'leap'], holes: [20], wind: [28], windStorm: [28, 'brace'], chimney: [209], pyramid: [420], sunrise: [1180], summit: [1200] };
     const closeAll = () => { clearTimeout(resultsTimer); resultsTimer = 0; tutorialActive = null; hud.hideTutorial?.(); summitUI.close(); summitUI.hideCard(); shell.hide(); game.paused = false; hud.setPaused(false); campGiftPause = false; kitPick = false; };
+    function triggerWind(phase = 'warn') {
+      const s = sim?.state;
+      if (!s || world?.mountain !== 'k2') return null;
+      const z = (world.windZones || []).find((wz) => s.lane >= wz.from && s.lane <= wz.to);
+      if (!z) return null;
+      const calmDur = Math.max(1.0, z.period - z.warn - z.gust);
+      const targetCyc = phase === 'gust'
+        ? calmDur + z.warn + Math.min(0.25, z.gust * 0.25)
+        : phase === 'calm'
+          ? calmDur * 0.5
+          : calmDur + z.warn * 0.55;
+      const cycleIdx = Math.max(1, Math.floor((s.t + z.phase) / z.period) + 1);
+      s.t = cycleIdx * z.period + targetCyc - z.phase;
+      s.windWarnId = -1;
+      s.windGustId = -1;
+      const zw = world.zoneWindAt(s.lane, s.t);
+      s.zoneWind = zw;
+      const curL = world.getLane(s.lane);
+      s.windSheltered = !!(zw && curL?.obstacles?.has(Math.round(s.x) - zw.dir));
+      sim.getActionPrompt(s.t);
+      hud.setZoneWind?.(mode === 'play' && s.alive ? zw : null, s.windSheltered);
+      return zw;
+    }
     function placeAt(lane, x, want) {
       const s = sim.state, L = Math.max(0, Math.round(lane));
       const put = (cx) => { s.lane = s.maxLane = s.fromLane = s.toLane = L; s.x = s.fromX = s.toX = cx; s.hop = -1; s.riding = null; s.sliding = false; s.queue = null; s.facing = 'up'; };
-      put(x ?? world.pathAt(L));
+      const lo = world.getLane(L);
+      const safeCol = (cx) => Math.abs(cx) <= COLS && !lo.obstacles.has(cx) && !lo.holes?.has(cx) && !isPlatformLane(lo.type) && lo.type !== 'chasm';
+      const initX = x ?? world.pathAt(L);
+      put(initX);
+      if (want === 'brace' && world.mountain === 'k2') triggerWind('warn');
+      const xs = [Math.round(initX), ...[0, -1, 1, -2, 2, -3, 3, -4, 4].map((d) => world.pathAt(L) + d)].filter(safeCol);
       if (want) {
-        const lo = world.getLane(L);
-        const xs = [Math.round(s.x), ...[0, -1, 1, -2, 2, -3, 3, -4, 4].map((d) => world.pathAt(L) + d)].filter((cx) => Math.abs(cx) <= COLS && !lo.obstacles.has(cx) && !isPlatformLane(lo.type));
         for (const cx of xs) { put(cx); if (sim.getActionPrompt().kind === want) break; }
+      } else if (x == null && !safeCol(Math.round(initX)) && xs.length) {
+        put(xs[0]);
       }
       runStartLane = L; runTrace = [[L, s.x, 0]]; runRivalPassed = true;
       if (L >= world.summitLane) applySummitStart(L);
       hud.setRun(s, world); snapCam = true;
-      if (world.mountain === 'k2') sim.getActionPrompt();
+      if (world.mountain === 'k2') {
+        if (want === 'brace') {
+          const zw = world.zoneWindAt(s.lane, s.t);
+          s.zoneWind = zw;
+          s.windSheltered = !!(zw && lo?.obstacles?.has(Math.round(s.x) - zw.dir));
+          hud.setZoneWind?.(zw, s.windSheltered);
+        }
+        sim.getActionPrompt();
+      }
       return { lane: s.lane, x: s.x, prompt: s.actionPrompt?.kind ?? null };
     }
     function play(m, lane, { x, want, kit = m === 'k2' ? DEFAULT_RUN1_KIT : null, freeze = false, god = false } = {}) {
@@ -1304,7 +1354,7 @@ async function boot() {
         return shell.screen();
       },
       starterKit: ({ cause = 'wind', lane = 430, runs = 1 } = {}) => {
-        save.set({ k2Runs: Math.max(1, runs), lastK2Cause: cause, lastK2Lane: lane, lastK2Chapter: k2ChapterAt(lane).chapter });
+        save.set({ k2Runs: Math.max(0, runs), lastK2Cause: cause, lastK2Lane: lane, lastK2Chapter: k2ChapterAt(lane).chapter });
         closeAll(); save.set({ mountain: 'k2' });
         newRun({ mountain: 'k2', band: 0, ignoreUrlLane: true });
         mode = 'play'; document.body.classList.add('playing');
@@ -1351,15 +1401,22 @@ async function boot() {
         }
         return { ...togetherInfo(), partner: { lane: qaPartner.lane, x: qaPartner.x, mode: qaPartner.mode, spirit: qaPartner.spirit } };
       },
-      tutorial: (kind = 'crate') => {
-        const map = { crate: [11, 'crate'], hook: [23, 'hook'], stabilize: [54, 'stabilize'], vault: [67, 'vault'] };
-        const [ln, want] = map[kind] || map.crate;
+      triggerWind: (phase = 'warn') => triggerWind(phase),
+      tutorial: (kind = 'leap') => {
+        const map = { leap: [11, 'leap', 1], brace: [28, 'brace', 2] };
+        const normKind = map[kind] ? kind : 'leap';
+        const [ln, want, stepNum] = map[normKind];
         play('k2', ln, { want, freeze: false, god: true });
+        if (normKind === 'brace') triggerWind('warn');
+        const p = sim.getActionPrompt();
         camX = sim.state.x; camZ = -sim.state.lane; snapCam = false;
         follow(camX, camZ, 1);
         camera.updateMatrixWorld();
         projV.set(sim.state.x, 0.45, -sim.state.lane).project(camera);
-        openTutorialCard(kind, { x: sim.state.x, y: 0.6, z: -(ln + (kind === 'stabilize' ? 0 : 1)) });
+        const spot = normKind === 'brace'
+          ? { x: sim.state.x, y: 0.65, z: -sim.state.lane }
+          : { x: p?.gapX ?? sim.state.x, y: 0.4, z: -(p?.gapLane ?? (ln + 1)) };
+        openTutorialCard(normKind, spot, stepNum);
         return tutorialActive;
       },
       waitForPrompt: (kind, ms = 6000) => new Promise((resolve) => {
@@ -1458,8 +1515,8 @@ async function boot() {
         awardBadge('avalanche_hero');
         if (isK2) { audio.play('radio'); hud.radio(`Чисто ${meFem() ? 'ушла' : 'ушёл'} от лавины! +5 флажков.`, 3000); }
       }
-      if (e.type === 'wind_shelter') awardBadge('wind_shelter');
-      if (e.type === 'axe_save') awardBadge('axe_master');
+      if (e.type === 'wind_shelter' || e.type === 'perfect_brace') awardBadge('wind_shelter');
+      if (e.type === 'axe_save' || e.type === 'shove_arrest' || e.type === 'perfect_brace') awardBadge('axe_master');
       if (e.type === 'fork_choice') awardBadge('fork_explorer');
       if (e.type === 'pickup' && e.kind === 'litter') {
         if (s.litter >= 5) awardBadge('clean_mountain');
@@ -1518,6 +1575,7 @@ async function boot() {
   // sim events → audio
   function sound(events) {
     const signMap = world.signs || SIGNS;
+    let bracedThisFrame = false;
     for (const e of events) {
       if (e.type === 'land') audio.play(e.riding ? 'ladder' : 'step', e.ground);
       if (e.type === 'bump') audio.play(e.gate ? 'gate' : 'bump');
@@ -1531,12 +1589,22 @@ async function boot() {
       if (e.type === 'thermos_brew') audio.play('tea');
       if (e.type === 'rope') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('🪢 Шерпа вытянул!', 'верёвка удержала над пропастью', 1500); }
       if (e.type === 'axe_save') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('⛏ Самозадержание!', 'ледоруб удержал на склоне', 1500); }
-      if (e.type === 'anchor_on') audio.play('anchor');
+      if (e.type === 'wind_warn') audio.play('wind_warn');
+      if (e.type === 'wind_gust_start') audio.play('wind_gust');
+      if (e.type === 'brace_on' || e.type === 'anchor_on') {
+        if (!bracedThisFrame) { bracedThisFrame = true; audio.play('brace_on'); }
+      }
+      if (e.type === 'perfect_brace') { audio.play('perfect_brace'); hitStopT = Math.max(hitStopT, 0.03); }
+      if (e.type === 'gap_leap') audio.play('gap_leap');
+      if (e.type === 'clean_leap') audio.play('clean_leap');
+      if (e.type === 'ice_brake') audio.play('ice_brake');
+      if (e.type === 'shove_arrest') { audio.play('shove_arrest'); hitStopT = Math.max(hitStopT, 0.035); }
+      if (e.type === 'wind_shove') audio.play('gust');
       if (e.type === 'crate_bump') audio.play('crate_bump');
       if (e.type === 'crate_smash') { audio.play('crate_smash', e.kind === 'cache'); hitStopT = Math.max(hitStopT, 0.04); }
       if (e.type === 'pick_vault') audio.play('pick_vault');
       if (e.type === 'platform_hook') audio.play('platform_hook');
-      if (e.type === 'alpine_flow_on') audio.play('alpine_flow_on'); // meterless: sound + boot glow only, no HUD bar
+      if (e.type === 'alpine_flow_on') audio.play('flow_on');
       if (e.type === 'boulder_shatter') audio.play('boulder_shatter');
       if (e.type === 'snow_shelf_clear') audio.play('snow_shelf_clear');
       if (e.type === 'piton_save') { audio.play('piton_save'); hitStopT = Math.max(hitStopT, 0.055); }
@@ -1564,7 +1632,7 @@ async function boot() {
         const c = e.cause;
         if (c === 'gate' || c === 'summit') continue;
         if (c.startsWith('hit') || c === 'serac' || c === 'avalanche' || c === 'queue') hitStopT = Math.max(hitStopT, 0.055);
-        audio.play(c === 'stream' ? 'splash' : c === 'crevasse' || c === 'crumble' || c === 'swept' || c === 'wind' ? 'fall' : c === 'serac' || c === 'avalanche' ? 'avalanche' : c === 'vulture' ? 'vulture' : c === 'oxygen' ? 'gasp' : 'hit');
+        audio.play(c === 'stream' ? 'splash' : c === 'crevasse' || c === 'crumble' || c === 'swept' || c === 'wind' || c === 'chasm' || c === 'hole' || c === 'chasm_shard' || c === 'wind_hole' ? 'fall' : c === 'serac' || c === 'avalanche' ? 'avalanche' : c === 'vulture' ? 'vulture' : c === 'oxygen' ? 'gasp' : 'hit');
       }
     }
   }
@@ -1585,20 +1653,24 @@ async function boot() {
     const st = sim?.state;
     if (mode !== 'play' || world?.mountain !== 'k2' || !st?.alive || st.summited || game.paused || campGiftPause || kitPick || tutorialActive
       || st.pendingCamp || shell.visible() || summitUI.isOpen()) return null;
-    // silent through the 5-lane spawn runway (lanes 0..4); live from lane 5 onward
-    if (!st.axeSeen && st.maxLane < 5) return null;
     const p = st.actionPrompt;
-    if (!p?.kind || p.kind === 'anchor' || !p.worldPos) return null;
-    // a vault chip floats over the row it clears (midpoint), not over whoever stands on the landing row
-    const z = p.kind === 'vault' && p.targetLane != null ? -((st.lane + p.targetLane) / 2) : p.worldPos.z;
-    apV.set(p.worldPos.x, (p.worldPos.y ?? 1.15) + 0.35, z).project(camera);
+    if (!p?.kind || (p.kind !== 'leap' && p.kind !== 'brace') || !p.worldPos) return null;
+    // silent through the 5-lane spawn runway (lanes 0..4) unless an explicit leap/brace beat is active
+    if (!st.axeSeen && st.maxLane < 5 && p.kind !== 'leap' && p.kind !== 'brace') return null;
+    // a leap chip floats neatly over the gap midpoint
+    const isLeap = p.kind === 'leap';
+    const x = isLeap ? (p.gapX ?? p.worldPos.x) : p.worldPos.x;
+    const z = isLeap ? -(p.gapLane ?? ((st.lane + p.targetLane) / 2)) : p.worldPos.z;
+    apV.set(x, (p.worldPos.y ?? 1.15) + 0.35, z).project(camera);
     if (apV.z > 1) return null;
     const W = window.innerWidth, H = window.innerHeight;
-    const cdMax = ANCHOR_CD * (st.modifiers?.axeCooldownScale || 1);
+    const scale = st.modifiers?.axeCooldownScale || 1;
+    const cdMax = (isLeap ? LEAP_CD : BRACE_CD) * scale;
+    const cdVal = isLeap ? (st.leapCd ?? st.anchorCd) : (st.braceCd ?? 0);
     return {
       kind: p.kind,
       state: p.active ? 'active' : p.ready ? 'ready' : 'cool',
-      cd: cdMax > 0 ? 1 - Math.min(1, Math.max(0, st.anchorCd) / cdMax) : 1,
+      cd: cdMax > 0 ? 1 - Math.min(1, Math.max(0, cdVal) / cdMax) : 1,
       px: Math.max(115, Math.min(W - 115, (apV.x * 0.5 + 0.5) * W)),
       py: Math.max(72, Math.min(H - 28, (0.5 - apV.y * 0.5) * H)),
     };
@@ -1655,7 +1727,7 @@ async function boot() {
       }
     }
     const p1 = performance.now();
-    if (wardrobe.isOpen) { wardrobe.frame(dt); audio.resumeFromDeath('menu'); return; }
+    if (wardrobe.isOpen) { hud.setZoneWind?.(null, false); wardrobe.frame(dt); audio.resumeFromDeath('menu'); return; }
     // Results and Stats cover the trail with their own opaque full-bleed 3D stage: skip trail/HUD/sky updates & rendering underneath
     const covered = shell.visible() && (shell.screen() === 'results' || shell.screen() === 'stats');
     if (covered !== wasCovered) {
@@ -1699,7 +1771,10 @@ async function boot() {
       hud.setPlayerPos(projV.x * 0.5 + 0.5, 0.5 - projV.y * 0.5);
       checkTutorialTrigger();
       hud.setActionPrompt(menu ? null : projectActionPrompt());
+      hud.setZoneWind?.(!menu && !shell.visible() && mode === 'play' && world?.mountain === 'k2' && sim?.state?.alive ? sim.state.zoneWind : null, !!sim?.state?.windSheltered);
       renderer.render(scene, camera);
+    } else {
+      hud.setZoneWind?.(null, false);
     }
     if (QA_PERF) {
       const p3 = performance.now(); qaPf.upd += p1 - p0; qaPf.view += p2 - p1; qaPf.render += p3 - p2; qaPf.n++; qaPf.worst = Math.max(qaPf.worst, p3 - p0);

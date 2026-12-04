@@ -147,19 +147,33 @@ const CUP_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.4h10
 const DICE_ICON = '<svg class="ks-ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="5.2" cy="5.2" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="10.8" cy="10.8" r="1.25" fill="currentColor"/></svg>';
 // K2 starter-kit emblems (64×64 vector gear art) + short perk tags (no numbers, matching campcards.js copy)
 const KIT_ART = {
-  kit_thermos: {
-    role: 'warm', label: 'Тепло', perks: ['Горячий чай со старта', 'Спасёт от удара'],
-    svg: '<svg viewBox="0 0 64 64"><path class="ke-steam" d="M27.5 10.5c-2.2-2.6 2.2-3.8 0-6.6M33 10.5c-2.2-2.6 2.2-3.8 0-6.6M38.5 10.5c-2.2-2.6 2.2-3.8 0-6.6" stroke="#9CB8D6" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="22" y="12" width="20" height="8" rx="2.6" fill="#33405C"/><rect x="22" y="12" width="20" height="3" rx="1.5" fill="#4A5978"/><rect x="24.5" y="19.5" width="15" height="4" fill="#232E46"/><rect x="19" y="22.5" width="26" height="36" rx="8" fill="#E2804A"/><path d="M37 22.5h.5a7.5 7.5 0 0 1 7.5 7.5v21a7.5 7.5 0 0 1-7.5 7.5H37z" fill="#C4612E"/><rect x="19" y="33" width="26" height="8" fill="#FFF1E2"/><path d="M28.5 37h7M32 33.6v6.8M29.6 34.6l4.8 4.8M34.4 34.6l-4.8 4.8" stroke="#E2804A" stroke-width="1.3" stroke-linecap="round"/><rect x="23" y="26" width="3" height="28" rx="1.5" fill="#FFFFFF" opacity=".32"/></svg>',
+  kit_leaper: {
+    role: 'leap', label: 'Прыжок', perks: ['Быстрый прыжок и обход преград', 'Защита в момент приземления', 'Бонус за чистый прыжок'],
+    svg: '<svg viewBox="0 0 64 64"><path d="M3 54h16l1.6 2-1.4 6H3zM45 54h16v8H44.8l-1.4-6z" fill="#E6F1F8"/><path d="M19.4 54h25.2l-2.4 8H21.8z" fill="#14304C"/><path d="M24 57.4l2 2.6M40 56.8l-1.6 3" stroke="#3E6A94" stroke-width="1" stroke-linecap="round"/><path d="M3 54h16M45 54h16" stroke="#9FB8CC" stroke-width="1.6" stroke-linecap="round"/><circle cx="32" cy="26.5" r="10" fill="#BFF3FA" opacity=".4"/><path class="ke-arc" d="M11 48Q32 5 53 46" stroke="#5FD4DE" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-dasharray="3.4 4"/><path d="m46.4 40.4 6.6 5.6 1.2-8.4" stroke="#1F9AA6" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(32 27) rotate(-35)"><rect x="-1.8" y="-6" width="3.6" height="24" rx="1.8" fill="#7A5638"/><rect x="-1.8" y="10" width="3.6" height="5.4" fill="#E9A63B"/><path d="M0 18v4" stroke="#9AA7B6" stroke-width="2.4" stroke-linecap="round"/><path d="M-13-6.4c4.6-2.8 17-3.2 24.4-1l2.4 1.6-2.6 1.4c-7-1.2-16-.6-24.2 1.4z" fill="#E4ECF4" stroke="#5E6E8C" stroke-width="1.2" stroke-linejoin="round"/><rect x="-2.8" y="-8.6" width="5.6" height="6.4" rx="1.4" fill="#33405C"/></g></svg>',
   },
   kit_crampons: {
-    role: 'ice', label: 'Лёд', perks: ['Держат скользкий лёд', 'Ледоруб быстрее'],
-    svg: '<svg viewBox="0 0 64 64"><path d="M15 15h16l1.6 15c8 .6 15.4 3 18.4 7.4 1.6 2.4 1.4 5.2-.6 6.6H15z" fill="#4E6288"/><path d="M15 15h16l.6 6H15z" fill="#C84664"/><path d="M19.5 27h9M19.5 32.5h10" stroke="#E8EEF6" stroke-width="2" stroke-linecap="round"/><path d="M33 31c7.4.8 13.4 3 16.4 6.6" stroke="#6F84AC" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="13" y="43" width="40" height="5" rx="2.2" fill="#26324C"/><path d="M14 51h38" stroke="#B9C6D6" stroke-width="3" stroke-linecap="round"/><path d="M17 52l1.6 7.4 1.6-7.4M25.5 52l1.6 7.4 1.6-7.4M34 52l1.6 7.4 1.6-7.4M42.5 52l1.6 7.4 1.6-7.4" fill="#E6EDF5" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path d="M51.5 48.6l8 2.4-8 2z" fill="#E6EDF5" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path d="M17 38.5h22" stroke="#E9A63B" stroke-width="3" stroke-linecap="round"/></svg>',
+    role: 'ice', label: 'Хватка', perks: ['Гладкий лёд не скользит', 'Слабее снос на шквале', 'Щедрый идеальный упор'],
+    svg: '<svg viewBox="0 0 64 64"><path d="M2 61h60" stroke="#BFE3F5" stroke-width="2" stroke-linecap="round"/><path d="M14 12h17l1.6 16c8.4.8 15.6 3.2 18.6 7.6 1.6 2.4 1.2 5.6-1 7.4H14z" fill="#3B74B8"/><path d="M14 12h17l.6 6H14z" fill="#22426E"/><path d="M18.5 24h9M18.5 29.5h10" stroke="#E8EEF6" stroke-width="2" stroke-linecap="round"/><path d="M33 29c7.4.8 13.4 3 16.4 6.6" stroke="#6E9AD2" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M16 37.5h21" stroke="#9CC0E8" stroke-width="2.4" stroke-linecap="round"/><rect x="12" y="43" width="41" height="5" rx="2.2" fill="#1A2A44"/><path d="M16 48v3M28 48v3M40 48v3" stroke="#8C9AB0" stroke-width="2"/><path d="M13 51h38l6-1.6" stroke="#B9C6D6" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M16 52l1.6 7.4 1.6-7.4M24.5 52l1.6 7.4 1.6-7.4M33 52l1.6 7.4 1.6-7.4M41.5 52l1.6 7.4 1.6-7.4" fill="#EEF3F8" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path d="M52 47.4l9 1.8-9 2.4zM51 51.4l7.4 3.8-8.2-.6z" fill="#EEF3F8" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path class="ke-glint" d="M7.6 57.6l3-1.4M5.6 54.2h3.6M8 50.6l2.6 1.6" stroke="#7FD3E6" stroke-width="1.6" stroke-linecap="round"/></svg>',
   },
-  kit_scout: {
-    role: 'light', label: 'Свет', perks: ['Авто-ледоруб ★', 'Мягче буран', 'Камнепады видно раньше'],
-    svg: '<svg viewBox="0 0 64 64"><path class="ke-beam" d="M40 26 62 15v34L40 38z" fill="#FFE07A" opacity=".5"/><path d="M40 28.5 62 22M40 35.5 62 42" stroke="#FFE07A" stroke-width="1.2" opacity=".8"/><ellipse cx="23" cy="32" rx="16" ry="12" fill="none" stroke="#33405C" stroke-width="5"/><ellipse cx="23" cy="32" rx="16" ry="12" fill="none" stroke="#E9A63B" stroke-width="1.4" stroke-dasharray="3 3.4"/><rect x="28" y="23" width="14" height="18" rx="4.6" fill="#232E46"/><rect x="28" y="23" width="14" height="5" rx="2.5" fill="#3E4C6C"/><circle cx="38" cy="32" r="5.6" fill="#FFF6CF" stroke="#E9C24F" stroke-width="2.2"/><circle cx="36.4" cy="30.4" r="1.5" fill="#FFFFFF"/></svg>',
+  kit_belay: {
+    role: 'belay', label: 'Страховка', perks: ['Спасение из провала на каждом участке', 'Ясный свет в буране', 'Камнепады видны раньше'],
+    svg: '<svg viewBox="0 0 64 64"><circle class="ke-glow" cx="40" cy="27" r="17" fill="#FFD27A" opacity=".38"/><g fill="none" stroke-linecap="round"><ellipse cx="19" cy="47.4" rx="14.6" ry="9.2" stroke="#9E3F2C" stroke-width="4.4"/><ellipse cx="19" cy="45.2" rx="14.6" ry="9.2" stroke="#D46A4E" stroke-width="4.4"/><ellipse cx="19" cy="45.2" rx="14.6" ry="9.2" stroke="#F6BCA8" stroke-width="1.2" stroke-dasharray="2.2 3.2"/><path d="M32.6 50.4c4.6 2.8 9.4 3.6 13.4 2.8" stroke="#D46A4E" stroke-width="4"/></g><path d="M48 52.2l13-2.8-12.6 5.8z" fill="#C7D2DF" stroke="#6C7C94" stroke-width="1.1" stroke-linejoin="round"/><circle cx="47.6" cy="53.4" r="3.4" fill="none" stroke="#6C7C94" stroke-width="2"/><path d="M33.5 13a6.5 6.5 0 0 1 13 0" fill="none" stroke="#33405C" stroke-width="2.4" stroke-linecap="round"/><path d="M32 13h16l-2 4H34z" fill="#33405C"/><rect x="33" y="17" width="14" height="19" rx="3" fill="#FFF1C8" stroke="#33405C" stroke-width="2"/><path d="M37.6 17.6v17.8M42.4 17.6v17.8" stroke="#33405C" stroke-width="1.2" opacity=".5"/><path class="ke-flame" d="M40 22.4c2.6 2.4 2.8 5.4 0 7.6-2.8-2.2-2.6-5.2 0-7.6z" fill="#F29A3E"/><path d="M40 25.4c1 1 1.1 2.2 0 3.2-1-1-1-2.2 0-3.2z" fill="#FFE79A"/><path d="M32 36h16l-1.6 3.4H33.6z" fill="#232E46"/></svg>',
   },
 };
+// Old kit ids (pre-redesign saves) fall back to the closest new emblem instead of a bare emoji card.
+KIT_ART.kit_thermos = KIT_ART.kit_belay;
+KIT_ART.kit_scout = KIT_ART.kit_belay;
+// K2 death causes added by the redesign. main.js k2Radio() returns null for causes it does not know yet,
+// so the results journal falls back to this copy (same radio strip, no stats).
+export const K2_CAUSE_COPY = {
+  chasm: 'Трещина оказалась шире шага. У самого края жми E и перепрыгивай одним махом.',
+  hole: 'Под ногами открылся провал во льду. Видишь тёмный просвет? Перепрыгни его, не наступай.',
+  chasm_shard: 'Льдина задела прямо в прыжке. Пропусти её и прыгай следом, в чистый просвет.',
+  wind_hole: 'Шквал снёс к провалу. Когда ветер начинает выть, зажми E или встань за скалу.',
+};
+const causeRadio = (cause) => (K2_CAUSE_COPY[cause]
+  ? { freq: 'FM 146.5', where: 'БАЗОВЫЙ ЛАГЕРЬ K2', lines: [K2_CAUSE_COPY[cause]] }
+  : null);
 const KIT_CHECK = '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const KIT_PACK = '<svg class="kk-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.2V3a2.5 2.5 0 0 1 5 0v1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="2.8" y="4.2" width="10.4" height="10.3" rx="3" fill="currentColor"/><rect x="5.2" y="8.6" width="5.6" height="3.4" rx="1" fill="none" stroke="var(--card-bg)" stroke-width="1.2"/></svg>';
 const BARS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="8.5" width="3.2" height="6" rx="1" fill="currentColor"/><rect x="6.4" y="5" width="3.2" height="9.5" rx="1" fill="currentColor"/><rect x="11.3" y="1.5" width="3.2" height="13" rx="1" fill="currentColor"/></svg>';
@@ -565,7 +579,7 @@ export function createShell({
             <div class="k2-journal">
               <div class="kj-head"><span class="kj-ch">Глава ${k2.chapter?.n || 1} из 6</span><b>${esc(k2.chapter?.name || '')}</b><span class="kj-of">${fmt(alt)} из 8 611 м</span></div>
               ${k2Track(k2)}
-              ${radioStrip(k2.radio)}
+              ${radioStrip(k2.radio || causeRadio(run.cause))}
             </div>`);
     root.innerHTML = `
       <div class="screen os results ${isK2 ? 'is-k2' : ''}">

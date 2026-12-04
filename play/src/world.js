@@ -33,13 +33,16 @@ export const O2_BOTTLE = 0.45;    // a bottle refills a bit under half the tank
 const WEATHER = [['clear', 7], ['calm', 5], ['warn', 2.5], ['whiteout', 9]];
 const WEATHER_PERIOD = WEATHER.reduce((a, [, d]) => a + d, 0);
 
-const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'snowballs', 'chute', 'stream', 'crevasse', 'crevasse_wide', 'serac', 'wind', 'queue']);
+const DEADLY = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'snowballs', 'chute', 'stream', 'crevasse', 'crevasse_wide', 'chasm', 'serac', 'wind', 'queue']);
 const MOVING_TYPES = new Set(['yaks', 'porters', 'trekkers', 'sherpas', 'climbers', 'headlamps', 'falling_ice', 'falling_rock', 'snowballs', 'stream', 'crevasse', 'crevasse_wide', 'queue']);
 const PASSIVE_HAZARDS = new Set(['chute', 'wind', 'serac']);
 const CALM_SAFE = new Set(['safe', 'safe_ice', 'safe_rock', 'rope']);
 const PLATFORM = new Set(['stream', 'crevasse', 'crevasse_wide']);
 
 export const isPlatformLane = (t) => PLATFORM.has(t);
+export const isChasmLane = (t) => t === 'chasm';
+export const isHoleAt = (lane, col) => !!lane?.holes?.has(col);
+export const isBridgeAt = (lane, col) => !!lane?.bridges?.has(col);
 // glassy ice: a hop keeps sliding until a block, the edge, or the end of the ice field (crampons stop it)
 export const isSlideLane = (t) => t === 'slide';
 export const isDeadlyType = (t) => DEADLY.has(t);
@@ -331,6 +334,8 @@ export function createWorld(seed, opts = {}) {
     guideLane: adapter.guideLane,
     stormPhase: adapter.stormPhase,
     storms: adapter.storms,
+    windZones: adapter.windZones || [],
+    zoneWindAt: (lane, t) => zoneWindAt(world, lane, t),
     checkpointSpecs: adapter.checkpointSpecs,
     camps: adapter.camps,
     attachPartnerGifts,
@@ -451,8 +456,46 @@ export function windState(lane, t) {
   return { warning: p >= gustStart - lane.warn && p < gustStart, blowing: p >= gustStart, dir: lane.dir };
 }
 
-// Find a strictly calm, obstacle-free, non-fragile landing tile for K2 Bold Shortcut.
-// Never lands on hazards/wind/slide/crevasse/avalanche, and never skips over an upcoming camp or unchosen fork.
+// Mid-air sweeping ice-shard hazard inside K2 platformless chasm lanes.
+export function chasmHazardAt(lane, x, t) {
+  if (!lane || lane.type !== 'chasm' || !lane.chasmShards?.length) return null;
+  const half = 0.30;
+  for (const m of lane.chasmShards) {
+    const mx = moverX(lane, m, t);
+    const a = lane.dir > 0 ? mx - m.len : mx;
+    const b = lane.dir > 0 ? mx : mx + m.len;
+    if (x + half > a + 0.08 && x - half < b - 0.08) return 'ice_shard';
+  }
+  return null;
+}
+
+// Zone-wide K2 alpine wind rhythm: calm -> warn (unmistakable telegraph) -> gust (physical shove).
+export function zoneWindAt(world, lane, t) {
+  const zones = world?.windZones;
+  if (!zones?.length) return null;
+  for (let zi = 0; zi < zones.length; zi++) {
+    const z = zones[zi];
+    if (lane < z.from || lane > z.to) continue;
+    const calmDur = Math.max(1.0, z.period - z.warn - z.gust);
+    const shifted = t + z.phase;
+    const cyc = ((shifted % z.period) + z.period) % z.period;
+    const cycleIdx = Math.floor(shifted / z.period);
+    const gustId = cycleIdx * 1000 + zi;
+    const strength = z.strength || 2;
+    if (cyc < calmDur) {
+      return { phase: 'calm', dir: z.dir, k: 0, warnFrac: 0, left: calmDur - cyc, dur: calmDur, gustId, strength, zoneFrom: z.from, zoneTo: z.to };
+    }
+    if (cyc < calmDur + z.warn) {
+      const warnFrac = Math.max(0, Math.min(1, (cyc - calmDur) / z.warn));
+      return { phase: 'warn', dir: z.dir, k: 0.25 + 0.45 * warnFrac, warnFrac, left: calmDur + z.warn - cyc, dur: z.warn, gustId, strength, zoneFrom: z.from, zoneTo: z.to };
+    }
+    return { phase: 'gust', dir: z.dir, k: 1, warnFrac: 1, left: z.period - cyc, dur: z.gust, gustId, strength, zoneFrom: z.from, zoneTo: z.to };
+  }
+  return null;
+}
+
+// Find a strictly calm, obstacle-free, non-fragile, non-hole landing tile for K2 Bold Shortcut.
+// Never lands on hazards/wind/slide/crevasse/chasm/avalanche, and never skips over an upcoming camp or unchosen fork.
 export function findSafeShortcutTarget(world, fromLane) {
   if (!world) return null;
   const summitLane = world.summitLane ?? K2_SUMMIT_LANE;
@@ -473,14 +516,14 @@ export function findSafeShortcutTarget(world, fromLane) {
       if (cand < minTarget || cand > maxTarget) continue;
       if (world.avalancheLanes?.includes(cand)) continue;
       const L = world.getLane(cand);
-      if (!CALM.has(L.type)) continue;
+      if (!CALM.has(L.type) || L.type === 'chasm') continue;
       const pathX = world.pathAt(cand);
       const colOrder = [pathX];
       for (const dx of [1, -1, 2, -2, 3, -3, 4, -4]) {
         if (Math.abs(pathX + dx) <= COLS) colOrder.push(pathX + dx);
       }
       for (const x of colOrder) {
-        if (!L.obstacles.has(x) && !L.fragile?.has(x)) return { lane: cand, x };
+        if (!L.obstacles.has(x) && !L.fragile?.has(x) && !L.holes?.has(x)) return { lane: cand, x };
       }
     }
   }
