@@ -133,7 +133,7 @@ export const SIGNS = new Map([
 const _geo = new Map(), _mat = new Map();
 function sgeo(w, h, d) { const k = `${w},${h},${d}`; let g = _geo.get(k); if (!g) { g = new THREE.BoxGeometry(w, h, d); g.userData.shared = true; _geo.set(k, g); } return g; }
 function smat(hex) { let m = _mat.get(hex); if (!m) { m = new THREE.MeshLambertMaterial({ color: hex }); _mat.set(hex, m); } return m; }
-let _shineMat = null, _chasmShimmerMat = null, _abyssVoidMat = null, _chuteRingGeo = null, _shardCoreGeo = null;
+let _shineMat = null, _chasmShimmerMat = null, _abyssVoidMat = null, _chasmNightRimMat = null, _chuteRingGeo = null, _shardCoreGeo = null;
 function chuteRingGeo() {
   if (_chuteRingGeo) return _chuteRingGeo;
   const b = createBatch();
@@ -942,13 +942,30 @@ export function createView(scene, world, sim, opts = {}) {
       shimmer.position.set(0, -0.31, 0);
       g.add(shimmer);
       view.extras.chasmShimmer = shimmer;
+      // Night moonlight rim highlight so chasms remain unmistakably crisp outside the Ch 5 headlamp center
+      if (lane.sky === 'night') {
+        const rimMat = _chasmNightRimMat || (_chasmNightRimMat = new THREE.MeshBasicMaterial({ color: '#86CCE8', transparent: true, opacity: 0.72, fog: false }));
+        const rimF = new THREE.Mesh(sgeo(COLS * 2 + 1.4, 0.02, 0.06), rimMat); rimF.position.set(0, 0.015, 0.46);
+        const rimB = new THREE.Mesh(sgeo(COLS * 2 + 1.4, 0.02, 0.06), rimMat); rimB.position.set(0, 0.015, -0.46);
+        g.add(rimF, rimB);
+      }
     }
     if (lane.holes?.size && !lane.summitVoid) {
       const voidMat = _abyssVoidMat || (_abyssVoidMat = new THREE.MeshBasicMaterial({ color: '#071326' }));
+      const nightRim = lane.sky === 'night'
+        ? (_chasmNightRimMat || (_chasmNightRimMat = new THREE.MeshBasicMaterial({ color: '#86CCE8', transparent: true, opacity: 0.72, fog: false })))
+        : null;
       for (const hx of lane.holes) {
         const pit = new THREE.Mesh(sgeo(0.84, 0.04, 0.84), voidMat);
         pit.position.set(hx, -0.27, 0);
         g.add(pit);
+        if (nightRim) {
+          const r1 = new THREE.Mesh(sgeo(0.94, 0.018, 0.055), nightRim); r1.position.set(hx, 0.022,  0.45);
+          const r2 = new THREE.Mesh(sgeo(0.94, 0.018, 0.055), nightRim); r2.position.set(hx, 0.022, -0.45);
+          const r3 = new THREE.Mesh(sgeo(0.055, 0.018, 0.86), nightRim); r3.position.set(hx - 0.45, 0.022, 0);
+          const r4 = new THREE.Mesh(sgeo(0.055, 0.018, 0.86), nightRim); r4.position.set(hx + 0.45, 0.022, 0);
+          g.add(r1, r2, r3, r4);
+        }
       }
     }
 
@@ -1999,6 +2016,19 @@ export function createView(scene, world, sim, opts = {}) {
         burst(ax, 0.40, -al, '#FFE07A', reduced ? 4 : 8, 2.0, 2.4, 0.46, 0.92);
         burst(ax, 0.42, -al, '#9CEEFF', reduced ? 3 : 6, 1.8, 2.1, 0.42, 0.82);
         shake(0.06); landSquash = 0.95;
+      }
+      if (e.type === 'serac_brace') {
+        const ax = e.x ?? s.x, al = e.lane ?? s.lane;
+        spawnRing(ax, 0.14, -al, '#8EEBFF', 2.9, 0.48);
+        spawnRing(ax, 0.18, -al, '#FFE07A', 2.1, 0.36);
+        spray(ax, 0.45, -al, e.dir || 1, 0, '#DFF6FF', reduced ? 5 : 14, 3.4, 2.2, 0.52, 0.96);
+        burst(ax, 0.45, -al, '#FFE07A', reduced ? 3 : 8, 2.1, 2.5, 0.46, 0.88);
+        shake(0.11); landSquash = 1.0;
+      }
+      if (e.type === 'o2_breath') {
+        const ox = e.x ?? s.x, ol = e.lane ?? s.lane;
+        spawnRing(ox, 0.16, -ol, '#6FD8FF', 1.9, 0.40);
+        burst(ox, 0.65, -ol, '#C8F4FF', reduced ? 2 : 6, 0.9, 2.0, 0.48, 0.68);
       }
       if (e.type === 'wind_warn') {
         const wdir = e.dir || s.zoneWind?.dir || 1;

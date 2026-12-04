@@ -385,7 +385,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         windEdgeEl.dataset.phase = phase;
         windEdgeEl.dataset.sheltered = sheltered ? '1' : '0';
         windLbEl.innerHTML = mode === 'shelter' ? '🪨 Укрытие за скалой'
-          : mode === 'warn' ? 'Шквал<i>·</i>Зажми <kbd>E</kbd><i>/</i><kbd>Shift</kbd>' : 'ШКВАЛ!';
+          : mode === 'warn' ? 'Шквал<i>·</i>скоро порыв' : 'ШКВАЛ!';
       }
       windBar = -1; windTone = ''; windEk = -1;
       windBarEl.style.background = '';
@@ -443,11 +443,16 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       for (const e of events) {
         if ((e.type === 'pickup' && (e.kind === 'token_flag' || e.kind === 'litter')) || e.type === 'avalanche_end' || e.type === 'litter_streak' || e.type === 'near_miss' || e.type === 'golden_yak'
           || ((e.type === 'perfect_brace' || e.type === 'clean_leap') && e.bonus > 0)) popTokens(state);
+        const hasO2Breath = events.some((ev) => ev.type === 'o2_breath');
         // K2 skill beats: crisp floating pops by the climber (never the top-centre toast slot)
-        if (e.type === 'perfect_brace') nearPop('✦ Идеальный упор!' + (e.bonus ? ' +' + e.bonus : ''));
-        if (e.type === 'clean_leap' && e.bonus > 0) nearPop('⛏ Чистый прыжок +' + e.bonus);
+        if (e.type === 'perfect_brace') nearPop('✦ Идеальный упор!' + (e.bonus ? ' +' + e.bonus : '') + (hasO2Breath ? ' · O₂+' : ''));
+        if (e.type === 'clean_leap' && (e.bonus > 0 || hasO2Breath)) nearPop('⛏ Чистый прыжок' + (e.bonus ? ' +' + e.bonus : '') + (hasO2Breath ? ' · O₂+' : ''));
         if (e.type === 'ice_brake') nearPop(e.clutch ? '❄ Тормоз у края!' : '❄ Тормоз!');
         if (e.type === 'shove_arrest') nearPop('⛏ Упор на ветру!');
+        if (e.type === 'serac_brace') nearPop('⛏ Отбил серак!' + (hasO2Breath ? ' · O₂+' : ''));
+        if (e.type === 'o2_breath') {
+          const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp');
+        }
         if (e.type === 'alpine_flow_on') nearPop('✨ Поток · ×2!');
         if (e.type === 'near_miss') nearPop('✨ Близко! +1');
         if (e.type === 'golden_yak') toast('✨ Золотой як!', '+3 флажка и горячий чай', 2200);
@@ -475,7 +480,15 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
           else if (e.rock) nearPop('🪨 Укрытие');
         } else if (e.type === 'wind_shelter' && e.sail && !sailSeen) { sailSeen = true; toast('⛵ Парус ветра!', e.boosted ? 'порыв подтолкнул вверх по склону' : 'парка поймала ветер — ты на месте', 1500); }
         else if (e.type === 'wind_shelter' && !e.sail && !shelterSeen) { shelterSeen = true; toast(e.anchored ? 'Ледоруб удержал!' : 'Укрытие за скалой!', 'ветер прошёл мимо', 1600); }
-        if (e.type === 'fork_choice') toast(`Выбран путь: ${e.branch.name}`, e.branch.flagBonus > 1 ? 'на этом участке флажки ×2' : 'новый участок маршрута', 2100);
+        if (e.type === 'fork_choice') {
+          const perkSub = {
+            tea: 'горячий чай и флажки ×2',
+            axe_rope: 'ледоруб ★, верёвка и тайник впереди',
+            flow: e.branch.flagBonus > 1 ? 'Поток включён и флажки ×2' : 'Поток включён и снаряжение впереди',
+            o2: 'кислород 100% и тайник впереди',
+          }[e.branch.entryPerk] || (e.branch.flagBonus > 1 ? 'на этом участке флажки ×2' : 'впереди тайник со снаряжением');
+          toast(`Путь: ${e.branch.name}`, perkSub, 2200);
+        }
         if (e.type === 'slide' && !slidSeen) { slidSeen = true; toast('Гладкий лёд', isK2 ? 'зажми E / Shift, и ледоруб затормозит' : 'скользишь до упора · кошки держат', 2000); }
         if (e.type === 'avalanche_warn') toast('Лавина!', 'беги вверх и не останавливайся', 2000);
         if (e.type === 'avalanche_end') toast('Ушла от лавины!', `+${e.bonus} флажков`, 1800);
@@ -545,7 +558,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       shownAlt += (target - shownAlt) * 0.25; if (Math.abs(target - shownAlt) < 1) shownAlt = target;
       const txt = fmt(Math.round(shownAlt)); if (txt !== lastAltTxt) { altEl.textContent = txt; lastAltTxt = txt; }
       const bNow = world?.biomeAt ? world.biomeAt(state.lane) : biomeAt(state.lane);
-      const place = bNow.name;
+      const curLaneForPlace = world?.getLane ? world.getLane(state.lane) : null;
+      const place = curLaneForPlace?.biomeName || bNow.name;
       if (place !== lastPlace) { if (lastPlace) toast(place, `${fmt(world?.altitudeAt ? world.altitudeAt(state.lane) : altitudeAt(state.lane))} м`, 1800); lastPlace = place; placeEl.textContent = place; }
       // Tea badge: only while there is tea (hits you can still take); hidden at 0 so the right column stays clean
       const tea = state.shield || 0;
@@ -574,7 +588,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
           sp.title = kit.chipTitle || kit.name;
           box.appendChild(sp);
         }
-        for (const id of (state.twists || []).slice(0, 3)) {
+        for (const id of (state.twists || []).slice(0, 4)) {
           const card = CARD_BY_ID.get(id);
           if (!card) continue;
           const sp = document.createElement('span');
@@ -615,13 +629,14 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       const nightCone = (isK2 && bNow.sky === 'night') || th === 'after_dark' || th === 'aurora';
       set('nc', nightCone, (v) => { coneOn = v; coneEl.classList.toggle('on', v); if (v) syncVeilTransforms(); });
       set('ncd', isK2 && bNow.sky === 'night', (v) => coneEl.classList.toggle('deep', v));
+      set('ncb', !!(isK2 && state.modifiers?.widensNightCone), (v) => coneEl.classList.toggle('bright', v));
       // oxygen: shown from Death Zone / K2 Bottleneck up
       const o2on = state.lane >= o2From && state.lane < summitLane && !state.summited;
       set('o2on', o2on, (v) => $('hud-o2').classList.toggle('on', v));
       if (o2on) {
         set('o2w', Math.round(state.o2 * 200), (v) => { $('hud-o2bar').style.transform = `scaleX(${v / 200})`; });
         set('o2low', state.o2 < 0.28, (v) => $('hud-o2').classList.toggle('low', v));
-        set('o2p', state.o2Pause > 0, (v) => $('hud-o2').classList.toggle('paused', v));
+        set('o2p', !!(state.o2PausedNow || state.o2Pause > 0), (v) => $('hud-o2').classList.toggle('paused', v));
       }
       set('scta', !!state.summitWait, (v) => $('hud-summit-cta').classList.toggle('on', v));
       // weather forecast strip (current phase + clear upcoming phase so storms feel fair and readable)

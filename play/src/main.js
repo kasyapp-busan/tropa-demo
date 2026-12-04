@@ -863,10 +863,11 @@ async function boot() {
       beginK2Run();
     }
   }
-  // K2: every run from Base Camp (Run 1 included) opens the 1-of-3 starter kit sheet.
+  // K2: EVERY climb (Base Camp AND unlocked Camp I–V restarts) opens the Starter Kit sheet;
+  // restarting from Camp II–V also grants 1 altitude-appropriate campfire card draft so you never enter late chapters naked!
   function beginK2Run() {
     if (mode !== 'play' || world?.mountain !== 'k2' || sim.state.started) return;
-    if (runStartLane === 0 && !sim.state.starterKit && !sim.state.summitExplore && !AUTOPLAY && !CAMP_CARD_DEMO && !GIFT_DEMO) {
+    if (!sim.state.starterKit && !sim.state.summitExplore && !AUTOPLAY && !CAMP_CARD_DEMO && !GIFT_DEMO) {
       openStarterKit();
       return;
     }
@@ -876,7 +877,7 @@ async function boot() {
     const names = [...new Set((world.overrides || []).map((o) => o.name))].slice(0, 2).join(', ');
     const firstRun = k2RunsDone() === 0;
     const tail = firstRun ? 'Иди по тропе: WASD или стрелки.' : 'Ледоруб — E / Shift.';
-    setTimeout(() => { if (mode === 'play' && world.mountain === 'k2' && !kitPick) { audio.play('radio'); hud.radio(names ? `K2 сегодня: ${names}. ${tail}` : tail, 4200); } }, delay);
+    setTimeout(() => { if (mode === 'play' && world.mountain === 'k2' && !kitPick && !sim?.state?.pendingCamp) { audio.play('radio'); hud.radio(names ? `K2 сегодня: ${names}. ${tail}` : tail, 4200); } }, delay);
   }
   function openStarterKit() {
     const d = save.get();
@@ -893,6 +894,15 @@ async function boot() {
         save.set({ lastK2Kit: kitId });
         audio.play('unlock');
         if (kit) hud.toast(`${kit.icon} ${kit.name}`, 'в рюкзаке на весь путь', 1700);
+        // Restarting from Camp II–V: offer 1 immediate campfire card tailored to this camp's altitude
+        const startCamp = runStartLane > 0 ? (world.camps || []).find((c) => Math.abs(c.lane - runStartLane) <= 4) : null;
+        if (startCamp && startCamp.band >= 2 && !sim.state.campCardsDone.has(startCamp.band)) {
+          sim.state.campCardsDone.add(startCamp.band);
+          const cards = rollCampCards(sim.state, world);
+          sim.state.pendingCamp = { band: startCamp.band, lane: sim.state.lane, name: startCamp.name, key: startCamp.key, cards };
+          openCampChoiceModal(sim.state.pendingCamp);
+          return;
+        }
         k2IntroRadio(1300);
       },
     });
@@ -909,7 +919,7 @@ async function boot() {
     crevasse: 'Трещина не прощает спешки. Дождись лестницу прямо перед собой — или зацепись ледорубом.',
     stream: 'Ледяная вода забрала. Прыгай на льдину, когда она прямо перед тобой.',
     avalanche: 'Лавина догнала. Услышишь гул — только вверх, без остановок.',
-    serac: 'Сорвался серак. Перед обвалом лёд трещит — отступи на шаг и пережди.',
+    serac: 'Сорвался серак. Перепрыгни обвал кнопкой E / Shift или зажми ледоруб, чтобы устоять.',
     oxygen: 'Кислород кончился. В Горлышке подбирай баллоны — они лежат у тихих рядов.',
     vulture: 'Бородач не ждёт тех, кто долго стоит. Иди, пусть даже медленно.',
     queue: 'На перилах тесно. Жди просвет между связками и проходи в него.',
@@ -1239,7 +1249,7 @@ async function boot() {
 
   // ---------- ?qa=1 only: deterministic jump/inspect hooks for headless 1440×900 checks ----------
   if (params.get('qa') === '1') {
-    const SPOTS = { base: [0], chasm: [11, 'leap'], holes: [20], wind: [28], windStorm: [28, 'brace'], chimney: [209], pyramid: [420], sunrise: [1180], summit: [1200] };
+    const SPOTS = { base: [0], chasm: [11, 'leap'], holes: [20], wind: [28], windStorm: [28, 'brace'], chimney: [209], fork: [247], pyramid: [420], shoulder: [630], bottleneck: [848], queue: [1150], sunrise: [1180], summit: [1200] };
     const closeAll = () => { clearTimeout(resultsTimer); resultsTimer = 0; tutorialActive = null; hud.hideTutorial?.(); summitUI.close(); summitUI.hideCard(); shell.hide(); game.paused = false; hud.setPaused(false); campGiftPause = false; kitPick = false; };
     function triggerWind(phase = 'warn') {
       const s = sim?.state;
@@ -1599,6 +1609,8 @@ async function boot() {
       if (e.type === 'clean_leap') audio.play('clean_leap');
       if (e.type === 'ice_brake') audio.play('ice_brake');
       if (e.type === 'shove_arrest') { audio.play('shove_arrest'); hitStopT = Math.max(hitStopT, 0.035); }
+      if (e.type === 'serac_brace') { audio.play('shove_arrest'); hitStopT = Math.max(hitStopT, 0.045); }
+      if (e.type === 'o2_breath') audio.play('oxygen');
       if (e.type === 'wind_shove') audio.play('gust');
       if (e.type === 'crate_bump') audio.play('crate_bump');
       if (e.type === 'crate_smash') { audio.play('crate_smash', e.kind === 'cache'); hitStopT = Math.max(hitStopT, 0.04); }

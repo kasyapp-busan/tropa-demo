@@ -131,7 +131,7 @@ export const K2_CHUNKS = [
       r('safe', 'relax'),
       r('chasm', 'build', { bridges: 1 }),
       r('safe', 'fade'),
-      r('porters', 'build'),
+      r('climbers', 'build'),
       r('safe', 'build'),
       r('chasm', 'peak', { bridges: 1 }),
       r('safe', 'fade'),
@@ -169,7 +169,7 @@ export const K2_CHUNKS = [
       r('safe_rock', 'relax', { refuge: true }),
     ],
   },
-  // 5. Chimney Squeeze (Ch 2–3, 9 lanes) — House's Chimney tight walls, holes & boulder chutes
+  // 5. Chimney Squeeze (Ch 2–3, 9 lanes) — House's Chimney tight walls, holes & leapable boulder chutes
   {
     id: 'chimney_squeeze', name: 'Щель Дымохода', chapters: [2, 3], silhouette: 'chimney_slot', wave: 'peak',
     tags: ['rock', 'narrow'],
@@ -177,17 +177,17 @@ export const K2_CHUNKS = [
       r('safe_rock', 'relax'),
       r('climbers', 'build'),
       r('falling_rock', 'peak'),
-      r('safe_rock', 'build', { narrow: true, holes: 2 }),
+      r('safe_rock', 'build', { narrow: true, holes: 1 }),
       r('chute', 'peak', { riskyTea: true }),
-      r('safe_rock', 'fade', { narrow: true, holes: 1 }),
+      r('safe_rock', 'fade', { narrow: true, holes: 1, cover: true }),
       r('falling_rock', 'peak'),
       r('snowballs', 'fade'),
       r('safe_rock', 'relax', { refuge: true }),
     ],
   },
-  // 6. Glacier Mirror (Ch 1, 2, 4, 9 lanes) — paired glassy ice slide with off-line holes + open chasm
+  // 6. Glacier Mirror (Ch 1, 4, 9 lanes) — paired glassy ice slide with off-line holes + open chasm (Ch 2 stays rocky!)
   {
-    id: 'glacier_mirror', name: 'Зеркало ледника', chapters: [1, 2, 4], silhouette: 'ice_slide', wave: 'build',
+    id: 'glacier_mirror', name: 'Зеркало ледника', chapters: [1, 4], silhouette: 'ice_slide', wave: 'build',
     tags: ['ice', 'void', 'slide'],
     rows: [
       r('safe_ice', 'relax'),
@@ -201,15 +201,15 @@ export const K2_CHUNKS = [
       r('safe_ice', 'relax', { refuge: true }),
     ],
   },
-  // 7. Rockfall Gallery (Ch 2–4, 9 lanes) — chute boulders shattering fragile cornices into holes
+  // 7. Rockfall Gallery (Ch 2–3, 9 lanes) — chute boulders shattering fragile cornices into leapable holes
   {
-    id: 'rockfall_gallery', name: 'Галерея камнепада', chapters: [2, 3, 4], silhouette: 'chute_cascade', wave: 'peak',
+    id: 'rockfall_gallery', name: 'Галерея камнепада', chapters: [2, 3], silhouette: 'chute_cascade', wave: 'peak',
     tags: ['rock', 'chute'],
     rows: [
       r('safe_rock', 'relax'),
       r('falling_rock', 'build'),
       r('chute', 'peak', { fragile: true, riskyTea: true }),
-      r('safe_rock', 'build', { holes: 2 }),
+      r('safe_rock', 'build', { holes: 1, cover: true }),
       r('snowballs', 'peak'),
       r('chute', 'peak', { fragile: true }),
       r('safe_rock', 'fade', { cover: true }),
@@ -217,15 +217,15 @@ export const K2_CHUNKS = [
       r('safe_rock', 'relax', { refuge: true }),
     ],
   },
-  // 8. Pyramid Switchback (Ch 3–4, 11 lanes) — Black Pyramid basalt cover, chutes & crisp holes
+  // 8. Pyramid Switchback (Ch 3, 11 lanes) — Black Pyramid basalt cover, leapable chutes & crisp chasm
   {
-    id: 'pyramid_switchback', name: 'Серпантин Пирамиды', chapters: [3, 4], silhouette: 'basalt_spire', wave: 'peak',
+    id: 'pyramid_switchback', name: 'Серпантин Пирамиды', chapters: [3], silhouette: 'basalt_spire', wave: 'peak',
     tags: ['rock', 'wind', 'narrow'],
     rows: [
       r('safe_rock', 'relax'),
       r('climbers', 'build'),
       r('falling_rock', 'build'),
-      r('safe_rock', 'fade', { narrow: true, holes: 2, cover: true }),
+      r('safe_rock', 'fade', { narrow: true, holes: 1, cover: true }),
       r('falling_rock', 'peak'),
       r('chute', 'peak', { riskyTea: true }),
       r('safe_rock', 'build', { cover: true }),
@@ -235,14 +235,14 @@ export const K2_CHUNKS = [
       r('safe_rock', 'relax', { refuge: true }),
     ],
   },
-  // 9. Cornice Knife (Ch 3–5, 8 lanes) — fragile cornices beside holes & rockfall
+  // 9. Cornice Knife (Ch 3–5, 8 lanes) — fragile cornices beside crisp holes & rockfall
   {
     id: 'cornice_knife', name: 'Нож карниза', chapters: [3, 4, 5], silhouette: 'cornice_ridge', wave: 'peak',
     tags: ['rock', 'ridge'],
     rows: [
       r('safe_rock', 'relax'),
       r('falling_rock', 'build'),
-      r('safe_rock', 'fade', { fragile: true, holes: 2, riskyTea: true }),
+      r('safe_rock', 'fade', { fragile: true, holes: 1, riskyTea: true }),
       r('climbers', 'peak'),
       r('falling_rock', 'peak'),
       r('safe_rock', 'fade', { fragile: true, cover: true }),
@@ -250,9 +250,9 @@ export const K2_CHUNKS = [
       r('safe_rock', 'relax', { refuge: true }),
     ],
   },
-  // 10. Prayer Terrace (Ch 1, 3, 4, 7 lanes) — rhythmic anti-fatigue breather terrace
+  // 10. Prayer Terrace (Ch 1 ONLY, 7 lanes) — base-camp Baltoro approach caravan breather (zero yaks above Ch 1!)
   {
-    id: 'prayer_terrace', name: 'Терраса флажков', chapters: [1, 3, 4], silhouette: 'prayer_arch', wave: 'fade',
+    id: 'prayer_terrace', name: 'Терраса флажков', chapters: [1], silhouette: 'prayer_arch', wave: 'fade',
     tags: ['breather', 'pass'],
     rows: [
       r('safe', 'relax', { refuge: true }),
@@ -262,6 +262,20 @@ export const K2_CHUNKS = [
       r('porters', 'peak'),
       r('snowballs', 'fade'),
       r('safe', 'relax', { refuge: true }),
+    ],
+  },
+  // 10b. Ridge Bivouac (Ch 2–4, 7 lanes) — high-altitude breather terrace (climbers & ropes only, zero base-camp yaks!)
+  {
+    id: 'ridge_bivouac', name: 'Уступ бивака', chapters: [2, 3, 4], silhouette: 'prayer_arch', wave: 'fade',
+    tags: ['breather', 'rock', 'pass'],
+    rows: [
+      r('safe_rock', 'relax', { refuge: true, cover: true }),
+      r('climbers', 'build'),
+      r('rope', 'fade', { holes: 1, riskyTea: true }),
+      r('snowballs', 'build'),
+      r('falling_rock', 'peak'),
+      r('climbers', 'fade'),
+      r('safe_rock', 'relax', { refuge: true }),
     ],
   },
   // 11. Shoulder Chasms (Ch 4–5, 11 lanes) — dramatic platformless chasms, glassy slides & falling ice
@@ -388,7 +402,7 @@ export const K2_RECIPES = {
   black_pyramid: [['safe_rock', 1], ['falling_rock', 3], ['snowballs', 3], ['climbers', 2], ['chute', 2], ['serac', 1], ['rope', 1]],
   blue_glacier: [['safe_ice', 1], ['slide', 2], ['chasm', 2], ['snowballs', 3], ['falling_ice', 3], ['serac', 1]],
   karakoram_ridge: [['rope', 1], ['falling_rock', 3], ['snowballs', 3], ['climbers', 3], ['chute', 2], ['safe_rock', 1]],
-  prayer_pass: [['safe', 2], ['yaks', 3], ['sherpas', 3], ['porters', 3], ['snowballs', 2]],
+  prayer_pass: [['safe_rock', 2], ['climbers', 3], ['sherpas', 3], ['rope', 2], ['snowballs', 2]],
   serac_field: [['safe_ice', 1], ['falling_ice', 3], ['snowballs', 3], ['chasm', 2], ['slide', 2], ['serac', 2]],
   bottleneck: [['safe_ice', 1], ['headlamps', 3], ['falling_ice', 3], ['snowballs', 2], ['chute', 1], ['serac', 2], ['rope', 1]],
   traverse_ridge: [['rope', 1], ['headlamps', 3], ['falling_ice', 3], ['snowballs', 3], ['serac', 2], ['safe_ice', 1]],
@@ -501,6 +515,7 @@ function fillChunkSpan(chunkMap, start, end, rng, { branchBiome = null, prevRef,
   let lastSil = prevRef?.silhouette || null;
 
   const allowAtCursor = (c, cur) => {
+    if (c.chapters.every((ch) => ch === 1) && cur + c.rows.length > 180) return false;
     for (let i = 0; i < c.rows.length; i++) {
       const ln = cur + i;
       const row = c.rows[i];
@@ -518,17 +533,23 @@ function fillChunkSpan(chunkMap, start, end, rng, { branchBiome = null, prevRef,
     const chapter = k2ChapterAt(cursor).chapter;
     const targetWave = WAVE_CYCLE[waveIdx % WAVE_CYCLE.length];
 
+    const highAltOk = (c) => chapter === 1 || !c.chapters.every((ch) => ch === 1);
     let pool = K2_CHUNKS.filter((c) => c.rows.length <= remaining && c.chapters.includes(chapter) && allowAtCursor(c, cursor));
-    if (!pool.length) pool = K2_CHUNKS.filter((c) => c.rows.length <= remaining && allowAtCursor(c, cursor));
+    if (!pool.length) pool = K2_CHUNKS.filter((c) => c.rows.length <= remaining && highAltOk(c) && allowAtCursor(c, cursor));
     if (!pool.length) break;
 
-    // Fork branch flavor filtering: Ridge/Pass avoid chasms (favor wind & rockfall); Glacier favors ice/chasms/slides
+    // Fork branch flavor filtering:
+    // - blue_glacier / serac_field pull directly from ALL icy/serac/void chunks (so Ch 2 & Ch 3 Left forks ALWAYS play icy/serac!)
+    // - karakoram_ridge / prayer_pass avoid chasms (favor rockfall, wind & chutes)
     if (branchBiome === 'karakoram_ridge') {
       const noVoid = pool.filter((c) => !c.tags.includes('void'));
       if (noVoid.length >= 2) pool = noVoid;
-    } else if (branchBiome === 'blue_glacier' || branchBiome === 'serac_field') {
-      const icy = pool.filter((c) => c.tags.includes('ice') || c.tags.includes('serac') || c.tags.includes('void') || c.tags.includes('night'));
+    } else if (branchBiome === 'blue_glacier') {
+      const icy = K2_CHUNKS.filter((c) => c.rows.length <= remaining && highAltOk(c) && allowAtCursor(c, cursor) && (c.tags.includes('slide') || c.tags.includes('void') || c.tags.includes('ice')));
       if (icy.length >= 2) pool = icy;
+    } else if (branchBiome === 'serac_field') {
+      const seracy = K2_CHUNKS.filter((c) => c.rows.length <= remaining && highAltOk(c) && allowAtCursor(c, cursor) && (c.tags.includes('serac') || c.tags.includes('void') || c.tags.includes('ice')));
+      if (seracy.length >= 2) pool = seracy;
     } else if (branchBiome === 'prayer_pass') {
       const warm = pool.filter((c) => !c.tags.includes('void'));
       if (warm.length >= 2) pool = warm;
@@ -539,7 +560,7 @@ function fillChunkSpan(chunkMap, start, end, rng, { branchBiome = null, prevRef,
 
     let contrasted = pool.filter((c) => noPrevClash(c) && noEndClash(c));
     if (!contrasted.length) {
-      contrasted = K2_CHUNKS.filter((c) => c.rows.length <= remaining && allowAtCursor(c, cursor) && noPrevClash(c) && noEndClash(c));
+      contrasted = K2_CHUNKS.filter((c) => c.rows.length <= remaining && highAltOk(c) && allowAtCursor(c, cursor) && noPrevClash(c) && noEndClash(c));
     }
     if (!contrasted.length) break;
     pool = contrasted;
@@ -634,28 +655,27 @@ function buildK2Layout(baseSeed) {
     }
   }
 
-  // 4 structural chunk-aligned route forks (Ch 2, Ch 3, Ch 4, Ch 5)
-  // Left = Ice & Chasms (synergizes with Leaper / Crampons); Right = Windy Ridge & Rockfall (synergizes with Crampons / Wind-Sail)
+  // 4 distinct tactical route forks (Ch 2, Ch 3, Ch 4, Ch 5) — both sides grant immediate entry perks + distinct terrain!
   const forks = [
     {
       idx: 0, chapter: 2, lane: 248, branchFrom: 250, len: 60, chosen: null,
-      left:  { id: 'blue_glacier', name: 'Синий ледник', sky: 'glacier', ground: 'deepice', tag: '← Лёд и трещины · ×2 флажки', flagBonus: 2 },
-      right: { id: 'karakoram_ridge', name: 'Нож Каракорума', sky: 'ridge', ground: 'obsidian', tag: 'Скальный гребень · без трещин →', flagBonus: 1 },
+      left:  { id: 'blue_glacier', name: 'Синий разлом', sky: 'glacier', ground: 'deepice', tag: '← Разлом · верёвка и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'axe_rope' },
+      right: { id: 'karakoram_ridge', name: 'Скальный кулуар', sky: 'ridge', ground: 'obsidian', tag: 'Кулуар · чай и ×2 →', flagBonus: 2, entryPerk: 'tea' },
     },
     {
       idx: 1, chapter: 3, lane: 448, branchFrom: 450, len: 60, chosen: null,
-      left:  { id: 'serac_field', name: 'Лабиринт сераков', sky: 'glacier', ground: 'ice', tag: '← Сераки и трещины · снаряжение', flagBonus: 1, bonusGear: true },
-      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'Алый перевал · ×2 флажки →', flagBonus: 2 },
+      left:  { id: 'serac_field', name: 'Лабиринт сераков', sky: 'glacier', ground: 'ice', tag: '← Сераки · Поток и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'flow' },
+      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'Перевал · чай и ×2 →', flagBonus: 2, entryPerk: 'tea' },
     },
     {
       idx: 2, chapter: 4, lane: 668, branchFrom: 670, len: 60, chosen: null,
-      left:  { id: 'blue_glacier', name: 'Ледяной разлом', sky: 'glacier', ground: 'deepice', tag: '← Лёд и разломы · снаряжение', flagBonus: 1, bonusGear: true },
-      right: { id: 'karakoram_ridge', name: 'Гребень Плеча', sky: 'k2_dusk', ground: 'obsidian', tag: 'Гребень Плеча · ×2 флажки →', flagBonus: 2 },
+      left:  { id: 'blue_glacier', name: 'Ледяное зеркало', sky: 'glacier', ground: 'deepice', tag: '← Лёд · ледоруб и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'axe_rope' },
+      right: { id: 'karakoram_ridge', name: 'Шквальный гребень', sky: 'k2_dusk', ground: 'obsidian', tag: 'Гребень · Поток и ×2 →', flagBonus: 2, entryPerk: 'flow' },
     },
     {
       idx: 3, chapter: 5, lane: 888, branchFrom: 890, len: 60, chosen: null,
-      left:  { id: 'serac_field', name: 'Ледяной кулуар', sky: 'night', ground: 'blueice', tag: '← Ледяной кулуар · снаряжение', flagBonus: 1, bonusGear: true },
-      right: { id: 'karakoram_ridge', name: 'Ночной траверс', sky: 'night', ground: 'obsidian', tag: 'Ночной траверс · ×2 флажки →', flagBonus: 2 },
+      left:  { id: 'serac_field', name: 'Кислородная полка', sky: 'night', ground: 'blueice', tag: '← Полка · полный O₂ и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'o2' },
+      right: { id: 'karakoram_ridge', name: 'Ночной штурм', sky: 'night', ground: 'obsidian', tag: 'Штурм · Поток и ×2 →', flagBonus: 2, entryPerk: 'flow' },
     },
   ];
   const forkByLane = new Map();
@@ -760,15 +780,35 @@ function buildK2Layout(baseSeed) {
     return null;
   };
 
-  // 3 weather squall pockets spaced across Ch 2, Ch 4, Ch 6
-  const st1From = r.int(316, 336);
-  const st2From = r.int(600, 628);
-  const st3From = r.int(1040, 1085);
-  const storms = [
-    { from: st1From, to: st1From + r.int(26, 36), phase: r.range(0, WEATHER_PERIOD) },
-    { from: st2From, to: st2From + r.int(28, 38), phase: r.range(0, WEATHER_PERIOD) },
-    { from: st3From, to: st3From + r.int(28, 40), phase: r.range(0, WEATHER_PERIOD) },
+  // 2 atmospheric weather squall / sunbreak pockets STRICTLY disjoint from all Wind Zones, camps, forks & avalanches!
+  // Zero double-weather HUD pileups and zero whiteouts hiding holes during a wind shove.
+  const isStormBlocked = (ln) => (
+    cpForced.has(ln)
+    || forkReserved.has(ln)
+    || windZones.some((z) => ln >= z.from - 3 && ln <= z.to + 3)
+    || avalancheLanes.some((av) => ln >= av - 2 && ln <= av + 13)
+    || ln >= K2_SUNRISE_FROM - 2
+  );
+  const rawStormBands = [
+    { from: 454, to: 486 }, // Ch 3 Black Pyramid sunbreak/squall (cleanly between Wind Zones 3 & 4)
+    { from: 912, to: 954 }, // Ch 5 Death Zone high squall (cleanly between Wind Zones 7 & 8)
   ];
+  const storms = [];
+  for (const sb of rawStormBands) {
+    let curLo = sb.from;
+    let bestSpan = null;
+    for (let ln = sb.from; ln <= sb.to + 1; ln++) {
+      if (ln > sb.to || isStormBlocked(ln)) {
+        if (ln - curLo >= 16 && (!bestSpan || (ln - curLo) > (bestSpan[1] - bestSpan[0] + 1))) {
+          bestSpan = [curLo, ln - 1];
+        }
+        curLo = ln + 1;
+      }
+    }
+    if (bestSpan) {
+      storms.push({ from: bestSpan[0], to: bestSpan[1], phase: r.range(0, WEATHER_PERIOD) });
+    }
+  }
 
   // 5 supply caches (one per chapter 1..5)
   const avSet = new Set(avalancheLanes);
@@ -1330,16 +1370,19 @@ export function createK2Adapter(baseSeed, opts = {}) {
     }
 
     // Open Floor Holes (`lane.holes`): genuine spatial traps that synergize with Wind Shoves, Glassy Ice, and Gap Leaps!
+    // Clutter cap: at most 1 hole on chute lanes or after a 2-hole predecessor row so Ch 3–5 read cleanly!
     const holeEligibleType = staticKinds || type === 'chute';
     const allowHoles = holeEligibleType && type !== 'camp' && !isChasmBank && !inAvalRunout && !lane.refuge
       && rowSpec?.waveState !== 'relax' && n >= K2_HOLES_FROM && n < K2_SUNRISE_FROM && !forced;
     if (allowHoles) {
       let targetHoles = rowSpec?.holes ?? 0;
       if (!targetHoles) {
-        if (windZone && rng.chance(0.58)) targetHoles = rng.int(1, 2);
+        if (windZone && rng.chance(0.55)) targetHoles = rng.int(1, 2);
         else if (type === 'slide' && rng.chance(0.62)) targetHoles = rng.int(1, 2);
-        else if (rng.chance(0.28 + 0.14 * d)) targetHoles = rng.int(1, 2);
+        else if (type !== 'chute' && rng.chance(0.24 + 0.10 * d)) targetHoles = rng.int(1, 2);
       }
+      if (type === 'chute') targetHoles = Math.min(targetHoles, 1);
+      if (prevL?.holes?.size >= 2) targetHoles = Math.min(targetHoles, 1);
       if (targetHoles > 0) {
         const cands = [];
         for (let c = -COLS; c <= COLS; c++) {
@@ -1371,9 +1414,9 @@ export function createK2Adapter(baseSeed, opts = {}) {
       }
     }
 
-    // Crumbling snow cornices: roll in at lane 45+ (never on holes, obstacles, refuges, banks, camps)
+    // Crumbling snow cornices: roll in at lane 45+ (never stacked onto 2-hole rows, obstacles, refuges, banks, camps)
     const allowFragile = (staticKinds || type === 'chute') && type !== 'camp' && type !== 'slide' && !isChasmBank && !inAvalRunout
-      && !lane.refuge && rowSpec?.waveState !== 'relax' && n >= 45 && n < K2_SUNRISE_FROM && !forced;
+      && !lane.refuge && rowSpec?.waveState !== 'relax' && n >= 45 && n < K2_SUNRISE_FROM && !forced && lane.holes.size <= 1;
     if (allowFragile && (rowSpec?.fragile || (['abruzzi', 'house_chimney', 'black_pyramid', 'karakoram_ridge', 'serac_field', 'bottleneck', 'traverse_ridge'].includes(biome.id) && rng.chance(0.34)))) {
       for (let c = -COLS; c <= COLS; c++) {
         if (lane.obstacles.has(c) || lane.holes.has(c)) continue;
@@ -1459,11 +1502,20 @@ export function createK2Adapter(baseSeed, opts = {}) {
         }
       }
       // Death Zone / Bottleneck / Summit Push: guaranteed O2 bottle per 8-lane block on calm rows + queue gaps + high camps
+      // Never overwrite a supply/fork gear cache on `path`: place O2 beside it on an adjacent free column instead!
       if (calm && n >= K2_O2_FROM && n < K2_SUMMIT_LANE && !lane.obstacles.has(path) && !lane.holes.has(path)) {
         const b0 = K2_O2_FROM + Math.floor((n - K2_O2_FROM) / K2_O2_STEP) * K2_O2_STEP;
         const from = b0 + makeRng(pickSeed ^ Math.imul(b0 + 3, 40503)).int(0, 2);
         let earlier = false; for (let m = from; m < n; m++) if (!DEADLY.has(getLane(m).type)) { earlier = true; break; }
-        if ((n >= from && !earlier) || K2_QUEUE_GAPS.has(n) || campByLane.has(n)) lane.pickups.set(path, 'o2_bottle');
+        if ((n >= from && !earlier) || K2_QUEUE_GAPS.has(n) || campByLane.has(n)) {
+          const isCache = k2.cacheLanes.has(n) || k2.forkBonusLanes.has(n);
+          let o2Col = path;
+          if (isCache && lane.pickups.has(path)) {
+            const alt = [path + 1, path - 1, path + 2, path - 2].find((c) => Math.abs(c) <= COLS && !lane.obstacles.has(c) && !lane.holes.has(c));
+            if (alt != null) o2Col = alt;
+          }
+          lane.pickups.set(o2Col, 'o2_bottle');
+        }
       }
     }
 
@@ -1500,9 +1552,8 @@ export function createK2Adapter(baseSeed, opts = {}) {
       lane.landmark = k2.landmarks.get(n);
     }
 
-    // Final 25-lane golden sunrise catharsis before K2 Summit
+    // Final 25-lane golden sunrise catharsis before K2 Summit (solid snow shoulders — no alternating drop-slits!)
     if (n >= K2_SUNRISE_FROM && n < K2_SUMMIT_LANE) {
-      lane.ridge = true;
       lane.sunriseBreak = true;
       lane.sky = 'sunrise';
       lane.ground = 'snow';
@@ -1558,9 +1609,16 @@ export function createK2Adapter(baseSeed, opts = {}) {
     k2.rescheduleForkChunks(fork, branch, invalidateFrom, branchTo);
     if (branch.bonusGear) {
       let bonusLane = null;
-      for (let m = invalidateFrom + 6; m <= Math.min(branchTo, invalidateFrom + 28); m++) {
+      for (let m = invalidateFrom + 6; m <= Math.min(branchTo, invalidateFrom + 30); m++) {
         const slot = k2.chunkMap.get(m);
         if (slot?.row?.refuge) { bonusLane = m; break; }
+      }
+      if (bonusLane == null) {
+        const CALM_SET = new Set(['safe', 'safe_ice', 'safe_rock', 'rope']);
+        for (let m = invalidateFrom + 6; m <= Math.min(branchTo, invalidateFrom + 30); m++) {
+          const slot = k2.chunkMap.get(m);
+          if (slot && CALM_SET.has(slot.row.type)) { bonusLane = m; break; }
+        }
       }
       if (bonusLane != null) k2.forkBonusLanes.add(bonusLane);
     }

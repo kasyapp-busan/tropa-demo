@@ -3,9 +3,9 @@
 import { findSafeShortcutTarget } from './world.js';
 import { activeModifierIds } from './k2actions.js';
 
-export const MAX_TWISTS = 3;
+export const MAX_TWISTS = 4;
 
-// Base Camp 1-of-3 Starter Kits (sit in state.starterKit OUTSIDE MAX_TWISTS = 3).
+// Base Camp 1-of-3 Starter Kits (sit in state.starterKit OUTSIDE MAX_TWISTS = 4).
 // Each changes actual gameplay verbs from lane 1 to the summit.
 export const K2_STARTER_KITS = Object.freeze([
   {
@@ -104,6 +104,16 @@ export const CAMP_CARDS = [
     desc: 'Раз за переход между лагерями страховка вытянет тебя обратно на твёрдый уступ при срыве.',
     chipTitle: 'Крюк-страховка: спасёт от срыва раз за участок',
   },
+  {
+    id: 'alpine_lungs',
+    role: 'tool',
+    twist: true,
+    minLane: 740,
+    icon: '🫧',
+    name: 'Горное дыхание',
+    desc: 'Кислород в Зоне смерти тает медленнее, а чистые прыжки и идеальный упор возвращают дыхание.',
+    chipTitle: 'Горное дыхание: медленнее расход O₂ и приток от прыжков/упоров',
+  },
   // Bold Twist (risk-reward & tempo)
   {
     id: 'lucky_thermos',
@@ -161,6 +171,15 @@ export const CAMP_CARDS = [
     desc: 'Удержись точно перед началом шквала: серия идеальных упоров заваривает горячий чай.',
     chipTitle: 'Стальной упор: точный упор на ветру заваривает чай',
   },
+  {
+    id: 'summit_push',
+    role: 'bold',
+    twist: false,
+    minLane: 740,
+    icon: '🏔',
+    name: 'Штурмовой порыв',
+    desc: 'Сразу включает долгий Поток ×2, наполняет кислород, заваривает чай и выдаёт верёвку с ледорубом.',
+  },
 ];
 
 export const CARD_BY_ID = new Map(CAMP_CARDS.map((c) => [c.id, c]));
@@ -209,17 +228,20 @@ export function rollCampCards(state, world, rand = Math.random) {
       : pickOne(safetyPool);
   push(s1);
 
-  // Slot 2: Automatic Tool / Companion (or second recovery card if at 3-twist cap)
+  // Slot 2: Automatic Tool / Companion (or second recovery card if at 4-twist cap)
   if (canAddTwist && toolPool.length) {
-    push(pickOne(toolPool));
+    // At Camp IV–V (lane >= 740, right at the Death Zone), give alpine_lungs a healthy priority if not owned
+    const lungs = lane >= 740 ? toolPool.find((c) => c.id === 'alpine_lungs') : null;
+    push((lungs && rand() < 0.45) ? lungs : pickOne(toolPool));
   } else {
     push(safetyPool.find((c) => !used.has(c.id)));
   }
 
-  // Slot 3: Bold Twist (respect 3-twist cap — only instant bold_shortcut allowed at cap)
+  // Slot 3: Bold Twist (at twist cap or Camp V, always highlight high-tempo summit_push / bold_shortcut!)
   const slot3Pool = canAddTwist ? boldPool : boldPool.filter((c) => !c.twist);
   if (slot3Pool.length) {
-    push(pickOne(slot3Pool));
+    const pushCard = !canAddTwist ? slot3Pool.find((c) => c.id === 'summit_push') : null;
+    push(pushCard || pickOne(slot3Pool));
   }
 
   // Guarantee 3 distinct cards even at twist cap near the summit

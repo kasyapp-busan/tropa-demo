@@ -9,6 +9,9 @@ import {
   isHoleAt,
   isBridgeAt,
   zoneWindAt,
+  chuteState,
+  seracState,
+  hazardAt,
   platformAt,
   platformSpan,
 } from './world.js';
@@ -89,7 +92,7 @@ export function findHookPlatform(lane, x, t, tol = HOOK_REACH_TOL) {
   return { mover: plat, targetX: clampedX, span: [a, b], drift: 0 };
 }
 
-// Collect active modifier IDs from both state.twists (capped at MAX_TWISTS = 3)
+// Collect active modifier IDs from both state.twists (capped at MAX_TWISTS = 4)
 // and state.starterKit (dedicated slot outside MAX_TWISTS).
 export function activeModifierIds(state) {
   const ids = new Set();
@@ -125,6 +128,7 @@ export function deriveModifiers(state) {
   const windSail = ids.has('wind_sail') || ids.has('wind_sail_parka');
   const pitonTether = ids.has('piton_tether') || kitBelay;
   const cramponRhythm = ids.has('crampon_rhythm');
+  const alpineLungs = ids.has('alpine_lungs');
 
   const blocksSlide = ids.has('grip_crampons') || cramponRhythm || kitCrampons;
   const blocksWind = false; // wind always stays interactive; crampons weaken shove & widen Perfect Brace!
@@ -136,6 +140,9 @@ export function deriveModifiers(state) {
   const leapPoiseSec = leapSurge ? 0.55 : (kitLeaper ? 0.35 : 0);
   const softensWhiteout = ids.has('bright_lantern') || kitBelay;
   const highlightsHazards = ids.has('bright_lantern') || kitBelay;
+  const widensNightCone = ids.has('bright_lantern') || kitBelay;
+  const o2DrainScale = alpineLungs ? 0.70 : 1;
+  const o2SkillGain = alpineLungs ? 0.22 : 0.08;
   const flowThreshold = cramponRhythm ? 2 : 3;
   const flowGraceSec = cramponRhythm ? 9.5 : 7.5;
   const baseCdScale = kitLeaper ? 0.58 : (cramponRhythm ? 0.78 : 1);
@@ -160,6 +167,7 @@ export function deriveModifiers(state) {
     windSail,
     pitonTether,
     cramponRhythm,
+    alpineLungs,
     // Derived gameplay & visual behaviors
     blocksSlide,
     blocksWind,
@@ -171,6 +179,9 @@ export function deriveModifiers(state) {
     leapPoiseSec,
     softensWhiteout,
     highlightsHazards,
+    widensNightCone,
+    o2DrainScale,
+    o2SkillGain,
     goldRiskyFlags: ids.has('flag_hunt'),
     riskyFlagMultiplier: ids.has('flag_hunt') ? 2 : 1,
     riskyFlagsBrewTea: ids.has('lucky_thermos'),
@@ -315,16 +326,38 @@ function isValidLeapLanding(world, laneObj, ln, col, state, hasLaneT, laneT, t) 
   if (isChasmLane(laneObj.type)) {
     return isBridgeAt(laneObj, col);
   }
+  const destT = hasLaneT ? laneT(ln) : t;
   if (isPlatformLane(laneObj.type)) {
-    return !!findHookPlatform(laneObj, col, hasLaneT ? laneT(ln) : t, 0.42);
+    return !!findHookPlatform(laneObj, col, destT, 0.42);
   }
   if (isObstacleBlocking(laneObj, ln, col, state)) return false;
   if (isHoleAt(laneObj, col)) return false;
+  // Never mark a landing tile as ready if a moving hazard, serac, or chute boulder occupies it at landing arrival (+0.21s)!
+  if (hazardAt(laneObj, col, destT + 0.21)) return false;
   return true;
 }
 
+function leapableMidReason(laneObj, ln, col, state, tForLane) {
+  if (!laneObj || Math.abs(col) > COLS) return null;
+  if (isOpenGapCell(laneObj, ln, col, state)) return isChasmLane(laneObj.type) ? 'chasm' : 'hole';
+  if (laneObj.type === 'chute' && laneObj.chutes) {
+    for (const ch of laneObj.chutes) {
+      if (ch.col !== col) continue;
+      const st = chuteState(ch, tForLane);
+      if (st.warning || st.falling) return 'chute';
+    }
+  }
+  if (laneObj.type === 'serac') {
+    const st = seracState(laneObj, tForLane);
+    if (st.warning || st.sweeping) return 'serac';
+  }
+  return null;
+}
+
 // Resolve the single active contextual [E / Shift] action for K2.
-// Priority: 1. Brace (wind / shove / ice slide / crumbling tile) -> 2. Leap (over open hole or chasm ONLY) -> 3. Anchor.
+// Priority: 1. Active emergencies (slide / wind shove / imminent gust / active serac under feet)
+//           -> 2. Leap (over open hole, chasm, active boulder chute, or sweeping serac lane)
+//           -> 3. Early wind warning Brace -> 4. Fallback anchor.
 export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT = null, precomputedMods = null) {
   if (!world || !state || !state.alive || world.mountain !== 'k2' || state.pendingCamp || state.reviveSpirit?.active) {
     return { ...EMPTY_ACTION };
@@ -335,13 +368,15 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
   const curLaneObj = world.getLane(curLane);
   const mods = precomputedMods || deriveModifiers(state);
   const hasLaneT = typeof laneT === 'function';
+  const curT = hasLaneT ? laneT(curLane) : t;
   const zw = zoneWindAt(world, curLane, t);
 
-  // Helper: locate a valid Gap Leap over an open hole or unbridged chasm (NEVER over solid boulders/enemies).
+  // Helper: locate a valid Gap Leap over an open hole, unbridged chasm, active boulder chute, or sweeping serac.
   function findLeapPrompt() {
     const candidates = [];
     const nextLaneObj = world.getLane(curLane + 1);
-    if (nextLaneObj && isChasmLane(nextLaneObj.type) && isOpenGapCell(nextLaneObj, curLane + 1, curX, state)) {
+    const nextT = hasLaneT ? laneT(curLane + 1) : t;
+    if (nextLaneObj && leapableMidReason(nextLaneObj, curLane + 1, curX, state, nextT)) {
       candidates.push('up');
     }
     const facing = DIR_DELTA[state.facing] ? state.facing : 'up';
@@ -356,7 +391,9 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
       const midX = curX + dx;
       if (midLane < 0 || Math.abs(midX) > COLS) continue;
       const midL = world.getLane(midLane);
-      if (!isOpenGapCell(midL, midLane, midX, state)) continue;
+      const midT = hasLaneT ? laneT(midLane) : t;
+      const reason = leapableMidReason(midL, midLane, midX, state, midT);
+      if (!reason) continue;
 
       let destLane = curLane + 2 * dl;
       const rawTx = curX + 2 * dx;
@@ -381,8 +418,9 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
       }
       if (landX != null) {
         return {
-          ...makePrompt('leap', destLane, landX, state, 1.15, isChasmLane(midL.type)),
+          ...makePrompt('leap', destLane, landX, state, 1.15, reason === 'chasm' || reason === 'serac'),
           dir,
+          leapReason: reason,
           gapLane: midLane,
           gapX: midX,
           curved: landX !== rawTx,
@@ -392,7 +430,7 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
     return null;
   }
 
-  // Priority 1 — Active emergencies (ice slide, active wind shove, or gust blowing right now when exposed)
+  // Priority 1 — Active emergencies (ice slide, active wind shove, gust imminent, or serac sweeping our current lane!)
   const windExposed = !!(
     zw
     && (zw.phase === 'warn' || zw.phase === 'gust')
@@ -401,8 +439,12 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
     && !isObstacleBlocking(curLaneObj, curLane, curX - zw.dir, state)
   );
   const gustImminent = windExposed && (zw.phase === 'gust' || zw.warnFrac >= 0.62);
+  const seracUnderFeet = !!(curLaneObj?.type === 'serac' && (() => {
+    const st = seracState(curLaneObj, curT);
+    return st.warning || st.sweeping;
+  })());
 
-  if (state.sliding || !!state.windShove || gustImminent) {
+  if (state.sliding || !!state.windShove || gustImminent || seracUnderFeet) {
     return makePrompt('brace', curLane, curX, state, 1.15, true);
   }
 

@@ -10,7 +10,7 @@ import {
 } from './mountains/everest.js';
 import {
   K2_BASE_ALT, K2_SUMMIT_ALT, K2_SUMMIT_LANE, K2_SUMMIT_TOP, K2_M_PER_LANE,
-  K2_O2_FROM, K2_QUEUE_LANES, K2_BASE_BIOMES, K2_CHECKPOINT_BANDS, K2_CHAPTERS,
+  K2_O2_FROM, K2_QUEUE_LANES, K2_QUEUE_GAPS, K2_BASE_BIOMES, K2_CHECKPOINT_BANDS, K2_CHAPTERS,
   K2_SUNRISE_FROM, K2_CHUNK_SIZE, K2_PRACTICE_LANES, K2_CHUNKS, K2_LANDMARKS,
   k2O2TankSeconds, k2AltitudeAt, k2BiomeAt, createK2Adapter,
 } from './mountains/k2.js';
@@ -20,7 +20,7 @@ export {
   GATE_LANE, SOUTH_COL_LANE, BALCONY_LANE, STARLIGHT_BAND, RIDGE_BAND,
   SUMMIT_TOP, SUMMIT_POIS, BIOMES, CHECKPOINTS, O2_FROM, QUEUE_LANES, STORM,
   K2_BASE_ALT, K2_SUMMIT_ALT, K2_SUMMIT_LANE, K2_SUMMIT_TOP, K2_M_PER_LANE,
-  K2_O2_FROM, K2_QUEUE_LANES, K2_BASE_BIOMES, K2_CHECKPOINT_BANDS, K2_CHAPTERS,
+  K2_O2_FROM, K2_QUEUE_LANES, K2_QUEUE_GAPS, K2_BASE_BIOMES, K2_CHECKPOINT_BANDS, K2_CHAPTERS,
   K2_SUNRISE_FROM, K2_CHUNK_SIZE, K2_PRACTICE_LANES, K2_CHUNKS, K2_LANDMARKS,
 };
 
@@ -314,6 +314,7 @@ export function createWorld(seed, opts = {}) {
     summitTop: adapter.summitTop,
     o2From: adapter.o2From,
     queueLanes: adapter.queueLanes,
+    queueGaps: adapter.queueGaps || null,
     chapters: adapter.chapters,
     getLane,
     evictBefore,
