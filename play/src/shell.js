@@ -5,7 +5,7 @@ import { altitudeAt, biomeAt } from './world.js';
 import { factFor } from './facts.js';
 import { save } from './save.js';
 import { GIFT_EVERY_MS, GIFT_TOKENS, MORNING_TOKENS, BAG_COST, todayStr, KASYM_BEST_LANE, MAP_COLORS, partnerColor } from './personal.js';
-import { giftNotePresets } from './campcards.js';
+import { giftNotePresets, STARTER_KIT_BY_ID, CARD_BY_ID } from './campcards.js';
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,6 +27,7 @@ const BADGE_ART = {
   k2_pyramid: { bg: ['#6B7590', '#262D42'], how: 'пройди на K2 Чёрную пирамиду (глава 3)', g: '<path d="M4 25 15 6l11 19z" fill="#fff"/><path d="M9.5 18h11M7.6 21.5h14.8" stroke="#262D42" stroke-width="1.6"/>' },
   k2_bottleneck: { bg: ['#8FD8DF', '#2C8F9E'], how: 'пройди на K2 Бутылочное горлышко (глава 5)', g: '<path d="M12 3h6v5c0 2 4 4 4 9v6a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-6c0-5 4-7 4-9z" fill="#fff"/><path d="M11 17h8" stroke="#2C8F9E" stroke-width="1.6"/>' },
   k2_summit: { bg: ['#A99BEA', '#4C3E92'], how: 'дойди до вершины K2, 8 611 м', g: '<path d="M3 27 15 10l12 17z" fill="#fff"/><path d="m15 1.6 1.5 3.2 3.4.4-2.5 2.3.7 3.4-3.1-1.7-3.1 1.7.7-3.4-2.5-2.3 3.4-.4z" fill="#fff"/>' },
+  k2_explorer: { bg: ['#FFE49E', '#4C3E92'], how: 'найди на вершине K2 все 5 памятных мест', g: '<path d="M3 26 15 9l12 17z" fill="#fff"/><path d="m15 1.8 1.3 2.7 2.9.4-2.1 2 .5 2.9-2.6-1.4-2.6 1.4.5-2.9-2.1-2 2.9-.4z" fill="#fff"/><path d="M11 21h8" stroke="#4C3E92" stroke-width="1.6" stroke-linecap="round"/>' },
   avalanche_hero: { bg: ['#9CC7F2', '#4A90E2'], how: 'убеги от лавины до конца погони', g: '<path d="M3 12q6-9 12-2t12-2" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M3 20q6-7 12-2t12-1" stroke="#fff" stroke-width="2.4" fill="none" opacity=".75" stroke-linecap="round"/>' },
   wind_shelter: { bg: ['#B5C0D3', '#5D6C8A'], how: 'спрячься от порыва ветра за скалой', g: '<path d="M4 26v-7l4-5h7l3 4v8z" fill="#fff"/><path d="M14 9h10a2.5 2.5 0 1 0-2.5-2.5M17 13h9a2 2 0 1 1-2 2" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/>' },
   axe_master: { bg: ['#F6B57D', '#D06A2E'], how: 'удержись ледорубом на крутом склоне', g: '<path d="M8 26 20 7" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M13 5.5c4-1.6 9-1 12 1.5-3-.4-5.8.2-7.6 1.6z" fill="#fff"/>' },
@@ -34,7 +35,7 @@ const BADGE_ART = {
   clean_mountain: { bg: ['#A6DB98', '#56A653'], how: 'собери 5 мусора за один забег', g: '<path d="M6 24C6 12 13 6 24 5c0 11-7 19-18 19z" fill="#fff"/><path d="M7 23 17 13" stroke="#56A653" stroke-width="1.8" stroke-linecap="round"/>' },
   mountain_keeper: { bg: ['#7CC6A0', '#2F7D5B'], how: 'собери 30 мусора за все забеги', g: '<path d="M15 26c-6-4-10-7.5-10-12a5 5 0 0 1 10-1.4A5 5 0 0 1 25 14c0 4.5-4 8-10 12z" fill="#fff"/><path d="M11 17c2-3 5-4 8-4-1 3-4 5-8 4z" fill="#2F7D5B"/>' },
 };
-const LEGEND_BADGES = new Set(['everest_summit', 'summit_explorer', 'k2_summit']); // shimmer gold rim: the big ones
+const LEGEND_BADGES = new Set(['everest_summit', 'summit_explorer', 'k2_summit', 'k2_explorer']); // shimmer gold rim: the big ones
 const medal = (id, cls = '') => {
   const a = BADGE_ART[id] || { bg: ['#F7D774', '#E0A22E'], g: '' };
   if (LEGEND_BADGES.has(id)) cls += ' legend';
@@ -156,7 +157,7 @@ const KIT_ART = {
     svg: '<svg viewBox="0 0 64 64"><path d="M2 61h60" stroke="#BFE3F5" stroke-width="2" stroke-linecap="round"/><path d="M14 12h17l1.6 16c8.4.8 15.6 3.2 18.6 7.6 1.6 2.4 1.2 5.6-1 7.4H14z" fill="#3B74B8"/><path d="M14 12h17l.6 6H14z" fill="#22426E"/><path d="M18.5 24h9M18.5 29.5h10" stroke="#E8EEF6" stroke-width="2" stroke-linecap="round"/><path d="M33 29c7.4.8 13.4 3 16.4 6.6" stroke="#6E9AD2" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M16 37.5h21" stroke="#9CC0E8" stroke-width="2.4" stroke-linecap="round"/><rect x="12" y="43" width="41" height="5" rx="2.2" fill="#1A2A44"/><path d="M16 48v3M28 48v3M40 48v3" stroke="#8C9AB0" stroke-width="2"/><path d="M13 51h38l6-1.6" stroke="#B9C6D6" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M16 52l1.6 7.4 1.6-7.4M24.5 52l1.6 7.4 1.6-7.4M33 52l1.6 7.4 1.6-7.4M41.5 52l1.6 7.4 1.6-7.4" fill="#EEF3F8" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path d="M52 47.4l9 1.8-9 2.4zM51 51.4l7.4 3.8-8.2-.6z" fill="#EEF3F8" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path class="ke-glint" d="M7.6 57.6l3-1.4M5.6 54.2h3.6M8 50.6l2.6 1.6" stroke="#7FD3E6" stroke-width="1.6" stroke-linecap="round"/></svg>',
   },
   kit_belay: {
-    role: 'belay', label: 'Страховка', perks: ['Спасение из провала на каждом участке', 'Ясный свет в буране', 'Камнепады видны раньше'],
+    role: 'belay', label: 'Страховка', perks: ['Спасение из провала на каждом участке', 'Яркий фонарь в темноте и буране', 'Камнепады видны раньше'],
     svg: '<svg viewBox="0 0 64 64"><circle class="ke-glow" cx="40" cy="27" r="17" fill="#FFD27A" opacity=".38"/><g fill="none" stroke-linecap="round"><ellipse cx="19" cy="47.4" rx="14.6" ry="9.2" stroke="#9E3F2C" stroke-width="4.4"/><ellipse cx="19" cy="45.2" rx="14.6" ry="9.2" stroke="#D46A4E" stroke-width="4.4"/><ellipse cx="19" cy="45.2" rx="14.6" ry="9.2" stroke="#F6BCA8" stroke-width="1.2" stroke-dasharray="2.2 3.2"/><path d="M32.6 50.4c4.6 2.8 9.4 3.6 13.4 2.8" stroke="#D46A4E" stroke-width="4"/></g><path d="M48 52.2l13-2.8-12.6 5.8z" fill="#C7D2DF" stroke="#6C7C94" stroke-width="1.1" stroke-linejoin="round"/><circle cx="47.6" cy="53.4" r="3.4" fill="none" stroke="#6C7C94" stroke-width="2"/><path d="M33.5 13a6.5 6.5 0 0 1 13 0" fill="none" stroke="#33405C" stroke-width="2.4" stroke-linecap="round"/><path d="M32 13h16l-2 4H34z" fill="#33405C"/><rect x="33" y="17" width="14" height="19" rx="3" fill="#FFF1C8" stroke="#33405C" stroke-width="2"/><path d="M37.6 17.6v17.8M42.4 17.6v17.8" stroke="#33405C" stroke-width="1.2" opacity=".5"/><path class="ke-flame" d="M40 22.4c2.6 2.4 2.8 5.4 0 7.6-2.8-2.2-2.6-5.2 0-7.6z" fill="#F29A3E"/><path d="M40 25.4c1 1 1.1 2.2 0 3.2-1-1-1-2.2 0-3.2z" fill="#FFE79A"/><path d="M32 36h16l-1.6 3.4H33.6z" fill="#232E46"/></svg>',
   },
 };
@@ -166,10 +167,10 @@ KIT_ART.kit_scout = KIT_ART.kit_belay;
 // K2 death causes added by the redesign. main.js k2Radio() returns null for causes it does not know yet,
 // so the results journal falls back to this copy (same radio strip, no stats).
 export const K2_CAUSE_COPY = {
-  chasm: 'Трещина оказалась шире шага. У самого края жми E и перепрыгивай одним махом.',
-  hole: 'Под ногами открылся провал во льду. Видишь тёмный просвет? Перепрыгни его, не наступай.',
+  chasm: 'Трещина оказалась шире шага. У самого края нажми E / Shift и перепрыгни одним махом.',
+  hole: 'Под ногами открылся провал во льду. Видишь тёмный просвет? Перепрыгни его кнопкой E / Shift.',
   chasm_shard: 'Льдина задела прямо в прыжке. Пропусти её и прыгай следом, в чистый просвет.',
-  wind_hole: 'Шквал снёс к провалу. Когда ветер начинает выть, зажми E или встань за скалу.',
+  wind_hole: 'Шквал снёс к провалу. Когда ветер начинает выть, зажми E / Shift или встань за скалу.',
 };
 const causeRadio = (cause) => (K2_CAUSE_COPY[cause]
   ? { freq: 'FM 146.5', where: 'БАЗОВЫЙ ЛАГЕРЬ K2', lines: [K2_CAUSE_COPY[cause]] }
@@ -191,8 +192,9 @@ export const BADGES = [
   { id: 'k2_abruzzi', name: 'Ребро Абруцци', sub: 'K2 · глава 2' },
   { id: 'k2_pyramid', name: 'Чёрная пирамида', sub: 'K2 · глава 3' },
   { id: 'k2_bottleneck', name: 'Горлышко K2', sub: 'K2 · глава 5' },
-  { id: 'k2_summit', name: 'Покорительница K2', sub: '8 611 м' },
-  { id: 'avalanche_hero', name: 'Ушла от лавины', sub: 'Погоня' },
+  { id: 'k2_summit', name: 'Вершина K2 · 8 611 м', sub: 'Дикая гора пройдена' },
+  { id: 'k2_explorer', name: 'Хранитель Чогори', sub: 'Все 5 мест на 8 611 м' },
+  { id: 'avalanche_hero', name: 'Быстрее лавины', sub: 'Погоня' },
   { id: 'wind_shelter', name: 'В тени скалы', sub: 'Укрытие от ветра' },
   { id: 'axe_master', name: 'Мастер ледоруба', sub: 'Самозадержание' },
   { id: 'fork_explorer', name: 'Своя линия', sub: 'Развилка K2' },
@@ -568,19 +570,51 @@ export function createShell({
     ].filter(Boolean).join('');
     const gc = run.giftCamp;
     const k2 = isK2 ? run.k2 : null;
-    const k2Journal = !k2 ? '' : (run.summited ? `
+    // Compact build + route + skill story strip for K2 Results Journal
+    const k2Story = (() => {
+      if (!k2 || k2.visitOnly) return '';
+      const chips = [];
+      const kitObj = k2.kit ? STARTER_KIT_BY_ID.get(k2.kit) : null;
+      if (kitObj) chips.push(`<span class="ks-chip kit" title="${esc(kitObj.name)}">${kitObj.icon} ${esc(kitObj.name)}</span>`);
+      for (const tid of (k2.twists || []).slice(0, 4)) {
+        const c = CARD_BY_ID.get(tid);
+        if (c) chips.push(`<span class="ks-chip" title="${esc(c.name)}">${c.icon} ${esc(c.name)}</span>`);
+      }
+      const routeHtml = k2.route?.length
+        ? `<div class="ks-route"><span>Развилки:</span> ${k2.route.map((n) => `<b>${esc(n)}</b>`).join(' → ')}</div>`
+        : '';
+      const hl = k2.highlights || {};
+      const stats = [
+        hl.cleanLeaps > 0 ? `⛏ ${hl.cleanLeaps} ${plural(hl.cleanLeaps, 'прыжок', 'прыжка', 'прыжков')}` : '',
+        hl.perfectBraces > 0 ? `✦ ${hl.perfectBraces} ${plural(hl.perfectBraces, 'идеальный упор', 'идеальных упора', 'идеальных упоров')}` : '',
+        hl.flowEvents > 0 ? `✨ ${hl.flowEvents} ${plural(hl.flowEvents, 'заряд Потока', 'заряда Потока', 'зарядов Потока')}` : '',
+      ].filter(Boolean);
+      const hlHtml = stats.length ? `<div class="ks-stats">${stats.map((s) => `<span>${s}</span>`).join('')}</div>` : '';
+      if (!chips.length && !routeHtml && !hlHtml) return '';
+      return `<div class="kj-story">${chips.length ? `<div class="ks-build">${chips.join('')}</div>` : ''}${routeHtml}${hlHtml}</div>`;
+    })();
+    const k2Journal = !k2 ? '' : (k2.visitOnly ? `
             <div class="k2-summit-card">
-              <div class="ksc-kick"><span aria-hidden="true">✦</span> Вершина K2 · Чогори</div>
+              <div class="ksc-kick"><span aria-hidden="true">✦</span> Прогулка на вершине K2</div>
+              <h3>Рассвет над Чогори · 8 611 м</h3>
+              <p>Тихий визит на вершину — можно вернуться за фото или памятными местами в любой момент.</p>
+              <small class="ksc-date">${esc(k2.date || '')}</small>
+            </div>` : run.summited ? `
+            <div class="k2-summit-card">
+              <div class="ksc-kick"><span aria-hidden="true">✦</span> Вершина K2 · Чогори${k2.startCampName ? ` · старт: ${esc(k2.startCampName)}` : ''}</div>
               <h3>${esc(k2.summitTitle || 'Дикая гора пройдена')}</h3>
               <p>${esc(k2.summitLine || 'Все шесть глав пройдены — от Балторо до рассвета.')}</p>
               ${k2Track({ ...k2, summited: true, frac: 1 })}
+              ${k2Story}
               <small class="ksc-date">${esc(k2.date || '')}</small>
             </div>` : `
             <div class="k2-journal">
               <div class="kj-head"><span class="kj-ch">Глава ${k2.chapter?.n || 1} из 6</span><b>${esc(k2.chapter?.name || '')}</b><span class="kj-of">${fmt(alt)} из 8 611 м</span></div>
               ${k2Track(k2)}
+              ${k2Story}
               ${radioStrip(k2.radio || causeRadio(run.cause))}
             </div>`);
+    const curKitObj = isK2 ? STARTER_KIT_BY_ID.get(d.lastK2Kit) : null;
     root.innerHTML = `
       <div class="screen os results ${isK2 ? 'is-k2' : ''}">
         ${stageLayers()}
@@ -599,6 +633,7 @@ export function createShell({
             ${run.summited && !isK2 ? '<button type="button" data-a="cert" class="os-k2">📜 Сертификат восхождения</button>' : ''}
             ${run.summited && isK2 ? '<button type="button" data-a="cert" class="os-menu os-cert" title="Сертификат K2"><span class="oc-ic" aria-hidden="true">📜</span><span>Сертификат</span></button>' : ''}
             ${showSummitJump ? `<button type="button" data-a="go-summit" class="os-k2" title="Прогулка по вершине без подъёма">🏔 ${isK2 ? 'На вершину K2 · 8 611 м' : 'На вершину · 8 848 м'}</button>` : ''}
+            ${isK2 && !k2?.visitOnly ? `<button type="button" data-a="change-kit" class="os-menu os-kit" title="Выбрать другой стартовый набор K2"><span class="oc-ic" aria-hidden="true">${curKitObj?.icon || '🎒'}</span><span>Набор</span></button>` : ''}
             <button type="button" data-a="home" class="os-menu" title="Меню и выбор лагеря">${MENU_ICON}<span>Меню</span></button>
             <button type="button" data-a="again" class="primary os-again"><span class="oa-tx">Ещё раз${againSub}</span>${desk ? '<kbd>R</kbd>' : ''}</button>
           </nav>
@@ -627,6 +662,7 @@ export function createShell({
         onStart({ mountain: m, band: summitCp.band });
         return;
       }
+      if (a === 'change-kit') { sfx?.('ui'); hide(); onStart({ mountain: 'k2', band: resultsBand, pickKit: true }); return; }
       if (a === 'again') { restartFromResults(); }
     });
   }
@@ -727,16 +763,28 @@ export function createShell({
     const dots = locked.map((b) => `<button type="button" class="sp-dot" data-tip="${esc(`${b.name} — ${BADGE_ART[b.id]?.how || b.sub}`)}" title="${esc(`${b.name} — ${BADGE_ART[b.id]?.how || b.sub}`)}" aria-label="${esc(`Закрыт: ${b.name}`)}"></button>`).join('');
     const lockedLine = locked.length ? `ещё ${locked.length} ${plural(locked.length, 'значок', 'значка', 'значков')} впереди` : 'Все значки собраны!';
 
-    // Summit Postcard keepsake (Everest): unlocked card, or a locked preview with the metres still to climb
-    const evBest = altitudeAt(d.best || 0, 'everest');
+    // Summit Keepsake: shows Everest 8,848 m on Everest tab and K2 Chogori 8,611 m on K2 tab!
     let postcard;
-    if (got.includes('summit_postcard')) {
-      const date = d.summitPostcardAt ? new Date(d.summitPostcardAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
-      postcard = `<div class="sp-post got"><span class="sp-post-ph" aria-hidden="true"><i></i><i></i></span><span class="sp-post-tx"><b>Открытка с вершины · 8 848 м</b><span>Два флага на крыше мира${date ? ` · ${esc(date)}` : ''}</span></span></div>`;
+    if (isK2) {
+      const k2Best = altitudeAt(d.bestK2 || 0, 'k2');
+      if (got.includes('k2_summit') || (d.bestK2 || 0) >= 1200) {
+        const date = d.k2SummitAt ? new Date(d.k2SummitAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+        postcard = `<div class="sp-post got"><span class="sp-post-ph" aria-hidden="true"><i></i><i></i></span><span class="sp-post-tx"><b>Рассвет на Чогори · 8 611 м</b><span>Дикая гора пройдена${date ? ` · ${esc(date)}` : ''}</span></span></div>`;
+      } else {
+        const left = Math.max(0, 8611 - k2Best);
+        const prog = Math.max(0, Math.min(100, ((k2Best - 3600) / (8611 - 3600)) * 100));
+        postcard = `<div class="sp-post"><span class="sp-post-ph locked" aria-hidden="true"></span><span class="sp-post-tx"><b>Рассвет на Чогори · 8 611 м</b><span>Откроется на вершине K2. Осталось ${fmt(left)}&nbsp;м.</span><span class="sp-prog"><i style="width:${prog.toFixed(1)}%"></i></span></span></div>`;
+      }
     } else {
-      const left = Math.max(0, 8848 - evBest);
-      const prog = Math.max(0, Math.min(100, ((evBest - 5364) / (8848 - 5364)) * 100));
-      postcard = `<div class="sp-post"><span class="sp-post-ph locked" aria-hidden="true"></span><span class="sp-post-tx"><b>Открытка с вершины · 8 848 м</b><span>${left > 0 ? `Откроется на вершине. Осталось ${fmt(left)}&nbsp;м.` : 'Вершина пройдена: поставь на ней флаг.'}</span><span class="sp-prog"><i style="width:${prog.toFixed(1)}%"></i></span></span></div>`;
+      const evBest = altitudeAt(d.best || 0, 'everest');
+      if (got.includes('summit_postcard')) {
+        const date = d.summitPostcardAt ? new Date(d.summitPostcardAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+        postcard = `<div class="sp-post got"><span class="sp-post-ph" aria-hidden="true"><i></i><i></i></span><span class="sp-post-tx"><b>Открытка с вершины · 8 848 м</b><span>Два флага на крыше мира${date ? ` · ${esc(date)}` : ''}</span></span></div>`;
+      } else {
+        const left = Math.max(0, 8848 - evBest);
+        const prog = Math.max(0, Math.min(100, ((evBest - 5364) / (8848 - 5364)) * 100));
+        postcard = `<div class="sp-post"><span class="sp-post-ph locked" aria-hidden="true"></span><span class="sp-post-tx"><b>Открытка с вершины · 8 848 м</b><span>${left > 0 ? `Откроется на вершине. Осталось ${fmt(left)}&nbsp;м.` : 'Вершина пройдена: поставь на ней флаг.'}</span><span class="sp-prog"><i style="width:${prog.toFixed(1)}%"></i></span></span></div>`;
+      }
     }
 
     root.innerHTML = `
@@ -1031,7 +1079,7 @@ export function createShell({
   // Expedition loadout: three gear cards with vector emblems, 1/2/3 keycaps and a «В путь · Enter» confirm.
   // A click on a card still takes it at once; keys move the highlight and Enter / Space / Esc take it (main.js → kitPick()).
   let kitSel = 0, kitPickFn = null;
-  function starterKit({ kits = [], selectedId = null, radio = null, onPick }) {
+  function starterKit({ kits = [], selectedId = null, radio = null, campName = null, onPick }) {
     currentScreen = 'starter_kit';
     kitSel = Math.max(0, kits.findIndex((k) => k.id === selectedId));
     kitPickFn = (idx) => {
@@ -1059,7 +1107,7 @@ export function createShell({
           ${radioStrip(radio, 'in-kit')}
           <div class="kit-head">
             <span class="kit-kick">${KIT_PACK}Экспедиция K2</span>
-            <h2 id="kit-title">Сборы в базовом лагере</h2>
+            <h2 id="kit-title">${campName ? `Сборы · ${esc(campName)}` : 'Сборы в базовом лагере'}</h2>
             <p>Одна вещь в рюкзак на весь путь</p>
           </div>
           <div class="kit-cards">${kits.map(card).join('')}
@@ -1109,7 +1157,7 @@ export function createShell({
             </button>
             <button type="button" class="gseg-opt${chosenKind === 'rope' ? ' on' : ''}" data-kind="rope" role="radio" aria-checked="${chosenKind === 'rope'}">
               <span class="gseg-ic" aria-hidden="true">🪢</span>
-              <span class="gseg-txt"><b>Верёвка шерпы</b><small>Вытянет из трещины или ручья</small></span>
+              <span class="gseg-txt"><b>Верёвка шерпы</b><small>${camp?.key?.startsWith('k2_') ? 'Вытянет из провала или трещины' : 'Вытянет из трещины или ручья'}</small></span>
             </button>
           </div>
           <div class="gc-note-wrap">

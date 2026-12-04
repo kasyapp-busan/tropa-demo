@@ -65,8 +65,8 @@ export function createSim(world, opts = {}) {
     started: false, collected: new Set(), deathT: 0, summited: false,
     sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false, o2Pause: 0, o2PausedNow: false, coldBuf: 0,
     anchor: 0, anchorCd: 0, leapCd: 0, braceCd: 0, anchorHeld: false, anchorAction: null, anchorUsed: false, // active K2 ice-axe brace/leap
-    braceStartedAt: -99, braceRefunded: false, perfectBraces: 0, lastBraceRewardLane: -99, lastLeapRewardLane: -99,
-    leaping: false, leapDir: 'up', leapGapLane: null, leapGapX: null, leapDeflected: false, leapPoise: 0,
+    braceStartedAt: -99, braceRefunded: false, perfectBraces: 0, cleanLeaps: 0, lastBraceRewardLane: -99, lastLeapRewardLane: -99,
+    leaping: false, leapQueued: false, leapDir: 'up', leapGapLane: null, leapGapX: null, leapDeflected: false, leapPoise: 0,
     vaulting: false, hooking: false, // view.js compatibility flags (`vaulting` mirrors `leaping`)
     zoneWind: null, windSheltered: false, windShove: null, shoving: false, windGustId: -1, windWarnId: -1, gustRewardedId: -1, gustShovedId: -1,
     alpineFlow: false, flowStreak: 0, flowTimer: 0, flowEvents: 0, // skill-charged Alpine Flow momentum (×2 flags on K2)
@@ -112,7 +112,15 @@ export function createSim(world, opts = {}) {
     if (on) { if (!h) s.hold.set(n, h = { off: 0, since: null }); if (h.since == null) h.since = s.t; }
     else if (h && h.since != null) { h.off += s.t - h.since; h.since = null; }
   };
-  function startGuide() { s.guide = { lane: s.lane + 1, end: s.lane + GUIDE_ROWS, wait: 0 }; s.guideDone = true; emit('guide', { rows: GUIDE_ROWS }); }
+  function startGuide() {
+    let startLn = s.lane + 1;
+    if (world.mountain === 'k2') {
+      while (startLn < summitLane - 2 && laneObj(startLn)?.biome === 'k2_camp') startLn++;
+    }
+    s.guide = { lane: startLn, end: startLn + GUIDE_ROWS - 1, wait: 0 };
+    s.guideDone = true;
+    emit('guide', { rows: GUIDE_ROWS });
+  }
   const laneObj = (n) => world.getLane(n);
 
   // Cached derived modifiers (zero-alloc scalar comparison on hot path; recomputes only on change)
@@ -291,7 +299,10 @@ export function createSim(world, opts = {}) {
 
   function input(dir) {
     if (!s.alive || s.pendingCamp || s.reviveSpirit?.active) return;
-    if (s.summitWait) { plantSummitFlag(); return; }
+    if (s.summitWait) {
+      if (world.mountain !== 'k2') plantSummitFlag();
+      return;
+    }
     s.started = true;
     if (s.anchor > 0) {
       endAnchor(true);
@@ -409,9 +420,14 @@ export function createSim(world, opts = {}) {
       }
 
       if (s.anchor <= 0) {
+        // Mid-hop Leap buffer: pressing E / Shift near the end of a normal hop buffers Leap for landing instead of misfiring Brace!
+        if (s.hop >= 0 && !s.sliding && !s.shoving && !s.leaping) {
+          s.leapQueued = true;
+          return;
+        }
         const action = getActionPrompt(s.t);
 
-        // 3. Gap Leap: athletic 2-tile jump ONLY across open holes or platformless chasms (uses its own leapCd!)
+        // 3. Gap Leap: athletic 2-tile jump ONLY across open holes, chasms, active chutes, or sweeping seracs (uses its own leapCd!)
         if (action.kind === 'leap' && s.hop < 0 && s.leapCd <= 0) {
           const dir = action.dir || 'up';
           const destLane = action.targetLane;
@@ -425,11 +441,9 @@ export function createSim(world, opts = {}) {
             zw?.phase === 'gust'
             && !s.windSheltered
             && !mods.windSail
-            && !(s.crampons > 0)
-            && !(s.coldBuf > 0)
             && !isPracticeOrRefugeLane(laneObj(s.lane))
           ) {
-            const defDist = mods.heavyWindPoise ? 1 : 2;
+            const defDist = (mods.heavyWindPoise || s.crampons > 0) ? 1 : 2;
             destX += zw.dir * defDist;
             deflected = true;
             if (Math.abs(destX) > COLS) {
@@ -617,12 +631,17 @@ export function createSim(world, opts = {}) {
       let bonus = 0;
       if (leapProgressed) {
         s.lastLeapRewardLane = s.lane;
+        s.cleanLeaps++;
         bonus = mods.leapFlagBonus * (s.alpineFlow ? 2 : 1);
         if (bonus > 0) s.tokens += bonus;
         addFlowCharge('clean_leap');
+        if (mods.leapSurgeFlowBonus > 0) {
+          addFlowCharge('leap_surge');
+          s.flowTimer = Math.max(s.flowTimer, mods.flowGraceSec + 2.5);
+        }
         gainDeathZoneO2('clean_leap');
       }
-      emit('clean_leap', { lane: s.lane, x: rx, bonus });
+      emit('clean_leap', { lane: s.lane, x: rx, bonus, progressed: leapProgressed });
     }
 
     if (isTileFragile(lane, s.lane, rx) && !s.crumble.has(tileKey)) {
@@ -681,8 +700,12 @@ export function createSim(world, opts = {}) {
             if (branch) {
               if (branch.entryPerk === 'tea') {
                 addTea();
-              } else if (branch.entryPerk === 'axe_rope') {
-                s.axe = 1; s.rope = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+              } else if (branch.entryPerk === 'rope_flow' || branch.entryPerk === 'axe_rope') {
+                s.rope = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+                const m2 = getModifiers();
+                s.flowStreak = Math.max(s.flowStreak, m2.flowThreshold);
+                s.flowTimer = Math.max(s.flowTimer, m2.flowGraceSec + 3);
+                if (!s.alpineFlow) { s.alpineFlow = true; getModifiers(); emit('alpine_flow_on', { streak: s.flowStreak, reason: 'fork' }); }
               } else if (branch.entryPerk === 'flow') {
                 const m2 = getModifiers();
                 s.flowStreak = Math.max(s.flowStreak, m2.flowThreshold);
@@ -772,6 +795,10 @@ export function createSim(world, opts = {}) {
             s.o2 = Math.min(1, s.o2 + 0.22);
             if (s.o2 >= 0.28) s.o2Low = false;
             buff = 'o2';
+          } else if (world.mountain === 'k2') {
+            addFlowCharge('litter_streak');
+            s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+            buff = 'flow';
           } else {
             s.coldBuf = Math.max(s.coldBuf, 12);
           }
@@ -780,7 +807,7 @@ export function createSim(world, opts = {}) {
       }
       if (pk === 'o2_bottle') { s.o2 = Math.min(1, s.o2 + O2_BOTTLE); if (s.o2 >= 0.28) s.o2Low = false; }
       if (pk === 'crampons') {
-        if (world.mountain === 'k2' && mods.kitCrampons) {
+        if (world.mountain === 'k2' && mods.blocksSlide) {
           bonus = 3 * flowMul;
           converted = true;
           s.tokens += bonus;
@@ -838,7 +865,18 @@ export function createSim(world, opts = {}) {
     updatePartnerNear();
     checkSharedCampfire();
     emit('land', { lane: s.lane, x: s.x, ground: lane.ground, riding: !!s.riding, slid: wasSliding });
-    if (world.mountain === 'k2') getActionPrompt(s.t);
+    if (world.mountain === 'k2') {
+      const lp = getActionPrompt(s.t);
+      if (s.leapQueued) {
+        s.leapQueued = false;
+        if (lp?.kind === 'leap' && s.leapCd <= 0) {
+          s.queue = null;
+          setAnchor(true);
+          s.anchorHeld = false;
+          return;
+        }
+      }
+    }
     if (s.queue) { const q = s.queue; s.queue = null; startHop(q); }
   }
 
@@ -1109,15 +1147,17 @@ export function createSim(world, opts = {}) {
     getModifiers();
     let jumped = false;
     if (card.id === 'campfire_rest') {
-      s.shield = Math.max(1, s.shield); s.o2 = 1; s.o2Low = false; s.axe = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+      addTea(); s.o2 = 1; s.o2Low = false; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+      if (s.lane < 740) addFlowCharge('campfire_rest');
     } else if (card.id === 'spare_rope') {
-      s.rope = 1; s.axe = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+      s.rope = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+      addFlowCharge('spare_rope');
     } else if (card.id === 'sherpa_scout') {
       startGuide();
     } else if (card.id === 'summit_push') {
       s.o2 = 1; s.o2Low = false; s.o2Pause = Math.max(s.o2Pause, 3.5);
       addTea();
-      s.rope = 1; s.axe = 1; s.pitonUsedInSeg = false;
+      s.rope = 1; s.pitonUsedInSeg = false;
       s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
       const mNow = getModifiers();
       s.flowStreak = Math.max(s.flowStreak, mNow.flowThreshold);
@@ -1133,6 +1173,11 @@ export function createSim(world, opts = {}) {
         s.shoving = false; s.windShove = null; s.queue = null;
         s.invuln = Math.max(s.invuln, 1.8);
         s.squallT = 7.5;
+        s.tokens += 8;
+        const mNow = getModifiers();
+        s.flowStreak = Math.max(s.flowStreak, mNow.flowThreshold);
+        s.flowTimer = Math.max(s.flowTimer, mNow.flowGraceSec + 3);
+        if (!s.alpineFlow) { s.alpineFlow = true; getModifiers(); emit('alpine_flow_on', { streak: s.flowStreak, reason: 'bold_shortcut' }); }
         jumped = true;
       }
     }
@@ -1260,17 +1305,18 @@ export function createSim(world, opts = {}) {
           s.windGustId = zw.gustId;
           emit('wind_gust_start', { dir: zw.dir, gustId: zw.gustId, strength: zw.strength });
         }
-        const calmSafe = isPracticeOrRefugeLane(windLaneObj) || s.summited || isHeld(s.lane);
+        const calmSafe = isPracticeOrRefugeLane(windLaneObj) || s.summited;
         if (!calmSafe) {
           const curX = Math.round(s.x);
-          // 1. Active Brace checked FIRST (crampons/coldBuf never disable Perfect Brace!)
+          // 1. Active Brace checked FIRST (crampons widen Perfect Brace, never disable wind!)
           if (s.anchor > 0) {
             s.anchorUsed = true;
             s.idle = 0;
             if (zw.gustId !== s.gustRewardedId) {
               s.gustRewardedId = zw.gustId;
               const braceAge = s.t - s.braceStartedAt;
-              if (braceAge >= 0 && braceAge <= mods.perfectBraceWindow + 0.25) {
+              const pbWin = s.crampons > 0 ? Math.max(mods.perfectBraceWindow, 0.85) : mods.perfectBraceWindow;
+              if (braceAge >= 0 && braceAge <= pbWin + 0.25) {
                 s.braceRefunded = true;
                 s.braceCd = 0;
                 const progressed = s.maxLane >= s.lastBraceRewardLane + 2;
@@ -1317,12 +1363,10 @@ export function createSim(world, opts = {}) {
               s.gustRewardedId = zw.gustId;
               emit('wind_shelter', { lane: s.lane, x: curX, rock: true });
             }
-          } else if (s.crampons > 0 || s.coldBuf > 0) {
-            // Temporary crampons / litter warmth shields from shove without blocking active Perfect Brace above
           } else if (zw.gustId !== s.gustShovedId && !s.windShove && !s.leaping && s.leapPoise <= 0) {
             // Releasing Brace early OR stepping out of rock cover mid-gust catches you immediately!
             s.gustShovedId = zw.gustId;
-            const dist = mods.heavyWindPoise ? 1 : (zw.strength || 2);
+            const dist = (mods.heavyWindPoise || s.crampons > 0) ? 1 : (zw.strength || 2);
             resetFlow();
             s.windShove = { dir: zw.dir, remaining: dist, total: dist, edgeTeeter: 0 };
             emit('gust', { dir: zw.dir, dist });

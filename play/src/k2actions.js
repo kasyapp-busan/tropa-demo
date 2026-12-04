@@ -130,7 +130,7 @@ export function deriveModifiers(state) {
   const cramponRhythm = ids.has('crampon_rhythm');
   const alpineLungs = ids.has('alpine_lungs');
 
-  const blocksSlide = ids.has('grip_crampons') || cramponRhythm || kitCrampons;
+  const blocksSlide = ids.has('grip_crampons') || kitCrampons;
   const blocksWind = false; // wind always stays interactive; crampons weaken shove & widen Perfect Brace!
   const heavyWindPoise = kitCrampons || ids.has('grip_crampons');
   const perfectBraceWindow = (kitCrampons || ids.has('grip_crampons')) ? 0.85 : 0.55;
@@ -138,6 +138,7 @@ export function deriveModifiers(state) {
   const curveLeap = kitLeaper;
   const leapFlagBonus = kitLeaper ? 1 : 0;
   const leapPoiseSec = leapSurge ? 0.55 : (kitLeaper ? 0.35 : 0);
+  const leapSurgeFlowBonus = leapSurge ? 1 : 0;
   const softensWhiteout = ids.has('bright_lantern') || kitBelay;
   const highlightsHazards = ids.has('bright_lantern') || kitBelay;
   const widensNightCone = ids.has('bright_lantern') || kitBelay;
@@ -177,6 +178,7 @@ export function deriveModifiers(state) {
     curveLeap,
     leapFlagBonus,
     leapPoiseSec,
+    leapSurgeFlowBonus,
     softensWhiteout,
     highlightsHazards,
     widensNightCone,
@@ -359,7 +361,7 @@ function leapableMidReason(laneObj, ln, col, state, tForLane) {
 //           -> 2. Leap (over open hole, chasm, active boulder chute, or sweeping serac lane)
 //           -> 3. Early wind warning Brace -> 4. Fallback anchor.
 export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT = null, precomputedMods = null) {
-  if (!world || !state || !state.alive || world.mountain !== 'k2' || state.pendingCamp || state.reviveSpirit?.active) {
+  if (!world || !state || !state.alive || world.mountain !== 'k2' || state.pendingCamp || state.reviveSpirit?.active || state.summited || state.summitExplore) {
     return { ...EMPTY_ACTION };
   }
 

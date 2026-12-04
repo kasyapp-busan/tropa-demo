@@ -13,6 +13,7 @@ export const K2_SUMMIT_POIS = [
   { id: 'k2_panorama',  lane: 1204, col: -3, label: 'Панорама Каракорума' },
   { id: 'k2_logbook',   lane: 1204, col: 3, label: 'Книга вершины Чогори' },
   { id: 'k2_beacon',    lane: 1206, col: 0, label: 'Маяк рассвета' },
+  { id: 'k2_partner',   lane: 1206, col: 2, label: 'Кто-то ждёт' },
 ];
 export const K2_SUMMIT_POI_COUNT = K2_SUMMIT_POIS.length;
 export const K2_SUMMIT_NOTE = 'Вот это упрямство — дойти до самого верха Каракорума.\nЯ сюда не лазаю, тут дует даже для моего пушистого хвоста.\nСпускайся осторожно, и не забудь термос у камня.';
@@ -220,8 +221,8 @@ export function createSummitUI({ sfx } = {}) {
         <div class="sm-mtn">⛰</div>
         <div class="sm-kick">K2 · 8 611 м · ${esc(date)}</div>
         <h2>${esc(name)}, ты ${fem ? 'покорила' : 'покорил'} K2</h2>
-        <p>На гребне Чогори уже встал рассвет. Там можно гулять и открыть четыре памятные точки вершины.</p>
-        <div class="sm-chips"><span>⛏ Ледоруб и флажки</span><span>🔭 Панорама Каракорума</span><span>📖 Книга Чогори</span><span>✦ Маяк рассвета</span></div>
+        <p>На гребне Чогори уже встал рассвет. Там можно гулять и открыть пять памятных мест вершины.</p>
+        <div class="sm-chips"><span>⛏ Ледоруб и флажки</span><span>🔭 Панорама Каракорума</span><span>📖 Книга Чогори</span><span>✦ Маяк рассвета</span><span>♥ Кто-то ждёт</span></div>
         <div class="sm-btns"><button type="button" data-a="later">Позже</button><button type="button" class="gold" data-a="go">На вершину K2</button></div>`, 'sm-welcome', {
         go: () => { modalClose = null; modalEl.classList.remove('on'); modalEl.innerHTML = ''; onGo?.(); },
         later: () => { close(); onLater?.(); },

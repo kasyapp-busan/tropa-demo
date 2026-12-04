@@ -629,7 +629,7 @@ export function createView(scene, world, sim, opts = {}) {
           const sp = new THREE.Group();
           const glow = new THREE.Sprite(warmGlowMatFn()); glow.scale.set(1.1, 1.1, 1); sp.add(glow);
           const gem = new THREE.Mesh(sgeo(0.16, 0.16, 0.16), smat('#FFD875')); gem.rotation.set(Math.PI / 4, 0, Math.PI / 4); sp.add(gem);
-          sp.position.set(x, poi.id === 'k2_beacon' ? 2.15 : poi.id === 'k2_axe_flags' ? 1.85 : 1.25, 0);
+          sp.position.set(x, poi.id === 'k2_beacon' ? 2.15 : poi.id === 'k2_partner' ? 2.02 : poi.id === 'k2_axe_flags' ? 1.85 : 1.25, 0);
           sp.userData.gem = gem; sp.visible = !poiFound(poi.id);
           g.add(sp); view.extras.sparkles.set(poi.id, sp);
         }
@@ -1220,7 +1220,6 @@ export function createView(scene, world, sim, opts = {}) {
     const yl = yetiLaneOf(world);
     if (yl && n < yl && n >= yl - 3 && !platform) addYetiPrints(batch, -4.0 + (yl - n) * 1.15);
     if (lane.special === 'flag_6650') place('flag_6650', COLS + 0.8, 1.15);
-    if (lane.special === 'summit' && world.mountain === 'k2') place('summit_tripod', 0.5, 1.2);
     if (lane.summitZone) buildSummitLane(g, batch, lane, n, view);
     if (lane.landmark === 'resting_climber' && !platform && !hasCrossTraffic) place('resting_climber', -(COLS + 1.1), 1.05, 0.25);
     if (lane.landmark === 'memorial_cairn' && !platform && !hasCrossTraffic) place('memorial_cairn', COLS + 1.1, 1.05, -0.2);

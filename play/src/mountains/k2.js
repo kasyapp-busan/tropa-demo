@@ -425,8 +425,7 @@ const K2_PICKUPS = [
   ['token_flag', 0.034, 1],
   ['tea_thermos', 0.0085, 1],
   ['litter', 0.018, 4],
-  ['sherpa_rope', 0.0032, 16],
-  ['ice_axe_pickup', 0.0035, 30],
+  ['sherpa_rope', 0.0036, 16],
   ['crampons', 0.0042, 42],
   ['o2_bottle', 0.01, K2_O2_FROM],
 ];
@@ -659,7 +658,7 @@ function buildK2Layout(baseSeed) {
   const forks = [
     {
       idx: 0, chapter: 2, lane: 248, branchFrom: 250, len: 60, chosen: null,
-      left:  { id: 'blue_glacier', name: 'Синий разлом', sky: 'glacier', ground: 'deepice', tag: '← Разлом · верёвка и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'axe_rope' },
+      left:  { id: 'blue_glacier', name: 'Синий разлом', sky: 'glacier', ground: 'deepice', tag: '← Разлом · верёвка и Поток', flagBonus: 1, bonusGear: true, entryPerk: 'rope_flow' },
       right: { id: 'karakoram_ridge', name: 'Скальный кулуар', sky: 'ridge', ground: 'obsidian', tag: 'Кулуар · чай и ×2 →', flagBonus: 2, entryPerk: 'tea' },
     },
     {
@@ -669,7 +668,7 @@ function buildK2Layout(baseSeed) {
     },
     {
       idx: 2, chapter: 4, lane: 668, branchFrom: 670, len: 60, chosen: null,
-      left:  { id: 'blue_glacier', name: 'Ледяное зеркало', sky: 'glacier', ground: 'deepice', tag: '← Лёд · ледоруб и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'axe_rope' },
+      left:  { id: 'blue_glacier', name: 'Ледяное зеркало', sky: 'glacier', ground: 'deepice', tag: '← Лёд · верёвка и Поток', flagBonus: 1, bonusGear: true, entryPerk: 'rope_flow' },
       right: { id: 'karakoram_ridge', name: 'Шквальный гребень', sky: 'k2_dusk', ground: 'obsidian', tag: 'Гребень · Поток и ×2 →', flagBonus: 2, entryPerk: 'flow' },
     },
     {
@@ -775,6 +774,17 @@ function buildK2Layout(baseSeed) {
       });
     }
   }
+  // Golden Sunrise "Last Gust" climax band (lanes 1178..1189) right before the final sunlit chasm at 1192!
+  windZones.push({
+    from: 1178,
+    to: 1189,
+    dir: r.chance(0.5) ? 1 : -1,
+    period: 5.8,
+    warn: 1.55,
+    gust: 1.35,
+    phase: r.range(0, 5.8),
+    strength: 2,
+  });
   const windZoneAtLane = (ln) => {
     for (const z of windZones) if (ln >= z.from && ln <= z.to) return z;
     return null;
@@ -997,7 +1007,10 @@ export function createK2Adapter(baseSeed, opts = {}) {
     if (n === K2_PRACTICE_LANES.chasmExit) return { type: 'safe', calm: true, practice: 'chasm_exit' };
     if (k2.cacheLanes.has(n)) return { type: 'safe_rock', calm: true, cache: true };
     if (K2_QUEUE_LANES.has(n)) return { type: 'queue', calm: false };
-    if (K2_QUEUE_GAPS.has(n)) return { type: 'rope', calm: true };
+    if (K2_QUEUE_GAPS.has(n)) return { type: 'rope', calm: true, refuge: true };
+    if (n === 1191) return { type: 'safe_ice', calm: true };
+    if (n === 1192) return { type: 'chasm', calm: false };
+    if (n === 1193) return { type: 'safe_ice', calm: true };
     if (k2.avalancheLanes.includes(n)) return { type: 'safe_rock', calm: true, avalancheStart: true };
     return null;
   }
@@ -1025,8 +1038,9 @@ export function createK2Adapter(baseSeed, opts = {}) {
 
     if (lane >= K2_SUNRISE_FROM && lane < K2_SUMMIT_LANE) {
       const off = lane - K2_SUNRISE_FROM;
-      if (off === 0 || off >= 22) return 'safe_ice';
-      const pattern = ['safe_ice', 'headlamps', 'rope', 'snowballs', 'falling_ice', 'safe_ice', 'headlamps', 'rope'];
+      // 1175 calm break -> 1178..1189 golden-hour Last Gust -> 1191..1193 final sunlit chasm -> 1194..1199 summit dash
+      if (off === 0 || off >= 21) return 'safe_ice';
+      const pattern = ['safe_ice', 'snowballs', 'rope', 'falling_ice', 'safe_ice', 'headlamps', 'rope', 'snowballs'];
       return pattern[off % pattern.length];
     }
 
@@ -1213,9 +1227,11 @@ export function createK2Adapter(baseSeed, opts = {}) {
       } else {
         let wantBridges = rowSpec?.bridges;
         if (wantBridges == null) {
-          wantBridges = chapter.chapter <= 2
-            ? (rng.chance(0.65) ? 1 : 2)
-            : (rng.chance(0.58) ? 1 : 0);
+          wantBridges = n === 1192
+            ? 1
+            : chapter.chapter <= 2
+              ? (rng.chance(0.65) ? 1 : 2)
+              : (rng.chance(0.58) ? 1 : 0);
         }
         if (wantBridges > 0) {
           const cands = [];
@@ -1371,17 +1387,22 @@ export function createK2Adapter(baseSeed, opts = {}) {
 
     // Open Floor Holes (`lane.holes`): genuine spatial traps that synergize with Wind Shoves, Glassy Ice, and Gap Leaps!
     // Clutter cap: at most 1 hole on chute lanes or after a 2-hole predecessor row so Ch 3–5 read cleanly!
+    // In Ch 3 & Ch 6 avalanche runouts (n >= 380) and the Golden Sunrise Last Gust (1178..1189), allow 1 jumpable hole so Leap surges shine!
     const holeEligibleType = staticKinds || type === 'chute';
-    const allowHoles = holeEligibleType && type !== 'camp' && !isChasmBank && !inAvalRunout && !lane.refuge
-      && rowSpec?.waveState !== 'relax' && n >= K2_HOLES_FROM && n < K2_SUNRISE_FROM && !forced;
+    const avalHoleOk = inAvalRunout && n >= 380 && type !== 'chute';
+    const sunriseHoleOk = n >= 1178 && n <= 1189 && windZone;
+    const allowHoles = holeEligibleType && type !== 'camp' && !isChasmBank && (!inAvalRunout || avalHoleOk) && !lane.refuge
+      && rowSpec?.waveState !== 'relax' && n >= K2_HOLES_FROM && (n < K2_SUNRISE_FROM || sunriseHoleOk) && !forced;
     if (allowHoles) {
       let targetHoles = rowSpec?.holes ?? 0;
       if (!targetHoles) {
-        if (windZone && rng.chance(0.55)) targetHoles = rng.int(1, 2);
+        if (avalHoleOk) targetHoles = rng.chance(0.45) ? 1 : 0;
+        else if (sunriseHoleOk) targetHoles = rng.chance(0.52) ? 1 : 0;
+        else if (windZone && rng.chance(0.55)) targetHoles = rng.int(1, 2);
         else if (type === 'slide' && rng.chance(0.62)) targetHoles = rng.int(1, 2);
         else if (type !== 'chute' && rng.chance(0.24 + 0.10 * d)) targetHoles = rng.int(1, 2);
       }
-      if (type === 'chute') targetHoles = Math.min(targetHoles, 1);
+      if (type === 'chute' || avalHoleOk || sunriseHoleOk) targetHoles = Math.min(targetHoles, 1);
       if (prevL?.holes?.size >= 2) targetHoles = Math.min(targetHoles, 1);
       if (targetHoles > 0) {
         const cands = [];
@@ -1491,9 +1512,9 @@ export function createK2Adapter(baseSeed, opts = {}) {
           lane.pickups.set(spot, pr.chance(0.45) ? 'tea_thermos' : 'token_flag');
         }
       }
-      // Supply caches & fork bonus-gear refuges
+      // Supply caches & fork bonus-gear refuges (K2 uses sherpa_rope / crampons / tea_thermos — zero legacy ice_axe_pickup!)
       if (calm && (k2.cacheLanes.has(n) || k2.forkBonusLanes.has(n)) && !lane.holes.has(path)) {
-        const gear = pr.pick(['ice_axe_pickup', 'sherpa_rope', 'crampons', 'tea_thermos']);
+        const gear = pr.pick(['sherpa_rope', 'crampons', 'tea_thermos']);
         lane.pickups.set(path, gear);
         for (const dc of [-1, 1]) {
           if (Math.abs(path + dc) <= COLS && !lane.obstacles.has(path + dc) && !lane.holes.has(path + dc)) {

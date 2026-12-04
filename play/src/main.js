@@ -2,7 +2,7 @@
 import { createScene } from './scene.js';
 import { createPlayer } from './player.js';
 import { dailySeed } from './rng.js';
-import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SOUTH_COL_LANE, SUMMIT_LANE, COLS, K2_CHAPTERS, isPlatformLane } from './world.js';
+import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SOUTH_COL_LANE, SUMMIT_LANE, K2_SUNRISE_FROM, COLS, K2_CHAPTERS, isPlatformLane } from './world.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { createSim, ANCHOR_CD, LEAP_CD, BRACE_CD, HOP_TIME, VAULT_TIME, SLIDE_TIME } from './sim.js';
 import { createLiveSession, makeHopPacket, LIVE_NAMES } from './live.js';
@@ -96,8 +96,12 @@ async function boot() {
   const outfitForChar = (d, c = d.character || 'arailym') => d.outfitsByChar?.[c] || ((c === 'arailym' || c === 'kasym') ? d.outfit : null) || null;
   const musicTierFor = (lane, w) => {
     if (!w) return 'low';
+    if (w.mountain === 'k2') {
+      if (lane >= K2_SUNRISE_FROM) return 'summit';
+      const f = Math.max(0, Math.min(1, lane / (w.summitLane || 1200)));
+      return f >= 0.52 ? 'high' : f >= 0.22 ? 'mid' : 'low';
+    }
     const f = Math.max(0, Math.min(1, lane / (w.summitLane || 600)));
-    if (w.mountain === 'k2') return f >= 0.52 ? 'high' : f >= 0.22 ? 'mid' : 'low';
     return f >= 0.66 ? 'high' : f >= 0.32 ? 'mid' : 'low';
   };
   await loadProps('./assets/props/');
@@ -210,7 +214,7 @@ async function boot() {
   }
   function summitWelcomeBack() {
     if (world.mountain === 'k2') {
-      summitUI.arrive({ kicker: 'Вершина K2', big: '8 611<small>м</small>', line: `С возвращением, ${meName()}`, meta: 'рассвет над Каракорумом · найди четыре искорки', ms: 3600 });
+      summitUI.arrive({ kicker: 'Вершина K2', big: '8 611<small>м</small>', line: `С возвращением, ${meName()}`, meta: 'рассвет над Каракорумом · найди пять искорок', ms: 3600 });
       summitCamT = 3.5;
       audio.music('summit');
       return;
@@ -291,13 +295,19 @@ async function boot() {
       panoTimers.push(setTimeout(() => { if (panoT > 0) hud.radio('Внизу — Конкордия: там сходятся ледники Балторо и Годвин-Остен.', 4300); }, 4400));
     } else if (id === 'k2_beacon') {
       view.celebrate(s.x, s.lane); audio.play('sunrise_break');
-      hud.toast('✦ Маяк рассвета горит', `${partnerName()} видит его из базового лагеря ♥`, 3600);
+      hud.toast('✦ Маяк рассвета горит', 'огонь виден до самой Конкордии', 3600);
+    } else if (id === 'k2_partner') {
+      const pid = save.rival();
+      view.summitHug(s.x, s.lane);
+      hud.toast(`${partnerName()} ${pid === 'kasym' ? 'ждал' : 'ждала'} тебя на вершине K2 ♥`, 'вместе на рассвете · 8 611 м', 3800);
+      audio.play('gift');
     }
     const all = K2_SUMMIT_POIS.every((p) => (save.get().summitFound || []).includes(p.id));
     if (first && all) {
       setTimeout(() => {
-        save.set({ tokens: (save.get().tokens || 0) + 60 });
-        hud.toast('✦ Все памятные места K2!', '+60 флажков · Чогори запомнит тебя', 3600);
+        awardBadge('k2_explorer');
+        save.set({ tokens: (save.get().tokens || 0) + 80 });
+        hud.toast('✦ Все памятные места K2!', '+80 флажков · Чогори запомнит тебя', 3600);
         audio.play('record'); view.celebrate(sim.state.x, sim.state.lane);
       }, 1400);
     }
@@ -531,7 +541,8 @@ async function boot() {
     const cp = runCps.find((c) => c.band === raw);
     if (!cp) return raw; // preserve band if world hasn't switched mountain yet
     const gated = !isK2 && !world.summitOpen && cp.lane > GATE_LANE;
-    return (!gated && (best >= cp.at || (cp.summit && summitedOn(m, d)))) ? raw : 0;
+    const campReached = isK2 && !cp.summit && (d.k2CampsReached || 0) >= cp.band;
+    return (!gated && (campReached || best >= cp.at || (cp.summit && summitedOn(m, d)))) ? raw : 0;
   }
 
   const URL_MOUNTAIN = ['everest', 'k2'].includes(params.get('mountain')) ? params.get('mountain') : null;
@@ -554,7 +565,8 @@ async function boot() {
         if (suffix && suffix === prevSuffix) name = head;
         prevSuffix = suffix;
       }
-      const unlocked = !gated && (best >= c.at || (c.summit && summitedOn(m, d)));
+      const campReached = isK2 && !c.summit && (d.k2CampsReached || 0) >= c.band;
+      const unlocked = !gated && (campReached || best >= c.at || (c.summit && summitedOn(m, d)));
       const ch = isK2 && c.chapter ? K2_CHAPTERS[c.chapter - 1] : null;
       const everestFound = !isK2 && c.summit ? (d.summitFound || []).filter((id) => EVEREST_POI_IDS.has(id)).length : 0;
       const sub = isK2
@@ -841,12 +853,13 @@ async function boot() {
     newRun({ mountain: m, band, ignoreUrlLane: true });
     mode = 'play';
     document.body.classList.add('playing');
-    beginK2Run();
+    beginK2Run({ instantRetry: true });
   }
 
   function startPlay(opts = {}) {
     clearTimeout(resultsTimer); resultsTimer = 0;
     if (mode !== 'play') {
+      const fromResults = mode === 'results';
       const m = opts.mountain || world?.mountain || (save.get().mountain === 'k2' ? 'k2' : 'everest');
       const band = opts.band !== undefined ? (Number(opts.band) || 0) : chosenStartBand(m);
       lastChosenBand[m] = band;
@@ -854,20 +867,42 @@ async function boot() {
         ? START_LANE
         : (band > 0 ? (runCps.find((c) => c.band === band)?.lane ?? 0) : 0);
       const alreadyReady = mode === 'title' && world?.mountain === m && sim?.state?.alive && !sim.state.started && sim.state.lane === targetLane && runStartLane === targetLane;
-      if (!alreadyReady) newRun({ ...opts, mountain: m, band, ignoreUrlLane: mode === 'results' || band > 0 });
+      if (!alreadyReady) newRun({ ...opts, mountain: m, band, ignoreUrlLane: fromResults || band > 0 });
       sim.state.facing = 'up';
       mode = 'play';
       document.body.classList.add('playing');
       audio.resumeFromDeath(musicTierFor(sim.state.lane, world));
       if (sim.state.summitExplore && !sim.state.started) summitWelcomeBack();
-      beginK2Run();
+      beginK2Run({ instantRetry: fromResults && !opts.pickKit, forceKit: !!opts.pickKit });
     }
   }
-  // K2: EVERY climb (Base Camp AND unlocked Camp I–V restarts) opens the Starter Kit sheet;
-  // restarting from Camp II–V also grants 1 altitude-appropriate campfire card draft so you never enter late chapters naked!
-  function beginK2Run() {
+  function maybeStartCampDraft() {
+    const startCamp = runStartLane > 0 ? (world.camps || []).find((c) => Math.abs(c.lane - runStartLane) <= 4) : null;
+    if (startCamp && startCamp.band >= 4) {
+      sim.state.shield = Math.max(1, sim.state.shield); // Death Zone camp starts include a warm tea
+    }
+    if (startCamp && startCamp.band >= 2 && !sim.state.campCardsDone.has(startCamp.band)) {
+      sim.state.campCardsDone.add(startCamp.band);
+      const cards = rollCampCards(sim.state, world);
+      sim.state.pendingCamp = { band: startCamp.band, lane: sim.state.lane, name: startCamp.name, key: startCamp.key, cards };
+      openCampChoiceModal(sim.state.pendingCamp);
+      return true;
+    }
+    return false;
+  }
+  // K2: First run, Title starts, or explicit «Набор» click open the Starter Kit sheet.
+  // Instant R / «Ещё раз» retries immediately reuse your last kit with zero modal friction!
+  function beginK2Run({ instantRetry = false, forceKit = false } = {}) {
     if (mode !== 'play' || world?.mountain !== 'k2' || sim.state.started) return;
     if (!sim.state.starterKit && !sim.state.summitExplore && !AUTOPLAY && !CAMP_CARD_DEMO && !GIFT_DEMO) {
+      const d = save.get();
+      const savedKit = STARTER_KIT_BY_ID.get(d.lastK2Kit);
+      if (instantRetry && !forceKit && savedKit) {
+        sim.setStarterKit(savedKit.id);
+        hud.toast(`${savedKit.icon} ${savedKit.name}`, 'в рюкзаке · сменить набор можно в итогах', 1500);
+        if (!maybeStartCampDraft()) k2IntroRadio(900);
+        return;
+      }
       openStarterKit();
       return;
     }
@@ -881,11 +916,13 @@ async function boot() {
   }
   function openStarterKit() {
     const d = save.get();
+    const startCamp = runStartLane > 0 ? (world.camps || []).find((c) => Math.abs(c.lane - runStartLane) <= 4) : null;
     kitPick = true;
     shell.starterKit({
       kits: K2_STARTER_KITS,
       selectedId: STARTER_KIT_BY_ID.get(d.lastK2Kit)?.id || DEFAULT_RUN1_KIT,
       radio: d.lastK2Cause ? k2Radio(d.lastK2Cause, d.lastK2Lane || 0, { past: true }) : null,
+      campName: startCamp?.name || null,
       onPick: (id) => {
         kitPick = false;
         const kit = STARTER_KIT_BY_ID.get(id);
@@ -894,16 +931,7 @@ async function boot() {
         save.set({ lastK2Kit: kitId });
         audio.play('unlock');
         if (kit) hud.toast(`${kit.icon} ${kit.name}`, 'в рюкзаке на весь путь', 1700);
-        // Restarting from Camp II–V: offer 1 immediate campfire card tailored to this camp's altitude
-        const startCamp = runStartLane > 0 ? (world.camps || []).find((c) => Math.abs(c.lane - runStartLane) <= 4) : null;
-        if (startCamp && startCamp.band >= 2 && !sim.state.campCardsDone.has(startCamp.band)) {
-          sim.state.campCardsDone.add(startCamp.band);
-          const cards = rollCampCards(sim.state, world);
-          sim.state.pendingCamp = { band: startCamp.band, lane: sim.state.lane, name: startCamp.name, key: startCamp.key, cards };
-          openCampChoiceModal(sim.state.pendingCamp);
-          return;
-        }
-        k2IntroRadio(1300);
+        if (!maybeStartCampDraft()) k2IntroRadio(1300);
       },
     });
   }
@@ -915,10 +943,8 @@ async function boot() {
     wind: 'Шквал снёс за край гребня. Как только ветер завывает, зажми E / Shift или встань за скалой.',
     wind_hole: 'Порыв снёс прямо в провал. Зажми E / Shift на время шквала или укройся за камнем.',
     crumble: 'Карниз ушёл из-под ног. Треснувший снег держит меньше секунды — шагай дальше сразу.',
-    swept: 'Гладкий лёд унёс в сторону. Нажми E / Shift, чтобы затормозить ледорубом.',
-    crevasse: 'Трещина не прощает спешки. Дождись лестницу прямо перед собой — или зацепись ледорубом.',
-    stream: 'Ледяная вода забрала. Прыгай на льдину, когда она прямо перед тобой.',
-    avalanche: 'Лавина догнала. Услышишь гул — только вверх, без остановок.',
+    swept: 'Порыв снёс за край склона. Зажми E / Shift на шквале или притормози на льду.',
+    avalanche: 'Лавина догнала. Услышишь гул — только вверх, прыгай через провалы кнопкой E / Shift.',
     serac: 'Сорвался серак. Перепрыгни обвал кнопкой E / Shift или зажми ледоруб, чтобы устоять.',
     oxygen: 'Кислород кончился. В Горлышке подбирай баллоны — они лежат у тихих рядов.',
     vulture: 'Бородач не ждёт тех, кто долго стоит. Иди, пусть даже медленно.',
@@ -970,14 +996,30 @@ async function boot() {
     let i = 0; while (i < stops.length - 1 && maxLane >= stops[i + 1]) i++;
     const seg = i < stops.length - 1 ? (maxLane - stops[i]) / Math.max(1, stops[i + 1] - stops[i]) : 0;
     const ch = k2ChapterAt(Math.min(maxLane, world.summitLane - 1));
+    const s = sim?.state;
+    const chosenRoute = (world.forks || []).filter((fk) => fk.chosen).map((fk) => (fk.chosen === 'left' ? fk.left.name : fk.right.name));
+    const startCamp = runStartLane > 0 && runStartLane < world.summitLane
+      ? (world.camps || []).find((c) => Math.abs(c.lane - runStartLane) <= 4)
+      : null;
     return {
       chapter: { n: ch.chapter, name: ch.name },
-      camps: camps.map((c) => ({ band: c.band, name: c.name, lane: c.lane, alt: world.altitudeAt(c.lane), reached: maxLane >= c.lane, known: best >= c.lane })),
+      camps: camps.map((c) => ({ band: c.band, name: c.name, lane: c.lane, alt: world.altitudeAt(c.lane), reached: maxLane >= c.lane, known: best >= c.lane || (d.k2CampsReached || 0) >= c.band })),
       frac: summited ? 1 : (i + seg) / (stops.length - 1),
       radio: k2Radio(summited ? 'summit' : cause, maxLane),
       summitTitle: `${meName()}, ${meFem() ? 'ты прошла' : 'ты прошёл'} Дикую гору`,
       summitLine: 'Шесть глав, пять лагерей и рассвет на 8 611 м.',
       date: k2SummitDate(d),
+      visitOnly: runStartLane >= world.summitLane,
+      startCampName: startCamp?.name || null,
+      kit: s?.modifiers?.starterKit || null,
+      twists: [...(s?.twists || [])],
+      route: chosenRoute,
+      highlights: {
+        cleanLeaps: s?.cleanLeaps || 0,
+        perfectBraces: s?.perfectBraces || 0,
+        flowEvents: s?.flowEvents || 0,
+        nearMisses: s?.nearMisses || 0,
+      },
     };
   }
   function makeResultsRun({ m, maxLane, cause, tokens = 0, litter = 0, newBest = false, summited = false, summitPlanted = false, unlockedK2 = false, newBadges = [], giftCamp = null }) {
@@ -1483,7 +1525,7 @@ async function boot() {
           for (const fk of world.forks) {
             if (e.lane === fk.lane - 6 && !radioSent.has('fork' + fk.idx)) {
               radioSent.add('fork' + fk.idx); audio.play('radio');
-              hud.radio('Впереди развилка! Выбирай линию слева или справа.', 3800);
+              hud.radio(`Впереди развилка: слева «${fk.left.name}», справа «${fk.right.name}».`, 4200);
             }
           }
           if (e.lane === world.o2From - 5 && !radioSent.has('bn')) {
@@ -1503,7 +1545,7 @@ async function boot() {
         }
         summitUI.hideCard();
         if (!isK2) setTimeout(() => { if (onSummitNow()) hud.toast('✦ Исследуй вершину', 'здесь спрятано 5 секретов: толкни искорки', 3600); }, 2600);
-        else setTimeout(() => { if (onSummitNow()) hud.toast('✦ Рассвет на вершине K2', 'четыре памятных места: встань на искорку', 3600); }, 2600);
+        else setTimeout(() => { if (onSummitNow()) hud.toast('✦ Рассвет на вершине K2', 'пять памятных мест: встань на искорку', 3600); }, 2600);
       }
       if (isK2 && e.type === 'land' && s.summitExplore) {
         const poi = K2_SUMMIT_POIS.find((p) => p.lane === e.lane && Math.round(e.x) === p.col);
@@ -1575,7 +1617,11 @@ async function boot() {
     for (const e of events) {
       if (e.type !== 'progress') continue;
       const cp = runCps.find((c) => c.lane === e.lane);
-      if (!cp || runCampsNotified.has(cp.band) || prevBest >= cp.at) continue;
+      if (!cp || runCampsNotified.has(cp.band)) continue;
+      if (isK2 && !cp.summit && !QA_MODE && cp.band > (d.k2CampsReached || 0)) {
+        save.set({ k2CampsReached: cp.band });
+      }
+      if (prevBest >= cp.at || (isK2 && (d.k2CampsReached || 0) >= cp.band)) continue;
       runCampsNotified.add(cp.band);
       setTimeout(() => hud.toast(`Лагерь открыт · ${cp.name}`, 'теперь можно стартовать отсюда в меню', 2200), 1600);
       audio.play('unlock');
@@ -1597,8 +1643,8 @@ async function boot() {
       if (e.type === 'summit_plant') audio.play('summit');
       if (e.type === 'partner_gift') audio.play('gift');
       if (e.type === 'thermos_brew') audio.play('tea');
-      if (e.type === 'rope') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('🪢 Шерпа вытянул!', 'верёвка удержала над пропастью', 1500); }
-      if (e.type === 'axe_save') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('⛏ Самозадержание!', 'ледоруб удержал на склоне', 1500); }
+      if (e.type === 'rope') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); }
+      if (e.type === 'axe_save') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); }
       if (e.type === 'wind_warn') audio.play('wind_warn');
       if (e.type === 'wind_gust_start') audio.play('wind_gust');
       if (e.type === 'brace_on' || e.type === 'anchor_on') {
@@ -1612,27 +1658,31 @@ async function boot() {
       if (e.type === 'serac_brace') { audio.play('shove_arrest'); hitStopT = Math.max(hitStopT, 0.045); }
       if (e.type === 'o2_breath') audio.play('oxygen');
       if (e.type === 'wind_shove') audio.play('gust');
-      if (e.type === 'crate_bump') audio.play('crate_bump');
-      if (e.type === 'crate_smash') { audio.play('crate_smash', e.kind === 'cache'); hitStopT = Math.max(hitStopT, 0.04); }
-      if (e.type === 'pick_vault') audio.play('pick_vault');
-      if (e.type === 'platform_hook') audio.play('platform_hook');
       if (e.type === 'alpine_flow_on') audio.play('flow_on');
       if (e.type === 'boulder_shatter') audio.play('boulder_shatter');
-      if (e.type === 'snow_shelf_clear') audio.play('snow_shelf_clear');
       if (e.type === 'piton_save') { audio.play('piton_save'); hitStopT = Math.max(hitStopT, 0.055); }
-      if (e.type === 'sunrise_break') { audio.play('sunrise_break'); setTimeout(() => { if (mode === 'play') hud.radio('Рассвет! Последние метры до вершины K2.', 3600); }, 900); }
+      if (e.type === 'sunrise_break') {
+        audio.play('sunrise_break');
+        audio.music('summit');
+        setTimeout(() => { if (mode === 'play') hud.radio('Рассвет! Последний шквал и трещина до вершины K2.', 4000); }, 700);
+      }
       if (e.type === 'crumble_warn') audio.play('crumble_crack');
       if (e.type === 'crumble_drop') audio.play('crumble_fall');
       if (e.type === 'wind_shelter') audio.play('shelter');
       if (e.type === 'fork_choice') audio.play('fork');
       if (e.type === 'slide') audio.play('slide');
-      if (e.type === 'avalanche_warn') audio.play('serac_warn');
+      if (e.type === 'avalanche_warn') {
+        audio.play('serac_warn');
+        if (world.mountain === 'k2' && e.lane >= 1020) {
+          hud.radio('Лавина на траверсе! Перепрыгивай провалы — вершина уже близко!', 3600);
+        }
+      }
       if (e.type === 'avalanche_end') audio.play('unlock');
       if (e.type === 'litter_streak') audio.play('unlock');
       if (e.type === 'o2_low') audio.play('beep');
       if (e.type === 'weather' && e.phase === 'clear' && e.from) audio.play('prayer_chime');
       if (e.type === 'progress' && e.lane === world.o2From) setTimeout(() => hud.toast('Кислород', 'баллон тает — новые лежат на тропе', 2400), 1900);
-      if (e.type === 'progress' && world.queueLanes.size && e.lane === Math.min(...world.queueLanes) - 1) setTimeout(() => hud.toast(world.mountain === 'k2' ? 'Траверс Бутылочного горлышка' : 'Пробка на ступени Хиллари', 'проскочи в просвет между связками', 2200), 300);
+      if (e.type === 'progress' && world.queueLanes.size && e.lane === Math.min(...world.queueLanes) - 1) setTimeout(() => hud.toast(world.mountain === 'k2' ? 'Перила штурмового гребня' : 'Пробка на ступени Хиллари', 'проскочи в просвет между связками', 2200), 300);
       if (e.type === 'shield') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('☕ Чай спас!', e.left > 0 ? `осталось чая: ${e.left}` : 'чай закончился — ищи термос на тропе', 1400); }
       if (e.type === 'gust') audio.play('gust');
       if (e.type === 'vulture_warn') audio.play('vulture');
@@ -1803,7 +1853,7 @@ async function boot() {
     audio.setIntensity(climbFrac, {
       avalanche: !!(ch && ch.phase === 'run'),
       o2Low: !!sim.state.o2Low,
-      inPlay: mode === 'play' && sim.state.alive && !game.paused && !sim.state.summited,
+      inPlay: world.mountain !== 'k2' && mode === 'play' && sim.state.alive && !game.paused && !sim.state.summited,
       dt,
     });
     if ((game.frames & 15) === 0) {

@@ -91,7 +91,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       <div class="o2" id="hud-o2"><b>O₂</b><i><u id="hud-o2bar"></u></i></div>
       <div class="wx" id="hud-wx"><span id="hud-wxtxt"></span><em id="hud-wxnext"></em><i><u id="hud-wxbar"></u></i></div>
       <div class="anchor-hud" id="hud-anchor" aria-hidden="true"><svg class="a-ic" viewBox="0 0 24 24">${AXE_SVG}</svg><i><u id="hud-abar"></u></i><span class="acharge" id="hud-acharge">★</span></div>
-      <div class="flow-hud" id="hud-flow" aria-hidden="true"><span class="fl-spark">✨</span>Поток<i>·</i><b>×2</b></div>
+      <div class="flow-hud" id="hud-flow" aria-hidden="true"><span class="fl-pips" id="hud-fl-pips"></span><span class="fl-txt" id="hud-fl-txt">✨ Поток · <b>×2</b></span><i class="fl-bar"><u id="hud-fl-bar"></u></i></div>
     </div>
     <div class="wind-edge" id="hud-wind-edge" aria-hidden="true"></div>
     <div class="wind-pill" id="hud-wind" role="status" aria-live="polite">
@@ -446,7 +446,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         const hasO2Breath = events.some((ev) => ev.type === 'o2_breath');
         // K2 skill beats: crisp floating pops by the climber (never the top-centre toast slot)
         if (e.type === 'perfect_brace') nearPop('✦ Идеальный упор!' + (e.bonus ? ' +' + e.bonus : '') + (hasO2Breath ? ' · O₂+' : ''));
-        if (e.type === 'clean_leap' && (e.bonus > 0 || hasO2Breath)) nearPop('⛏ Чистый прыжок' + (e.bonus ? ' +' + e.bonus : '') + (hasO2Breath ? ' · O₂+' : ''));
+        if (e.type === 'clean_leap' && (e.progressed || e.bonus > 0 || hasO2Breath)) nearPop('⛏ Чисто!' + (e.bonus ? ' +' + e.bonus : '') + (hasO2Breath ? ' · O₂+' : ''));
         if (e.type === 'ice_brake') nearPop(e.clutch ? '❄ Тормоз у края!' : '❄ Тормоз!');
         if (e.type === 'shove_arrest') nearPop('⛏ Упор на ветру!');
         if (e.type === 'serac_brace') nearPop('⛏ Отбил серак!' + (hasO2Breath ? ' · O₂+' : ''));
@@ -454,7 +454,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
           const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp');
         }
         if (e.type === 'alpine_flow_on') nearPop('✨ Поток · ×2!');
-        if (e.type === 'near_miss') nearPop('✨ Близко! +1');
+        if (e.type === 'near_miss') nearPop('✨ Близко! +' + (e.bonus || 1));
         if (e.type === 'golden_yak') toast('✨ Золотой як!', '+3 флажка и горячий чай', 2200);
         if (e.type === 'starlight') nearPop('✦ Звёздный свет · O₂ пауза');
         if (e.type === 'balcony') toast('🔥 Балкон · 8 400 м', 'кислород снова 100%', 2400);
@@ -462,18 +462,24 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'summit_plant') toast('🏔 Флаги на вершине!', isK2 ? '8 611 м · рассвет над Каракорумом' : '8 848 м · открытка с вершины сохранена', 2800);
         if (e.type === 'piton_save') toast('📌 Крюк удержал!', 'страховка вернула на надёжный выступ', 1700);
         if (e.type === 'thermos_brew') nearPop('☕ Чай заварен!');
-        if (e.type === 'camp_pick' && e.card) toast(`${e.card.icon} ${e.card.name}`, e.jumped ? 'короткая тропа вывела выше в снежный заряд' : '', 1900);
+        if (e.type === 'camp_pick' && e.card) toast(`${e.card.icon} ${e.card.name}`, e.jumped ? 'срез вывел выше · Поток и +8 флажков!' : '', 1900);
         if (e.type === 'partner_gift') showGiftBanner(e, 4400);
         if ((e.type === 'pickup' && e.kind === 'o2_bottle') || (e.type === 'litter_streak' && e.buff === 'o2')) { const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp'); }
-        if (e.type === 'pickup' && e.kind === 'crampons' && !seenPickups.has('crampons')) { seenPickups.add('crampons'); toast('Кошки', `${CRAMPON_ROWS} рядов: лёд не скользит, ветер не сдувает`, 1900); }
+        if (e.type === 'pickup' && e.kind === 'crampons') {
+          if (e.converted) { nearPop('🥾 +' + (e.bonus || 3) + ' · Поток'); }
+          else if (!seenPickups.has('crampons')) {
+            seenPickups.add('crampons');
+            toast('Кошки', isK2 ? `${CRAMPON_ROWS} рядов: лёд не скользит, шквал сдвигает слабее` : `${CRAMPON_ROWS} рядов: лёд не скользит, ветер не сдувает`, 1900);
+          }
+        }
         if (e.type === 'crampons_off') toast('Кошки затупились', '', 1100);
-        if (e.type === 'pickup' && e.kind === 'sherpa_rope' && !seenPickups.has('sherpa_rope')) { seenPickups.add('sherpa_rope'); toast('Верёвка шерпа', 'вытащит из одной трещины или ручья', 1900); }
+        if (e.type === 'pickup' && e.kind === 'sherpa_rope' && !seenPickups.has('sherpa_rope')) { seenPickups.add('sherpa_rope'); toast('Верёвка шерпа', isK2 ? 'вытащит из провала или трещины' : 'вытащит из одной трещины или ручья', 1900); }
         if (e.type === 'pickup' && e.kind === 'ice_axe_pickup') {
-          if (!seenPickups.has('ice_axe_pickup')) { seenPickups.add('ice_axe_pickup'); toast('Ледоруб заряжен', 'готов мгновенно и сам спасёт от обвала', 2000); }
+          if (!seenPickups.has('ice_axe_pickup')) { seenPickups.add('ice_axe_pickup'); toast('Ледоруб заряжен', 'готов мгновенно и спасёт от срыва', 2000); }
           else nearPop('⛏ Ледоруб ★');
         }
-        if (e.type === 'rope') toast('Шерпа вытащил!', 'верёвка потрачена', 1500);
-        if (e.type === 'axe_save') toast('Ледоруб спас!', 'зацепилась за склон', 1600);
+        if (e.type === 'rope') toast('🪢 Шерпа вытянул!', 'верёвка потрачена', 1500);
+        if (e.type === 'axe_save') toast('⛏ Ледоруб спас!', 'самозадержание на склоне', 1600);
         if (e.type === 'crumble_warn' && !crumbleSeen) { crumbleSeen = true; toast('Хрупкий карниз!', 'не стой на треснувшем снегу — прыгай дальше', 2100); }
         if (e.type === 'wind_shelter' && isK2) {
           if (e.sail) nearPop(e.boosted ? '🪁 Попутный шаг!' : '🪁 Парус удержал');
@@ -483,15 +489,16 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'fork_choice') {
           const perkSub = {
             tea: 'горячий чай и флажки ×2',
-            axe_rope: 'ледоруб ★, верёвка и тайник впереди',
-            flow: e.branch.flagBonus > 1 ? 'Поток включён и флажки ×2' : 'Поток включён и снаряжение впереди',
+            rope_flow: 'верёвка, Поток и тайник впереди',
+            axe_rope: 'верёвка, Поток и тайник впереди',
+            flow: e.branch.flagBonus > 1 ? 'Поток включён и флажки ×2' : 'Поток включён и тайник впереди',
             o2: 'кислород 100% и тайник впереди',
           }[e.branch.entryPerk] || (e.branch.flagBonus > 1 ? 'на этом участке флажки ×2' : 'впереди тайник со снаряжением');
           toast(`Путь: ${e.branch.name}`, perkSub, 2200);
         }
         if (e.type === 'slide' && !slidSeen) { slidSeen = true; toast('Гладкий лёд', isK2 ? 'зажми E / Shift, и ледоруб затормозит' : 'скользишь до упора · кошки держат', 2000); }
         if (e.type === 'avalanche_warn') toast('Лавина!', 'беги вверх и не останавливайся', 2000);
-        if (e.type === 'avalanche_end') toast('Ушла от лавины!', `+${e.bonus} флажков`, 1800);
+        if (e.type === 'avalanche_end') toast('Лавина позади!', `+${e.bonus} флажков`, 1800);
         if (e.type === 'o2_low') toast('Кислород на исходе!', 'баллоны лежат на тропе', 1600);
         if (e.type === 'weather' && e.phase && !e.from) toast(isK2 ? 'Переменчивая погода' : 'Женевский отрог', 'смотри прогноз слева · после бурана солнце ×2', 2400);
         else if (e.type === 'weather' && e.phase === 'clear') toast('Солнечное окно!', 'флажки ×2, пока светит солнце', 1500);
@@ -503,7 +510,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
           else if (state.litter % 3 !== 0) nearPop('♻ +1');
         }
         if (e.type === 'litter_streak') {
-          const perk = e.buff === 'o2' ? '+22% кислорода' : 'защита от порывов ветра на 12 с';
+          const perk = e.buff === 'o2' ? '+22% кислорода' : e.buff === 'flow' ? 'заряд Потока и свежий ледоруб' : 'защита от порывов ветра на 12 с';
           toast(`♻ Чистая гора ×${e.count} · +${e.bonus} флажков`, perk, 2100);
         }
         if (e.type === 'gate') toast('Южное седло · 7 950 м', 'выше откроется 31 декабря — вместе с экспедицией', 3200);
@@ -613,8 +620,27 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       const aGate = isK2 && (state.axeSeen || state.lane > 25);
       const aBusy = state.anchor > 0 || state.anchorCd > 0 || !!state.axe || (tgOn && !!state.partnerNear);
       set('k2a', aGate && aBusy, (v) => $('hud-anchor').classList.toggle('on', v));
-      // Alpine Flow: a small golden pill only while the streak bonus is live
-      set('flow', isK2 && !!state.alpineFlow, (v) => $('hud-flow').classList.toggle('on', v));
+      // Alpine Flow: charging pips from streak 1 -> golden ×2 pill with draining timer bar
+      const flNeed = state.modifiers?.flowThreshold || 3;
+      const flGrace = state.modifiers?.flowGraceSec || 7.5;
+      const flStreak = state.flowStreak || 0;
+      const flOn = isK2 && !state.summited && (!!state.alpineFlow || flStreak > 0);
+      const flMode = state.alpineFlow ? 'active' : 'build';
+      set('flow', flOn, (v) => $('hud-flow').classList.toggle('on', v));
+      if (flOn) {
+        set('flm', flMode, (v) => { $('hud-flow').dataset.mode = v; });
+        const pipKey = flMode === 'active' ? 'act' : `${Math.min(flStreak, flNeed)}/${flNeed}`;
+        set('flp', pipKey, () => {
+          const pEl = $('hud-fl-pips');
+          if (flMode === 'active') { pEl.innerHTML = ''; }
+          else {
+            pEl.innerHTML = Array.from({ length: flNeed }, (_, i) => `<b class="${i < flStreak ? 'on' : ''}"></b>`).join('');
+          }
+          $('hud-fl-txt').innerHTML = flMode === 'active' ? '✨ Поток · <b>×2</b>' : 'Поток';
+        });
+        const flFrac = Math.max(0, Math.min(1, (state.flowTimer || 0) / Math.max(1, flGrace)));
+        set('flb', Math.round(flFrac * 40), (v) => { $('hud-fl-bar').style.transform = `scaleX(${v / 40})`; });
+      }
       if (isK2) {
         const aState = state.anchor > 0 ? 'active' : state.anchorCd > 0 ? 'cool' : 'ready';
         const aMax = ANCHOR_MAX + (state.modifiers?.anchorDurationBonus || 0);
