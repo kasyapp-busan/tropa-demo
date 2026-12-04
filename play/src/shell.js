@@ -283,6 +283,10 @@ export function createShell({
     titleBand = validSel;
     const chosenCp = info.cps.find((c) => c.band === validSel) || info.cps[0] || { shortName: 'База', name: 'Базовый лагерь', alt: 0 };
     const openCount = info.cps.filter((c) => c.unlocked).length;
+    const summitCp = info.cps.find((c) => c.summit && c.unlocked) || null;
+    const summitQuickBtn = summitCp && validSel !== summitCp.band
+      ? `<button type="button" data-a="go-summit" class="summit-pill" title="Сразу на вершину — гулять и искать секреты"><span aria-hidden="true">🏔</span><span>${isK2 ? 'Вершина K2 · 8 611 м' : 'Вершина · 8 848 м'}</span></button>`
+      : '';
 
     // camp map: highest camp on top, base at the bottom next to the pill, like the trail itself
     const cpRows = info.cps.slice().reverse().map((c) => {
@@ -362,21 +366,24 @@ export function createShell({
           ${k2Note}
           ${tgRow}
           <div class="t-start t-ui">
-            <div class="cp-wrap">
-              <button type="button" class="cp-pill" aria-haspopup="listbox" aria-expanded="false" title="Откуда стартовать">
-                <span class="cp-pin" aria-hidden="true">⛺</span>
-                <span class="cp-pill-txt">Старт: <b>${chosenCp.shortName || chosenCp.name}</b> · ${fmt(chosenCp.alt)} м</span>
-                <span class="cp-count">${openCount}/${info.cps.length}</span>
-                <span class="chev" aria-hidden="true"></span>
-              </button>
-              <div class="cp-pop" role="listbox" aria-label="Старт с лагеря">
-                <div class="cp-pop-head"><b>Откуда стартуем?</b><small>Лагеря открываются, когда до них дойдёшь</small></div>
-                <div class="cp-trail">${cpRows}</div>
+            <div class="cp-bar">
+              <div class="cp-wrap">
+                <button type="button" class="cp-pill" aria-haspopup="listbox" aria-expanded="false" title="Откуда стартовать">
+                  <span class="cp-pin" aria-hidden="true">${chosenCp.summit ? '🏔' : '⛺'}</span>
+                  <span class="cp-pill-txt">Старт: <b>${chosenCp.shortName || chosenCp.name}</b> · ${fmt(chosenCp.alt)} м</span>
+                  <span class="cp-count">${openCount}/${info.cps.length}</span>
+                  <span class="chev" aria-hidden="true"></span>
+                </button>
+                <div class="cp-pop" role="listbox" aria-label="Старт с лагеря">
+                  <div class="cp-pop-head"><b>Откуда стартуем?</b><small>Лагеря открываются, когда до них дойдёшь</small></div>
+                  <div class="cp-trail">${cpRows}</div>
+                </div>
               </div>
+              ${summitQuickBtn}
             </div>
             <button type="button" data-a="play" class="play-btn">
               <span class="play-ic" aria-hidden="true"></span>
-              <span>${isK2 ? 'В путь на K2' : 'В путь'}</span>
+              <span>${chosenCp.summit ? (isK2 ? 'На вершину K2' : 'На вершину') : (isK2 ? 'В путь на K2' : 'В путь')}</span>
               ${desk ? '<kbd>Пробел</kbd>' : ''}
             </button>
           </div>
@@ -460,6 +467,15 @@ export function createShell({
         return;
       }
       if (a === 'play') { e.stopPropagation(); startFromTitle(); return; }
+      if (a === 'go-summit' && summitCp) {
+        e.stopPropagation(); sfx?.('ui');
+        const cur = save.get();
+        save.set({ startCp: { ...(cur.startCp || {}), [m]: summitCp.band } });
+        onCheckpoint?.(summitCp.band);
+        hide();
+        onStart({ mountain: m, band: summitCp.band });
+        return;
+      }
       if (a === 'together') { e.stopPropagation(); sfx?.('ui'); onTogether?.(!getTogether?.()?.on); title(); return; }
       if (a) {
         e.stopPropagation(); sfx?.('ui');
@@ -499,6 +515,8 @@ export function createShell({
     const savedBand = Number(d.startCp?.[m]) || 0;
     const chosenCp = info.cps.find((c) => c.band === savedBand && c.unlocked) || info.cps[0] || { band: 0, shortName: 'База', name: 'Базовый лагерь' };
     resultsBand = chosenCp.band || 0;
+    const summitCp = info.cps.find((c) => c.summit && c.unlocked) || null;
+    const showSummitJump = !!summitCp && resultsBand !== summitCp.band;
     const againSub = resultsBand > 0 ? `<small>старт: ${esc(chosenCp.shortName || chosenCp.name)}</small>` : '';
     const partner = mapPartner(m);
     const bestAlt = altitudeAt(Math.max(bestLane, run.maxLane), m);
@@ -541,6 +559,7 @@ export function createShell({
             ${run.unlockedK2 ? '<button type="button" data-a="go-k2" class="os-k2">🏔 Попробовать K2</button>' : ''}
             ${run.summited && !isK2 ? '<button type="button" data-a="cert" class="os-k2">📜 Сертификат восхождения</button>' : ''}
             ${run.summited && isK2 ? '<button type="button" data-a="cert" class="os-menu os-cert" title="Сертификат K2"><span class="oc-ic" aria-hidden="true">📜</span><span>Сертификат</span></button>' : ''}
+            ${showSummitJump ? `<button type="button" data-a="go-summit" class="os-k2" title="Прогулка по вершине без подъёма">🏔 ${isK2 ? 'На вершину K2 · 8 611 м' : 'На вершину · 8 848 м'}</button>` : ''}
             <button type="button" data-a="home" class="os-menu" title="Меню и выбор лагеря">${MENU_ICON}<span>Меню</span></button>
             <button type="button" data-a="again" class="primary os-again"><span class="oa-tx">Ещё раз${againSub}</span>${desk ? '<kbd>R</kbd>' : ''}</button>
           </nav>
@@ -561,6 +580,14 @@ export function createShell({
       if (a === 'camp-gift' && run.giftCamp) { sfx?.('ui'); onCampGiftFromResults?.(run.giftCamp, run); return; }
       if (a === 'cert') { sfx?.('ui'); onSummitCert?.(m); return; }
       if (a === 'go-k2') { sfx?.('ui'); save.set({ mountain: 'k2' }); onMountain?.('k2'); hide(); onStart({ mountain: 'k2', band: 0 }); return; }
+      if (a === 'go-summit' && summitCp) {
+        sfx?.('ui');
+        const cur = save.get();
+        save.set({ startCp: { ...(cur.startCp || {}), [m]: summitCp.band } });
+        hide();
+        onStart({ mountain: m, band: summitCp.band });
+        return;
+      }
       if (a === 'again') { restartFromResults(); }
     });
   }

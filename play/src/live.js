@@ -13,7 +13,7 @@
 //
 // Node written by each climber at /tropa/live/<me> (merged with update(), never set()):
 //   { id, mode, outfit, spirit, chirpSeq, chirp:{ s, lane, x }, hop:{ packet }, hb, ping:{ s, t0 }, pong:{ s, t0, th } }
-// Room at /tropa/room: { host, mountain, seed, ts }.
+// Room at /tropa/room: { host, mountain, seed, updatedAt }.
 import { WRAP, moverX, isPlatformLane } from './world.js';
 import { gustDriftOffset } from './k2actions.js';
 
@@ -280,16 +280,25 @@ export class FirebaseLiveTransport {
       await dbMod.onDisconnect(this._me).remove();
       if (stale()) { this._me = null; return false; }
       const guard = (fn) => (...a) => { try { fn(...a); } catch { /* never let a callback break the socket */ } };
-      this._unsubs.push(dbMod.onValue(dbMod.ref(db, `tropa/live/${partnerId}`), guard((snap) => this._partner?.(snap.val())), guard(() => this._fail())));
-      this._unsubs.push(dbMod.onValue(this._roomRef, guard((snap) => this._room?.(snap.val())), guard(() => this._fail())));
+      const warn = (tag, err) => { try { console.warn(`[tropa-live] ${tag}:`, err?.code || err?.message || err); } catch { /* ignore */ } };
+      this._unsubs.push(dbMod.onValue(dbMod.ref(db, `tropa/live/${partnerId}`), guard((snap) => this._partner?.(snap.val())), guard((err) => { warn('partner listener', err); this._fail(); })));
+      this._unsubs.push(dbMod.onValue(this._roomRef, guard((snap) => this._room?.(snap.val())), guard((err) => { warn('room listener', err); this._fail(); })));
+      let everConnected = false;
       this._unsubs.push(dbMod.onValue(dbMod.ref(db, '.info/connected'), guard((snap) => {
         const on = !!snap.val();
-        if (on !== this.connected) { this.connected = on; this._status?.(on ? 'connected' : 'disconnected'); }
-        if (on) dbMod.onDisconnect(this._me).remove().catch(() => {}); // re-arm after a reconnect
+        if (on) {
+          everConnected = true;
+          if (!this.connected) { this.connected = true; this._status?.('connected'); }
+          if (this._me) dbMod.onDisconnect(this._me).remove().catch(() => {}); // re-arm after a reconnect
+        } else if (everConnected && this.connected) {
+          this.connected = false;
+          this._status?.('disconnected');
+        }
       })));
       this.connected = true;
       return true;
-    } catch {
+    } catch (err) {
+      try { console.warn('[tropa-live] connect:', err?.code || err?.message || err); } catch { /* ignore */ }
       if (!stale()) this._fail();
       return false;
     }
@@ -324,13 +333,13 @@ export class FirebaseLiveTransport {
     const clean = sanitizeForDb(patch);
     if (!clean || !Object.keys(clean).length) return false;
     this.writes++;
-    try { this._mod.update(this._me, clean).catch(() => this._status?.('error')); } catch { return false; }
+    try { this._mod.update(this._me, clean).catch((err) => { try { console.warn('[tropa-live] publish:', err?.code || err?.message || err); } catch { /* ignore */ } this._status?.('error'); }); } catch { return false; }
     return true;
   }
   setRoom(room) {
     if (!this._me || !this._roomRef) return false;
     this.writes++;
-    try { this._mod.set(this._roomRef, room ? sanitizeForDb(room) : null).catch(() => this._status?.('error')); } catch { return false; }
+    try { this._mod.set(this._roomRef, room ? sanitizeForDb(room) : null).catch((err) => { try { console.warn('[tropa-live] setRoom:', err?.code || err?.message || err); } catch { /* ignore */ } this._status?.('error'); }); } catch { return false; }
     return true;
   }
   onPartner(cb) { this._partner = cb; }
@@ -464,7 +473,7 @@ export function createLiveSession({
     setStatus('connecting');
     isHost = !!host;
     if (isHost) clock.setHost(); else clock.reset();
-    wantRoom = isHost ? { host: me, mountain, seed: seed == null ? null : String(seed), ts: Date.now() } : null;
+    wantRoom = isHost ? { host: me, mountain, seed: seed == null ? null : String(seed), updatedAt: Date.now() } : null;
     myTp.onPartner(live(onPartnerNode));
     myTp.onRoom(live(onRoom));
     myTp.onStatus(live((s) => {

@@ -553,7 +553,10 @@ async function boot() {
       }
       const unlocked = !gated && (best >= c.at || (c.summit && summitedOn(m, d)));
       const ch = isK2 && c.chapter ? K2_CHAPTERS[c.chapter - 1] : null;
-      const sub = !isK2 ? '' : c.summit ? 'рассвет на гребне' : ch ? `глава ${ch.chapter} · ${ch.name}` : '';
+      const everestFound = !isK2 && c.summit ? (d.summitFound || []).filter((id) => EVEREST_POI_IDS.has(id)).length : 0;
+      const sub = isK2
+        ? (c.summit ? 'рассвет на гребне' : ch ? `глава ${ch.chapter} · ${ch.name}` : '')
+        : (c.summit ? (unlocked ? `прогулка · ${everestFound}/${EVEREST_POI_IDS.size} секретов` : 'прогулка и 5 секретов') : '');
       cps.push({ band: c.band, lane: c.lane, name, shortName: name, alt: c.alt || world.altitudeAt(c.lane), unlocked, summit: !!c.summit, sub });
     }
     let forecast = '';
