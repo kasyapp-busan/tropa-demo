@@ -184,10 +184,12 @@ export function createWorld(seed, opts = {}) {
     if (specTransform) spec = specTransform(lane, type, spec);
     const speed = rng.range(spec.speed[0], spec.speed[1]) * (0.8 + 0.55 * d) * (spec.platform ? 1 : speedMul); // keep platforms fair
     if (spec.platform) {
-      // Even spacing so a ladder/floe always comes by soon (fairness)
+      // Even spacing so a ladder/floe always comes by soon; hookGap chasms use wider spacing tailored for E/Shift Hook.
       const kind0 = rng.pick(spec.kinds);
-      const len = kind0 === 'ladder_short' ? 2.0 : kind0 === 'ladder' ? 3.0 : spec.len;
-      const gap = rng.range(spec.gap[0], spec.gap[1]) * (1 - 0.2 * d);
+      const len = spec.hookGap ? spec.len : (kind0 === 'ladder_short' ? 2.0 : kind0 === 'ladder' ? 3.0 : spec.len);
+      const gap = spec.hookGap
+        ? rng.range(spec.gap[0], spec.gap[1])
+        : Math.max(0.9, rng.range(spec.gap[0], spec.gap[1]) * (1 - 0.2 * d));
       const count = Math.max(2, Math.floor(WRAP / (len + gap)));
       const spacing = WRAP / count;
       const x0 = rng.range(-WRAP / 2, WRAP / 2);

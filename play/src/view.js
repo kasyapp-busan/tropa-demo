@@ -777,7 +777,8 @@ export function createView(scene, world, sim, opts = {}) {
         hex = '#263B5E'; y = -0.95;
       } else if (lane.type === 'slide') { hex = pal[Math.floor(r * pal.length)]; if (outer) { hex = '#C9DEEE'; y += 0.06 + r * 0.05; } }
       else if (platform) {
-        if (lane.type === 'stream') { hex = r < 0.5 ? '#9CC6E4' : '#8FBDDF'; y = -0.32; }
+        if (lane.hookRequired) { hex = r < 0.5 ? '#1B3A63' : '#153155'; y = -1.25; }
+        else if (lane.type === 'stream') { hex = r < 0.5 ? '#9CC6E4' : '#8FBDDF'; y = -0.32; }
         else { hex = r < 0.5 ? '#3E5F8F' : '#355585'; y = -0.95; }
       } else {
         hex = pal[Math.floor(r * pal.length)];
@@ -1083,6 +1084,16 @@ export function createView(scene, world, sim, opts = {}) {
     }
     if (lane.snowShelf && !platform && !lane.summitVoid) {
       batch.addBox(-COLS - 0.45, 0.015, -0.48, COLS * 2 + 0.9, 0.08, 0.14, '#EFF7FD', false);
+    }
+    // Hard-gate 3D telegraphs: bright ice-cyan grapple rim on wide-gap Hook chasms, crisp crest highlight on Pick-Vault walls
+    if (lane.hookRequired && platform) {
+      batch.addBox(-COLS - 0.45, 0.02, 0.44, COLS * 2 + 0.9, 0.07, 0.11, '#7CE0FF', false);
+      for (let c = -COLS; c <= COLS; c += 2) {
+        batch.addBox(c - 0.14, 0.06, 0.42, 0.28, 0.06, 0.14, '#EAF9FF', false);
+      }
+    }
+    if (lane.hardGate === 'vault') {
+      batch.addBox(-COLS - 0.45, 0.03, 0.43, COLS * 2 + 0.9, 0.06, 0.12, '#A7D8FF', false);
     }
     if (lane.special === 'fork' && lane.fork) {
       // Glowing left/right fork floor markers leading into each branch

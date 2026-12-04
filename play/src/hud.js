@@ -17,6 +17,66 @@ export const ACTION_CHIPS = Object.freeze({
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
+// ---------- K2 freeze-frame tutorial cards: spotlight ring over the frozen threat + one animated mini-diagram ----------
+// Diagrams share one 200×116 stage: snow ground, a small climber, one move. Outer <g> = position (attribute),
+// inner <g class> = CSS motion, so reduced-motion only has to switch the animations off.
+const TD_CLIMBER = '<circle cx="0" cy="-25" r="5.2" fill="#F2C9A0"/><path d="M-6.2-30.5h12.4" stroke="#E9A63B" stroke-width="3.2" stroke-linecap="round"/><path d="M-7-19h14l2 13h-18z" fill="#C84664"/><path d="M-4.4-6v8.5M4.4-6v8.5" stroke="#1E2C4A" stroke-width="3.4" stroke-linecap="round"/>';
+const TD_AXE = '<path d="M0 0 25-11" stroke="#7A5638" stroke-width="3" stroke-linecap="round"/><path d="M21.5-19.5c4.8 1.6 7.4 5.6 7.4 10.4-1.6-2.6-3.9-4-6.6-4.3z" fill="#DDE5EF" stroke="#5E6E8C" stroke-width="1.2" stroke-linejoin="round"/>';
+const TD_GROUND = '<path d="M0 96h200v20H0z" fill="var(--tf-snow)"/><path d="M0 96h200" stroke="var(--tf-line)" stroke-width="1.5"/>';
+const TUT_KINDS = {
+  crate: {
+    title: 'Ледяной завал', line: 'Обычный шаг не пробьёт. Разбей ящик ледорубом.', cta: 'Разбить',
+    svg: `${TD_GROUND}
+      <g transform="translate(112 52)"><g class="td-shake">
+        <path d="M0 10 10 0h36L36 10z" fill="#E6F5FD"/><path d="M36 10 46 0v34l-10 10z" fill="#8FC3E2"/>
+        <rect x="0" y="10" width="36" height="34" rx="2" fill="#BFE3F5" stroke="#4A9CD6" stroke-width="1.6"/>
+        <path d="M0 22h36M18 10v34" stroke="#4A9CD6" stroke-width="1.1" opacity=".55"/>
+        <path class="td-crack" d="M3 18l7 5-3 6 8 4-2 7M9 23l6-3" stroke="#1E5F8C" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </g></g>
+      <g transform="translate(110 70)"><g class="td-shards">
+        <path d="M0 0l-7-3 2 6z" fill="#BFE3F5" stroke="#4A9CD6" stroke-width=".8"/><path d="M2-6l-4-8 7 3z" fill="#E6F5FD" stroke="#4A9CD6" stroke-width=".8"/><path d="M1 7l-6 6 8-1z" fill="#8FC3E2" stroke="#4A9CD6" stroke-width=".8"/>
+      </g></g>
+      <g transform="translate(110 64)"><path class="td-hit" d="M0-11v6M0 5v6M-11 0h6M5 0h6M-8-8l4 4M4 4l4 4M8-8 4-4M-4 4l-4 4" stroke="#F2C872" stroke-width="2.2" stroke-linecap="round"/></g>
+      <g transform="translate(78 96)">${TD_CLIMBER}</g>
+      <g transform="translate(84 78)"><g class="td-swing">${TD_AXE}</g></g>`,
+  },
+  hook: {
+    title: 'Широкая трещина', line: 'Обычный прыжок не дотянет. Зацепись, когда льдина рядом.', cta: 'Зацепиться',
+    svg: `<path d="M0 82h76l4 34H0z" fill="var(--tf-snow)"/><path d="M128 82h72v34h-76z" fill="var(--tf-snow)"/>
+      <path d="M76 82h52l-4 34H80z" fill="var(--tf-deep)"/><path d="M84 92l6 6-4 8M118 90l-5 9 4 8" stroke="var(--tf-line)" stroke-width="1.2" fill="none" opacity=".6"/>
+      <path d="M0 82h76M128 82h72" stroke="var(--tf-line)" stroke-width="1.5"/>
+      <path d="M148 82V46l5-6 8 3 2 39z" fill="#9FD7E0" stroke="#1F9AA6" stroke-width="1.6" stroke-linejoin="round"/><path d="M152 50l4 12-2 10" stroke="#E6F7FA" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <path d="M58 70Q78 50 96 104" stroke="#C84664" stroke-width="1.8" fill="none" stroke-dasharray="2 4" stroke-linecap="round" opacity=".7"/>
+      <path d="M92 100l8 8M100 100l-8 8" stroke="#C84664" stroke-width="2.2" stroke-linecap="round" opacity=".8"/>
+      <path class="td-rope" d="M60 64Q102 16 150 50" stroke="#1F9AA6" stroke-width="2.4" fill="none" stroke-linecap="round" pathLength="100"/>
+      <g transform="translate(150 50)"><g class="td-pop"><circle r="7" fill="none" stroke="#1F9AA6" stroke-width="2"/><path d="M0-4v4.5a2.6 2.6 0 1 1-5.2 0" stroke="#1F9AA6" stroke-width="2" fill="none" stroke-linecap="round"/></g></g>
+      <g transform="translate(52 82)"><g class="td-tx"><g class="td-ty">${TD_CLIMBER}</g></g></g>`,
+  },
+  stabilize: {
+    title: 'Ураганный порыв', line: 'На открытом гребне сдует. Зажми ледоруб на время порыва.', cta: 'Удержаться',
+    svg: `<path d="M0 108 64 72l40-6 40 6 56 32v12H0z" fill="var(--tf-snow)"/><path d="M0 108 64 72l40-6 40 6 56 32" stroke="var(--tf-line)" stroke-width="1.5" fill="none"/>
+      <g class="td-wind" stroke="var(--tf-wind)" stroke-width="2.6" stroke-linecap="round" fill="none">
+        <path class="w1" d="M200 30h-46a6 6 0 1 0-6-6"/><path class="w2" d="M200 48h-64"/><path class="w3" d="M200 58h-40a5 5 0 1 1-5 5"/>
+      </g>
+      <g transform="translate(104 66)"><g class="td-lean">${TD_CLIMBER}</g></g>
+      <path d="M110 52 118 70" stroke="#7A5638" stroke-width="3" stroke-linecap="round"/><path d="M114 48c4 0 7 2 8 5l-8-1z" fill="#DDE5EF" stroke="#5E6E8C" stroke-width="1.1" stroke-linejoin="round"/>
+      <g transform="translate(118 70)"><circle class="td-hold" r="6" fill="none" stroke="#E9A63B" stroke-width="2.2"/></g>
+      <rect x="60" y="100" width="80" height="6" rx="3" fill="var(--tf-line)" opacity=".5"/><rect class="td-gauge" x="60" y="100" width="80" height="6" rx="3" fill="#E9A63B"/>`,
+  },
+  vault: {
+    title: 'Каменная стена', line: 'Стену не обойти — перепрыгни её с ледорубом через 2 ряда.', cta: 'Перепрыгнуть',
+    svg: `${TD_GROUND}
+      <g stroke="var(--tf-rock-line)" stroke-width="1.2"><rect x="90" y="78" width="28" height="18" rx="2" fill="#8C96A8"/><rect x="92" y="62" width="14" height="16" rx="2" fill="#A3ACBC"/><rect x="106" y="62" width="11" height="16" rx="2" fill="#7D8799"/><rect x="94" y="48" width="20" height="14" rx="2" fill="#959FB1"/></g>
+      <path d="M94 49l6-3 9 1 5 3" stroke="#F4F8FC" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      <path d="M58 100v5M104 100v5M150 100v5" stroke="var(--tf-line)" stroke-width="2" stroke-linecap="round"/>
+      <text x="104" y="114" text-anchor="middle" class="td-num">1</text><text x="150" y="114" text-anchor="middle" class="td-num">2</text>
+      <path class="td-arc" d="M60 74Q104 0 150 74" stroke="#C84664" stroke-width="2.2" fill="none" stroke-dasharray="3 5" stroke-linecap="round"/>
+      <path d="m143 66 7 8 2-10" stroke="#C84664" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <g transform="translate(58 96)"><g class="td-tx"><g class="td-ty">${TD_CLIMBER}</g></g></g>`,
+  },
+};
+const TUT_KEYS = '<span class="tut-keys"><kbd>E</kbd><i>/</i><kbd>Shift</kbd></span>';
+
 export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic }) {
   const el = document.createElement('div');
   el.id = 'hud';
@@ -30,7 +90,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       <div class="place" id="hud-place">Базовый лагерь</div>
       <div class="o2" id="hud-o2"><b>O₂</b><i><u id="hud-o2bar"></u></i></div>
       <div class="wx" id="hud-wx"><span id="hud-wxtxt"></span><em id="hud-wxnext"></em><i><u id="hud-wxbar"></u></i></div>
-      <button class="anchor-hud" id="hud-anchor" type="button" title="Нажми E или Shift — ледоруб"><b>⛏ Ледоруб</b><span class="acharge" id="hud-acharge">★ авто</span><span class="akey">E / Shift</span><i><u id="hud-abar"></u></i></button>
+      <div class="anchor-hud" id="hud-anchor" aria-hidden="true"><svg class="a-ic" viewBox="0 0 24 24">${AXE_SVG}</svg><i><u id="hud-abar"></u></i><span class="acharge" id="hud-acharge">★</span></div>
     </div>
     <div class="hud-right">
       <div class="tokens"><i class="flag"><b></b><b></b><b></b><b></b><b></b></i><span id="hud-tokens">0</span></div>
@@ -47,7 +107,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     </div>
     <div class="near-pop" id="hud-near"></div>
     <div class="act-prompt" id="hud-action-prompt" aria-hidden="true">
-      <span class="ap-keys"><kbd>E</kbd><kbd class="ap-shift">Shift</kbd></span>
+      <span class="ap-keys"><kbd>E</kbd><i class="ap-or">/</i><kbd class="ap-shift">Shift</kbd></span>
       <span class="ap-ic"><svg viewBox="0 0 24 24" id="hud-ap-ic"></svg></span>
       <span class="ap-lb" id="hud-ap-lb"></span>
       <i class="ap-cd"><u id="hud-ap-cd"></u></i>
@@ -55,7 +115,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     <button class="camp-gift-cta" id="hud-camp-gift" type="button">🎁 Оставить подарок партнёру</button>
     <button class="summit-cta" id="hud-summit-cta" type="button">🏔 Водрузить флаги на вершине · <b>Пробел</b></button>
     <div class="hud-items">
-      <span class="it tea on empty" id="hud-shield" title="Горячий чай: сколько ударов выдержишь">☕<small id="hud-tea-n">0</small></span>
+      <span class="it tea empty" id="hud-shield" title="Горячий чай: сколько ударов выдержишь">☕<small id="hud-tea-n">0</small></span>
       <span class="it" id="hud-crampons" title="Кошки"><b class="cramp"></b><small id="hud-cramp-n"></small></span>
       <span class="it" id="hud-rope" title="Верёвка шерпа">🪢</span>
       <div class="hud-twists" id="hud-twists" aria-label="Помощь привала"></div>
@@ -66,6 +126,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       <div class="tg-rest" id="hud-rest"></div>
       <div class="tg-chirp" id="hud-chirp" title="Позвать напарника (C)"><kbd>C</kbd><span class="tg-wave" aria-hidden="true"><i></i><i></i><i></i></span><span>Позвать</span></div>
     </div>
+    <div class="tut" id="hud-tut" aria-live="polite"></div>
     <div class="pause-veil" id="hud-veil"><div>Пауза</div><small>нажми или Esc, чтобы продолжить</small></div>`;
   document.body.appendChild(el);
   const $ = (id) => el.querySelector('#' + id);
@@ -74,11 +135,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
   $('hud-veil').addEventListener('click', () => onPause());
   $('hud-summit-cta').addEventListener('click', (e) => { e.stopPropagation(); onPlantFlag?.(); });
   $('hud-camp-gift').addEventListener('click', (e) => { e.stopPropagation(); onCampGift?.(); });
-  const ab = $('hud-anchor');
-  ab.addEventListener('pointerdown', (e) => { e.stopPropagation(); onAnchor?.(true); });
-  ab.addEventListener('pointerup', (e) => { e.stopPropagation(); onAnchor?.(false); });
-  ab.addEventListener('pointerleave', () => onAnchor?.(false));
-  ab.addEventListener('pointercancel', () => onAnchor?.(false));
+  // #hud-anchor is a passive micro-indicator now (desktop: E / Shift); onAnchor stays in the signature for callers
+  void onAnchor;
 
   const coneEl = $('hud-cone');
   const woEl = $('hud-whiteout');
@@ -128,7 +186,15 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     nearEl.style.setProperty('--px', `${(curPx * 100).toFixed(1)}%`);
     nearEl.style.setProperty('--py', `${(curPy * 100).toFixed(1)}%`);
   }
+  // One top-centre slot: a toast pre-empts the radio (which resumes after it), a radio waits for the toast to end.
+  let radioQ = null, radioTxt = '', runGen = 0;
   function toast(text, sub = '', ms = 2000) {
+    const now = performance.now();
+    if (radioT) {
+      const left = radioT - now;
+      $('hud-radio').classList.remove('on'); radioT = 0;
+      if (left > 700) radioQ = { text: radioTxt, ms: left };
+    }
     const t = $('hud-toast');
     t.textContent = '';
     const b = document.createElement('b');
@@ -163,16 +229,139 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     b.classList.remove('pulse', 'from-partner'); void b.offsetWidth;
     b.classList.add('pulse'); if (fromPartner) b.classList.add('from-partner');
   }
-  function radio(text, ms = 3600) {
+  function showRadio(text, ms) {
+    radioTxt = text;
     $('hud-radio-txt').textContent = text;
     $('hud-radio').classList.add('on');
     radioT = performance.now() + ms;
+  }
+  function radio(text, ms = 3600) {
+    if (toastT) { radioQ = { text, ms }; return; }
+    radioQ = null;
+    showRadio(text, ms);
+  }
+  // ---------- freeze-frame tutorial card ----------
+  const tutEl = $('hud-tut');
+  let tut = null, tutHideT = 0;
+  tutEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+  tutEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const t = tut;
+    const a = e.target.closest('button[data-t]')?.dataset.t;
+    if (!t || !a) return;
+    if (a === 'act') t.onAction?.();
+    else if (a === 'esc') t.onDismiss?.();
+    else if (a === 'skip') t.onSkipAll?.();
+  });
+  function layoutTut() {
+    if (!tut) return;
+    const W = window.innerWidth, H = window.innerHeight;
+    const px = Math.max(0, Math.min(W, tut.px ?? W / 2)), py = Math.max(0, Math.min(H, tut.py ?? H / 2));
+    const R = Math.round(Math.max(54, Math.min(86, Math.min(W, H) * 0.085)));
+    const svg = tutEl.querySelector('.tut-veil');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    for (const c of svg.querySelectorAll('[data-c]')) { c.setAttribute('cx', px); c.setAttribute('cy', py); }
+    svg.querySelector('.tut-hole').setAttribute('r', Math.round(R * 1.3));
+    svg.querySelector('.tut-ring').setAttribute('r', R);
+    svg.querySelector('.tut-ring2').setAttribute('r', R + 7);
+    const card = tutEl.querySelector('.tut-card');
+    const cw = card.offsetWidth, ch = card.offsetHeight;
+    const M = 20, TOP = 68, G = 48;
+    const clampX = (x) => Math.max(M, Math.min(W - M - cw, x));
+    const clampY = (y) => Math.max(TOP, Math.min(H - M - ch, y));
+    const ov = (a, b) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+    const threat = { x1: px - R - 14, y1: py - R - 14, x2: px + R + 14, y2: py + R + 14 };
+    const hasPl = Number.isFinite(tut.playerPx) && Number.isFinite(tut.playerPy);
+    const pl = hasPl ? { x1: tut.playerPx - 64, y1: tut.playerPy - 120, x2: tut.playerPx + 64, y2: tut.playerPy + 44 } : null;
+    // dock on the half with more open space; try beside the threat, the half's centre, then the other side / above / below
+    const openRight = px < W / 2;
+    const near = openRight ? px + R + G : px - R - G - cw;
+    const dock = openRight ? Math.max(px + R + G, W * 0.75 - cw / 2) : Math.min(px - R - G - cw, W * 0.25 - cw / 2);
+    const far = openRight ? px - R - G - cw : px + R + G;
+    const ys = [py - ch * 0.55, H / 2 - ch / 2];
+    if (pl) ys.push(pl.y1 - 18 - ch, pl.y2 + 18);
+    const cands = [];
+    [[near, openRight ? 'r' : 'l'], [dock, openRight ? 'r' : 'l'], [far, openRight ? 'l' : 'r']].forEach(([x, side], i) => ys.forEach((y, j) => cands.push({ x, y, side, w: i * 500 + j * 60 })));
+    cands.push({ x: px - cw / 2, y: py - R - G - ch, side: 'u', w: 1700 }, { x: px - cw / 2, y: py + R + G, side: 'd', w: 1800 });
+    let best = null;
+    for (const c of cands) {
+      const x = clampX(c.x), y = clampY(c.y);
+      const r = { x1: x, y1: y, x2: x + cw, y2: y + ch };
+      const score = ov(r, threat) * 5 + (pl ? ov(r, pl) * 2 : 0) + c.w + (Math.abs(x - c.x) + Math.abs(y - c.y)) * 0.6;
+      if (!best || score < best.score) best = { x, y, side: c.side, score };
+    }
+    card.style.left = `${Math.round(best.x)}px`;
+    card.style.top = `${Math.round(best.y)}px`;
+    card.dataset.side = best.side;
+    // dashed leader: ring edge → nearest point of the card
+    const nx = Math.max(best.x, Math.min(best.x + cw, px)), ny = Math.max(best.y, Math.min(best.y + ch, py));
+    const dx = nx - px, dy = ny - py, len = Math.hypot(dx, dy);
+    const lead = svg.querySelector('.tut-lead'), dot = svg.querySelector('.tut-dot');
+    const show = len > R + 26;
+    lead.style.display = dot.style.display = show ? '' : 'none';
+    if (show) {
+      const ux = dx / len, uy = dy / len;
+      lead.setAttribute('x1', (px + ux * (R + 8)).toFixed(1)); lead.setAttribute('y1', (py + uy * (R + 8)).toFixed(1));
+      lead.setAttribute('x2', (nx - ux * 7).toFixed(1)); lead.setAttribute('y2', (ny - uy * 7).toFixed(1));
+      dot.setAttribute('cx', (nx - ux * 7).toFixed(1)); dot.setAttribute('cy', (ny - uy * 7).toFixed(1));
+    }
+  }
+  window.addEventListener('resize', () => { if (tut) layoutTut(); });
+  function showTutorial(o = {}) {
+    const def = TUT_KINDS[o.kind];
+    if (!def) return;
+    clearTimeout(tutHideT); tutHideT = 0;
+    tut = { ...o };
+    const total = Math.max(1, Math.round(o.totalSteps || 4));
+    const step = Math.max(1, Math.min(total, Math.round(o.stepIndex || 1)));
+    const dots = Array.from({ length: total }, (_, i) => `<i class="${i + 1 < step ? 'done' : i + 1 === step ? 'cur' : ''}"></i>`).join('');
+    tutEl.dataset.kind = o.kind;
+    tutEl.innerHTML = `
+      <svg class="tut-veil" aria-hidden="true" preserveAspectRatio="none">
+        <defs>
+          <radialGradient id="hud-tut-g"><stop offset=".72" stop-color="#000"/><stop offset="1" stop-color="#fff"/></radialGradient>
+          <mask id="hud-tut-m" maskUnits="userSpaceOnUse"><rect x="-10%" y="-10%" width="120%" height="120%" fill="#fff"/><circle class="tut-hole" data-c fill="url(#hud-tut-g)"/></mask>
+        </defs>
+        <rect class="tut-shade" x="-10%" y="-10%" width="120%" height="120%" mask="url(#hud-tut-m)"/>
+        <circle class="tut-ring2" data-c/>
+        <circle class="tut-ring" data-c/>
+        <line class="tut-lead"/>
+        <circle class="tut-dot" r="3.5"/>
+      </svg>
+      <div class="tut-card" role="dialog" aria-modal="true" aria-labelledby="hud-tut-title" aria-describedby="hud-tut-line" tabindex="-1">
+        <div class="tut-fig" aria-hidden="true"><svg viewBox="0 0 200 116">${def.svg}</svg></div>
+        <div class="tut-body">
+          <div class="tut-step"><span class="tut-dots" aria-hidden="true">${dots}</span><small>Обучение · ${step} из ${total}</small></div>
+          <h3 id="hud-tut-title">${def.title}</h3>
+          <p id="hud-tut-line">${def.line}</p>
+          <button type="button" class="tut-cta" data-t="act">${TUT_KEYS}<span class="tut-cta-lb">${def.cta}</span></button>
+        </div>
+        <div class="tut-foot">
+          <button type="button" class="tut-link" data-t="esc"><kbd>Esc</kbd>— закрыть</button>
+          <button type="button" class="tut-link" data-t="skip">Выключить обучение</button>
+        </div>
+      </div>`;
+    setActionPrompt(null);
+    tutEl.classList.remove('on'); void tutEl.offsetWidth; tutEl.classList.add('on');
+    layoutTut();
+    try { tutEl.querySelector('.tut-card').focus({ preventScroll: true }); } catch { /* focus is a nicety */ }
+  }
+  function hideTutorial() {
+    const wasOpen = !!tut || tutEl.classList.contains('on');
+    tut = null;
+    if (!wasOpen) return;
+    tutEl.classList.remove('on');
+    if (tutEl.contains(document.activeElement)) document.activeElement.blur?.();
+    clearTimeout(tutHideT);
+    tutHideT = setTimeout(() => { tutHideT = 0; if (!tut) { tutEl.innerHTML = ''; delete tutEl.dataset.kind; } }, 280);
   }
   return {
     toast,
     showGiftBanner,
     nearPop,
     radio,
+    showTutorial,
+    hideTutorial,
     chirpPulse,
     setActionPrompt,
     setPlayerPos(px, py) {
@@ -188,7 +377,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       lastPlace = ''; $('hud-tokens').textContent = state.tokens;
       slidSeen = false; crumbleSeen = false; shelterSeen = false; sailSeen = false;
       cache = {};
-      $('hud-radio').classList.remove('on'); radioT = 0;
+      $('hud-radio').classList.remove('on'); radioT = 0; radioQ = null; runGen++;
       $('hud-toast').classList.remove('on'); toastT = 0;
       $('hud-near')?.classList.remove('on'); nearT = 0;
       $('hud-gift-banner')?.classList.remove('on'); giftBannerT = 0;
@@ -208,7 +397,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'guide') toast('🏮 Шерпа с фонарём', 'иди за ним: ряды под фонарём замирают', 2600);
         if (e.type === 'summit_plant') toast('🏔 Флаги на вершине!', isK2 ? '8 611 м · рассвет над Каракорумом' : '8 848 м · открытка с вершины сохранена', 2800);
         if (e.type === 'crate_smash') nearPop(e.kind === 'cache' ? '✦ Тайник! +3 флажка' : '🧊 Ящик разбит · ☕');
-        if (e.type === 'crate_bump') nearPop('🧊 Ещё толчок — или E');
+        if (e.type === 'crate_bump') nearPop('⛏ Разбей: E / Shift');
         if (e.type === 'piton_save') toast('📌 Крюк удержал!', 'страховка вернула на надёжный выступ', 1700);
         if (e.type === 'thermos_brew') nearPop('☕ Чай заварен!');
         if (e.type === 'camp_pick' && e.card) toast(`${e.card.icon} ${e.card.name}`, e.jumped ? 'короткая тропа вывела выше в снежный заряд' : '', 1900);
@@ -298,12 +487,13 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       const bNow = world?.biomeAt ? world.biomeAt(state.lane) : biomeAt(state.lane);
       const place = bNow.name;
       if (place !== lastPlace) { if (lastPlace) toast(place, `${fmt(world?.altitudeAt ? world.altitudeAt(state.lane) : altitudeAt(state.lane))} м`, 1800); lastPlace = place; placeEl.textContent = place; }
-      // Tea counter stays on screen all run: number of hits you can still take, dimmed at 0
+      // Tea badge: only while there is tea (hits you can still take); hidden at 0 so the right column stays clean
       const tea = state.shield || 0;
       if (lastShield !== tea) {
         const t = $('hud-shield'); $('hud-tea-n').textContent = tea;
         t.classList.toggle('empty', tea === 0);
-        if (lastShield !== null) { t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump'); }
+        t.classList.toggle('on', tea > 0);
+        if (lastShield !== null && tea > 0) { t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump'); }
         lastShield = tea;
       }
       set('cr', state.crampons > 0, (v) => $('hud-crampons').classList.toggle('on', v));
@@ -343,9 +533,12 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         btn.classList.toggle('on', !!k);
         if (k && curLaneObj?.campName) btn.textContent = `🎁 Оставить подарок · ${curLaneObj.campName}`;
       });
-      // K2 unified ice-axe anchor meter (merges passive auto-arrest charge right into the single anchor pill)
-      // the axe meter stays hidden through the pure-WASD welcome (K2 lanes 0..25) until the first axe beat
-      set('k2a', isK2 && (state.axeSeen || state.lane > 25), (v) => $('hud-anchor').classList.toggle('on', v));
+      // K2 ice-axe micro-indicator: silent while idle/ready (the world [E / Shift] chip is the hero prompt);
+      // it whispers only while holding, cooling down, carrying an auto-arrest ★ charge, or next to the partner.
+      // Still hidden through the pure-WASD welcome (K2 lanes 0..25) until the first axe beat.
+      const aGate = isK2 && (state.axeSeen || state.lane > 25);
+      const aBusy = state.anchor > 0 || state.anchorCd > 0 || !!state.axe || (tgOn && !!state.partnerNear);
+      set('k2a', aGate && aBusy, (v) => $('hud-anchor').classList.toggle('on', v));
       if (isK2) {
         const aState = state.anchor > 0 ? 'active' : state.anchorCd > 0 ? 'cool' : 'ready';
         const aMax = ANCHOR_MAX + (state.modifiers?.anchorDurationBonus || 0);
@@ -398,7 +591,10 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       if (ch && state.alive && ch.phase === 'warn') dk = 0.25 + 0.15 * Math.sin(performance.now() / 90);
       if (ch && state.alive && ch.phase === 'run') { const lf = state.hop >= 0 ? state.fromLane + (state.toLane - state.fromLane) * Math.min(1, state.hop) : state.lane; dk = Math.max(0.2, Math.min(1, 1 - (lf - ch.front - 0.3) / 4.5)); }
       set('dk', Math.round(dk * 50), (v) => { $('hud-danger').style.opacity = (v / 50).toFixed(2); });
-      if (toastT && performance.now() > toastT) { $('hud-toast').classList.remove('on'); toastT = 0; }
+      if (toastT && performance.now() > toastT) {
+        $('hud-toast').classList.remove('on'); toastT = 0;
+        if (radioQ) { const q = radioQ, g = runGen; radioQ = null; setTimeout(() => { if (g !== runGen) return; if (!toastT && !radioT) showRadio(q.text, q.ms); else if (toastT && !radioQ) radioQ = q; }, 240); }
+      }
       if (radioT && performance.now() > radioT) { $('hud-radio').classList.remove('on'); radioT = 0; }
       if (nearT && performance.now() > nearT) { $('hud-near')?.classList.remove('on'); nearT = 0; }
       if (giftBannerT && performance.now() > giftBannerT) { $('hud-gift-banner')?.classList.remove('on'); giftBannerT = 0; }

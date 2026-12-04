@@ -4,7 +4,6 @@
 import {
   COLS,
   K2_SUMMIT_LANE,
-  K2_PRACTICE_LANES,
   isPlatformLane,
   isSlideLane,
   isDeadlyType,
@@ -12,6 +11,7 @@ import {
   platformAt,
   platformSpan,
 } from './world.js';
+import { K2_HAZARD_GATE_FROM } from './mountains/k2.js';
 
 export const ACTION_KEY_HINT = 'E / Shift';
 
@@ -32,6 +32,7 @@ export const ACTION_LABELS = Object.freeze({
 });
 
 export const HOOK_REACH_TOL = 1.8;
+export const HOOK_GAP_REACH_TOL = 2.6; // generous grapple reach across wide-gap Hook chasms
 
 const DIR_DELTA = Object.freeze({
   up: [1, 0],
@@ -186,15 +187,16 @@ export function deriveModifiers(state) {
   };
 }
 
-// True on K2 practice beats, refuge tiles, and K2 camps so IDLE_VULTURE pauses cleanly.
+// True on K2 refuge tiles and K2 camps so IDLE_VULTURE pauses cleanly (never pauses on active hard-gate threats).
 // Never matches standard Everest lanes, preserving Everest behavior identically.
 export function isPracticeOrRefugeLane(lane) {
   if (!lane) return false;
-  if (lane.practice || lane.refuge || lane.pauseVulture) return true;
-  if (lane.type === 'practice' || lane.type === 'refuge') return true;
-  if (lane.role === 'practice' || lane.role === 'refuge') return true;
+  if (lane.hardGate) return false;
+  if (lane.refuge || lane.pauseVulture) return true;
+  if (lane.type === 'refuge') return true;
+  if (lane.role === 'refuge') return true;
   if (lane.biome === 'k2_camp') return true;
-  if (typeof lane.special === 'string' && (lane.special.includes('practice') || lane.special.includes('refuge'))) {
+  if (typeof lane.special === 'string' && lane.special.includes('refuge')) {
     return true;
   }
   return false;
@@ -281,7 +283,7 @@ export function scanCrossedLanes(world, fromLane, toLane) {
   };
 }
 
-function makePrompt(kind, targetLane, targetX, state, worldY = 1.15) {
+function makePrompt(kind, targetLane, targetX, state, worldY = 1.15, hardGate = false) {
   return {
     kind,
     label: ACTION_LABELS[kind] ?? null,
@@ -291,6 +293,7 @@ function makePrompt(kind, targetLane, targetX, state, worldY = 1.15) {
     worldPos: { x: targetX, y: worldY, z: -targetLane },
     ready: (state.anchor ?? 0) <= 0 && (state.anchorCd ?? 0) <= 0,
     active: (state.anchor ?? 0) > 0,
+    hardGate: !!hardGate,
   };
 }
 
@@ -338,9 +341,13 @@ function needsStabilize(lane, state, curLane, curX, t, mods) {
   if (!tileCleared && (state.crumble?.has?.(`${curLane},${curX}`) || lane.fragile?.has?.(curX))) return true;
   if (lane.type === 'wind' && !(state.crampons > 0) && !mods.blocksWind && !mods.windSail && !(state.coldBuf > 0)) {
     const w = windState(lane, t);
-    const blockedUpwind = isObstacleBlocking(lane, curLane, curX - w.dir, state);
-    const blockedDownwind = isObstacleBlocking(lane, curLane, curX + w.dir, state);
-    if ((w.warning || w.blowing) && !blockedUpwind && !blockedDownwind) return true;
+    if (lane.exposedWind) {
+      if (w.warning || w.blowing) return true;
+    } else {
+      const blockedUpwind = isObstacleBlocking(lane, curLane, curX - w.dir, state);
+      const blockedDownwind = isObstacleBlocking(lane, curLane, curX + w.dir, state);
+      if ((w.warning || w.blowing) && !blockedUpwind && !blockedDownwind) return true;
+    }
   }
   return false;
 }
@@ -358,7 +365,7 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
   const curLaneObj = world.getLane(curLane);
   const mods = precomputedMods || deriveModifiers(state);
   const hasLaneT = typeof laneT === 'function';
-  const welcomeGate = curLane < K2_PRACTICE_LANES.crateLead && !state.axeSeen;
+  const welcomeGate = curLane <= 4 && !state.axeSeen;
 
   // Evaluate live Stabilize need BEFORE adjacent crates so off-path caches/side crates never steal E/Shift
   const stabilize = needsStabilize(curLaneObj, state, curLane, curX, t, mods);
@@ -372,28 +379,30 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
         && crate.x === curX
         && crate.kind === 'supply';
       if (!stabilize || straightSupply) {
-        return makePrompt('crate', crate.lane, crate.x, state);
+        const cLaneObj = world.getLane(crate.lane);
+        return makePrompt('crate', crate.lane, crate.x, state, 1.15, cLaneObj?.hardGate === 'crate');
       }
     }
   }
 
   // 2. Active-Hazard Stabilize (wind gust / glassy ice slide / crumbling cornice / snow-shelf clear)
   if (stabilize) {
-    return makePrompt('stabilize', curLane, curX, state);
+    return makePrompt('stabilize', curLane, curX, state, 1.15, !!(curLaneObj?.exposedWind || curLaneObj?.hardGate === 'stabilize' || isSlideLane(curLaneObj?.type)));
   }
 
-  // 3a. Upcoming Platform Hook (bank or floe -> nearby floe/ladder on midLane within HOOK_REACH_TOL).
+  // 3a. Upcoming Platform Hook (bank or floe -> nearby floe/ladder on midLane within hook reach).
   // Uses continuous state.x and laneT(midLane) for sherpa_scout hold sync; never spams a permanent chip while safely riding.
   const midLane = curLane + 1;
   const midLaneObj = world.getLane(midLane);
   if (!welcomeGate && midLaneObj && isPlatformLane(midLaneObj.type)) {
-    const hook = findHookPlatform(midLaneObj, state.x, hasLaneT ? laneT(midLane) : t, HOOK_REACH_TOL);
+    const reach = midLaneObj.hookRequired ? HOOK_GAP_REACH_TOL : HOOK_REACH_TOL;
+    const hook = findHookPlatform(midLaneObj, state.x, hasLaneT ? laneT(midLane) : t, reach);
     if (hook) {
-      return makePrompt('hook', midLane, hook.targetX, state);
+      return makePrompt('hook', midLane, hook.targetX, state, 1.15, !!midLaneObj.hookRequired);
     }
   }
 
-  // 3b. Pick-Vault (2-lane leap over 1 blocking obstacle, fragile tile, or hazard row).
+  // 3b. Pick-Vault (2-lane leap over 1 blocking obstacle, fragile tile, or hazard row — enters at lane 50+).
   // Suppresses vault on wind lanes between gusts so bracing slightly early never misfires a vault forward.
   let curWindBetweenGusts = false;
   if (curLaneObj?.type === 'wind' && !mods.blocksWind && !mods.windSail && !(state.crampons > 0)) {
@@ -405,12 +414,13 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
   const midTileFragile = midLaneObj?.fragile?.has?.(curX)
     && !state.clearedShelves?.has?.(midLane)
     && !state.clearedTiles?.has?.(`${midLane}:${curX}`);
-  // Vaultable targets: a blocking obstacle, a fragile cornice, a crevasse/stream gap, or a moving/falling/sweeping hazard row.
-  // Deliberately excludes bare 'wind' rows so players never accidentally vault over a wind stabilize beat (e.g. L84 -> L85)!
-  const worthVaulting = !!midLaneObj && (
-    isObstacleBlocking(midLaneObj, midLane, curX, state)
+  // Vaultable targets: full-width Pick-Vault walls, blocking obstacles, fragile cornices, or moving/falling/sweeping hazard rows.
+  // Excludes noVault rows (Crate Barricades & Wide-Gap Hook Chasms) and bare wind rows!
+  const worthVaulting = !!midLaneObj && midLane >= K2_HAZARD_GATE_FROM && !midLaneObj.noVault && (
+    midLaneObj.hardGate === 'vault'
+    || isObstacleBlocking(midLaneObj, midLane, curX, state)
     || midTileFragile
-    || isPlatformLane(midLaneObj.type)
+    || (isPlatformLane(midLaneObj.type) && !midLaneObj.hookRequired)
     || (!!midLaneObj.movers && !midLaneObj.platform)
     || midLaneObj.type === 'serac'
     || midLaneObj.type === 'chute'
@@ -420,9 +430,9 @@ export function resolveContextualAction(world, state, t = state?.t ?? 0, laneT =
     if (!scan.clamped && scan.landLane === vaultTarget) {
       const destObj = world.getLane(vaultTarget);
       const blocked = isObstacleBlocking(destObj, vaultTarget, curX, state) || state.collapsed?.has?.(`${vaultTarget},${curX}`);
-      const platOk = !destObj || !isPlatformLane(destObj.type) || !!findHookPlatform(destObj, curX, hasLaneT ? laneT(vaultTarget) : t, 0.42);
+      const platOk = !destObj || !isPlatformLane(destObj.type) || (!destObj.hookRequired && !!findHookPlatform(destObj, curX, hasLaneT ? laneT(vaultTarget) : t, 0.42));
       if (!blocked && platOk) {
-        return makePrompt('vault', vaultTarget, curX, state);
+        return makePrompt('vault', vaultTarget, curX, state, 1.15, midLaneObj.hardGate === 'vault');
       }
     }
   }

@@ -57,6 +57,14 @@ export function createInput(el, onDir, opts = {}) {
       if (!e.repeat && opts.onConfirm) { e.preventDefault(); opts.onConfirm(); }
       return;
     }
+    if (opts.isTutorialActive?.()) {
+      if (e.repeat) return;
+      if (isActionKey(e.code) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        fireAction(true, e.code);
+      }
+      return;
+    }
     if (!enabled() || e.repeat) return;
     if (e.code === 'KeyC') {
       // «Вместе»: 1-button chirp to your partner (only while playing)

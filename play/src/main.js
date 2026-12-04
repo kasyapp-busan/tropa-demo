@@ -325,6 +325,9 @@ async function boot() {
   }
   summitUI.setHandlers({ onFinish: () => { if (onSummitNow()) sim.finishSummit(); }, onPhoto: takePhoto });
   let qaFreeze = false, qaGod = false; // ?qa=1 only (window.__tropaQA)
+  const TUTORIAL_ORDER = ['crate', 'hook', 'stabilize', 'vault'];
+  let tutorialActive = null;
+  let autoAnchorReleaseTimer = 0;
 
   // ---------- «Вместе» (Climb Together, K2 only): live partner session ----------
   // Never connects on boot: the session is created and connected only when «Вместе» is switched on.
@@ -597,6 +600,9 @@ async function boot() {
     campGiftPause = false;
     giftModalReturn = null;
     radioSent = new Set();
+    tutorialActive = null;
+    clearTimeout(autoAnchorReleaseTimer); autoAnchorReleaseTimer = 0;
+    hud.hideTutorial?.();
 
     let startLane = 0;
     if (START_LANE && !opts.ignoreUrlLane && opts.band === undefined) {
@@ -718,6 +724,14 @@ async function boot() {
     getMenuInfo,
     getTogether: () => togetherInfo(),
     onTogether: (on) => setTogether(on),
+    getTutorial: () => {
+      const d = save.get();
+      const seen = Array.isArray(d.k2TutSeen) ? d.k2TutSeen : [];
+      return { on: d.k2Tutorial !== false, seenCount: seen.length, total: TUTORIAL_ORDER.length };
+    },
+    onTutorial: (on) => {
+      save.set(on ? { k2Tutorial: true, k2TutSeen: [] } : { k2Tutorial: false });
+    },
     onWardrobe: (slot) => wardrobe.open(slot),
     onCampGiftFromResults: (camp, run) => openCampGiftModal(camp, { returnTo: 'results', resultsRun: run }),
     onRouteMap: (slot, run, stageOpts) => {
@@ -1077,7 +1091,77 @@ async function boot() {
     mode = 'play'; document.body.classList.add('playing');
   }
 
-  const inputBlocked = () => game.paused || campGiftPause || shell.visible() || !!sim?.state?.pendingCamp || summitUI.isOpen();
+  function dismissTutorial({ execute = false, skipAll = false, heldByKey = false } = {}) {
+    if (!tutorialActive) return;
+    const kind = tutorialActive.kind;
+    tutorialActive = null;
+    hud.hideTutorial?.();
+    if (!QA_MODE) {
+      if (skipAll) {
+        save.set({ k2Tutorial: false });
+      } else {
+        const d = save.get();
+        const seen = new Set(Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []);
+        seen.add(kind);
+        const allDone = TUTORIAL_ORDER.every((k) => seen.has(k));
+        save.set({ k2TutSeen: [...seen], ...(allDone ? { k2Tutorial: false } : {}) });
+      }
+    }
+    if (sim?.state?.alive) sim.state.invuln = Math.max(sim.state.invuln, 0.6);
+    if (execute && sim?.state?.alive) {
+      audio.unlock();
+      sim.triggerAction(true);
+      clearTimeout(autoAnchorReleaseTimer);
+      if (!heldByKey) {
+        const holdMs = kind === 'stabilize' ? 1250 : 60;
+        autoAnchorReleaseTimer = setTimeout(() => { sim?.triggerAction(false); }, holdMs);
+      }
+    }
+  }
+
+  function openTutorialCard(kind, targetWorldPos) {
+    const d = save.get();
+    const seen = new Set(Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []);
+    const W = window.innerWidth, H = window.innerHeight;
+    let px = W * 0.5, py = H * 0.48;
+    if (targetWorldPos) {
+      apV.set(targetWorldPos.x, (targetWorldPos.y ?? 0.65), targetWorldPos.z).project(camera);
+      px = Math.max(80, Math.min(W - 80, (apV.x * 0.5 + 0.5) * W));
+      py = Math.max(80, Math.min(H - 80, (0.5 - apV.y * 0.5) * H));
+    }
+    const playerPx = Math.max(80, Math.min(W - 80, (projV.x * 0.5 + 0.5) * W));
+    const playerPy = Math.max(80, Math.min(H - 80, (0.5 - projV.y * 0.5) * H));
+    const stepIndex = Math.min(TUTORIAL_ORDER.length, seen.size + 1);
+    tutorialActive = { kind, px, py, playerPx, playerPy, stepIndex, totalSteps: TUTORIAL_ORDER.length };
+    audio.play('ui');
+    hud.showTutorial?.({
+      ...tutorialActive,
+      onAction: () => dismissTutorial({ execute: true, heldByKey: false }),
+      onDismiss: () => dismissTutorial({ execute: false }),
+      onSkipAll: () => dismissTutorial({ execute: false, skipAll: true }),
+    });
+  }
+
+  function checkTutorialTrigger() {
+    if (tutorialActive || mode !== 'play' || world?.mountain !== 'k2' || !sim?.state?.alive || sim.state.summited
+      || bot || QA_MODE || game.paused || campGiftPause || kitPick || sim.state.pendingCamp
+      || shell.visible() || summitUI.isOpen()) return;
+    const d = save.get();
+    if (d.k2Tutorial === false) return;
+    const s = sim.state;
+    if (s.hop >= 0 && !s.sliding) return;
+    const p = s.actionPrompt;
+    if (!p?.kind || !p.ready || !TUTORIAL_ORDER.includes(p.kind)) return;
+    const seen = new Set(Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []);
+    if (seen.has(p.kind)) return;
+    // Ensure each pop-up triggers at a genuinely meaningful moment (prefer hard gates when applicable)
+    if (p.kind === 'hook' && !p.hardGate && s.lane < 20) return;
+    if (p.kind === 'vault' && !p.hardGate && s.lane < 60) return;
+    const z = p.kind === 'vault' && p.targetLane != null ? -((s.lane + p.targetLane) / 2) : p.worldPos.z;
+    openTutorialCard(p.kind, { x: p.worldPos.x, y: p.worldPos.y ?? 0.9, z });
+  }
+
+  const inputBlocked = () => game.paused || campGiftPause || !!tutorialActive || shell.visible() || !!sim?.state?.pendingCamp || summitUI.isOpen();
   createInput(canvas, (dir) => {
     audio.unlock();
     if (inputBlocked()) return;
@@ -1091,10 +1175,12 @@ async function boot() {
     } else danceLog.length = 0;
   }, {
     isBlocked: inputBlocked,
+    isTutorialActive: () => !!tutorialActive,
     onChirp: () => chirp(),
     // E / Shift: instant keydown 3-role Ice-Axe dispatch (crate → stabilize → vault / hook → anchor); keyup releases
     onAction: (held) => {
-      if (!held) { sim?.triggerAction(false); return; }
+      if (!held) { clearTimeout(autoAnchorReleaseTimer); sim?.triggerAction(false); return; }
+      if (tutorialActive) { dismissTutorial({ execute: true, heldByKey: true }); return; }
       if (mode === 'play' && !inputBlocked()) { audio.unlock(); sim.triggerAction(true); }
     },
     onDigit: (idx) => {
@@ -1112,10 +1198,12 @@ async function boot() {
     onMusic: nextMusic,
     onRestart: () => {
       // Safe R retry: instant on Results, after a fall, or while Paused (never discards an active live climb next to E)
+      if (tutorialActive) return;
       if (shell.screen() === 'camp_choice' || shell.screen() === 'camp_gift') return;
       if (mode === 'results' || (mode === 'play' && (!sim.state.alive || game.paused))) quickRestart();
     },
     onPause: (isEsc = true) => {
+      if (tutorialActive) { if (isEsc) dismissTutorial({ execute: false }); return; }
       if (shell.screen() === 'starter_kit') { if (isEsc) shell.kitPick(); return; }
       if (shell.screen() === 'camp_choice') { if (isEsc) { shell.hide(); sim.chooseCampCard(null); } return; }
       if (shell.screen() === 'camp_gift') { if (isEsc) { shell.hide(); closeCampGiftReturn(giftModalReturn); } return; }
@@ -1124,7 +1212,8 @@ async function boot() {
     },
     onConfirm: () => {
       audio.unlock();
-      if (shell.screen() === 'starter_kit') { shell.kitPick(); }
+      if (tutorialActive) { dismissTutorial({ execute: true, heldByKey: false }); }
+      else if (shell.screen() === 'starter_kit') { shell.kitPick(); }
       else if (shell.screen() === 'title') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
       else if (shell.screen() === 'results') { shell.hide(); startPlay({ band: chosenStartBand(world.mountain) }); }
       else if (mode === 'play' && sim?.state?.summitWait) { sim.plantSummitFlag(); }
@@ -1136,8 +1225,8 @@ async function boot() {
 
   // ---------- ?qa=1 only: deterministic jump/inspect hooks for headless 1440×900 checks ----------
   if (params.get('qa') === '1') {
-    const SPOTS = { base: [0], crate: [27, 'crate'], wind: [84], windStorm: [85, 'stabilize'], chimney: [209, 'vault'], pyramid: [420], sunrise: [1180], summit: [1200] };
-    const closeAll = () => { clearTimeout(resultsTimer); resultsTimer = 0; summitUI.close(); summitUI.hideCard(); shell.hide(); game.paused = false; hud.setPaused(false); campGiftPause = false; kitPick = false; };
+    const SPOTS = { base: [0], crate: [11, 'crate'], hook: [23, 'hook'], wind: [53], windStorm: [54, 'stabilize'], vault: [67, 'vault'], chimney: [209], pyramid: [420], sunrise: [1180], summit: [1200] };
+    const closeAll = () => { clearTimeout(resultsTimer); resultsTimer = 0; tutorialActive = null; hud.hideTutorial?.(); summitUI.close(); summitUI.hideCard(); shell.hide(); game.paused = false; hud.setPaused(false); campGiftPause = false; kitPick = false; };
     function placeAt(lane, x, want) {
       const s = sim.state, L = Math.max(0, Math.round(lane));
       const put = (cx) => { s.lane = s.maxLane = s.fromLane = s.toLane = L; s.x = s.fromX = s.toX = cx; s.hop = -1; s.riding = null; s.sliding = false; s.queue = null; s.facing = 'up'; };
@@ -1261,6 +1350,17 @@ async function boot() {
             startLane: s.lane, startX: s.x, lane: s.lane, x: s.x, targetLane: qaPartner.lane, targetX: qaPartner.x };
         }
         return { ...togetherInfo(), partner: { lane: qaPartner.lane, x: qaPartner.x, mode: qaPartner.mode, spirit: qaPartner.spirit } };
+      },
+      tutorial: (kind = 'crate') => {
+        const map = { crate: [11, 'crate'], hook: [23, 'hook'], stabilize: [54, 'stabilize'], vault: [67, 'vault'] };
+        const [ln, want] = map[kind] || map.crate;
+        play('k2', ln, { want, freeze: false, god: true });
+        camX = sim.state.x; camZ = -sim.state.lane; snapCam = false;
+        follow(camX, camZ, 1);
+        camera.updateMatrixWorld();
+        projV.set(sim.state.x, 0.45, -sim.state.lane).project(camera);
+        openTutorialCard(kind, { x: sim.state.x, y: 0.6, z: -(ln + (kind === 'stabilize' ? 0 : 1)) });
+        return tutorialActive;
       },
       waitForPrompt: (kind, ms = 6000) => new Promise((resolve) => {
         qaFreeze = false;
@@ -1483,10 +1583,10 @@ async function boot() {
   // [E / Shift] chip: resolved K2 action → screen pixels (clamped inside the viewport). The generic anchor stays silent.
   function projectActionPrompt() {
     const st = sim?.state;
-    if (mode !== 'play' || world?.mountain !== 'k2' || !st?.alive || st.summited || game.paused || campGiftPause || kitPick
+    if (mode !== 'play' || world?.mountain !== 'k2' || !st?.alive || st.summited || game.paused || campGiftPause || kitPick || tutorialActive
       || st.pendingCamp || shell.visible() || summitUI.isOpen()) return null;
-    // silent through the pure-WASD welcome (lanes 0..25); the first beat is the crate seen from lane 27
-    if (!st.axeSeen && st.maxLane < 26) return null;
+    // silent through the 5-lane spawn runway (lanes 0..4); live from lane 5 onward
+    if (!st.axeSeen && st.maxLane < 5) return null;
     const p = st.actionPrompt;
     if (!p?.kind || p.kind === 'anchor' || !p.worldPos) return null;
     // a vault chip floats over the row it clears (midpoint), not over whoever stands on the landing row
@@ -1504,7 +1604,7 @@ async function boot() {
     };
   }
   function update(dt) {
-    if (game.paused || campGiftPause || kitPick || summitUI.isOpen() || qaFreeze) return;
+    if (game.paused || campGiftPause || kitPick || tutorialActive || summitUI.isOpen() || qaFreeze) return;
     if (qaGod && sim.state.alive) sim.state.invuln = Math.max(sim.state.invuln, 0.3);
     if (hitStopT > 0) { hitStopT = Math.max(0, hitStopT - dt); return; }
     if (mode === 'play') {
@@ -1578,7 +1678,7 @@ async function boot() {
       // avalanche: a continuous rumble while it rolls
       const ch = sim.state.chase;
       if (ch && ch.phase === 'run' && sim.state.alive && !game.paused && !campGiftPause) { rumbleT -= dt; if (rumbleT <= 0) { rumbleT = 0.75; audio.play('rumble', Math.max(0.2, 1 - (sim.state.lane - ch.front) / 8)); } }
-      const v = view.update(game.paused || campGiftPause ? 0 : gdt, sim.state.t);
+      const v = view.update(game.paused || campGiftPause || tutorialActive ? 0 : gdt, sim.state.t);
       p2 = performance.now();
       // menus: frame her cleanly above the lower title dock
       const menu = mode !== 'play' && shell.visible();
@@ -1597,6 +1697,7 @@ async function boot() {
       camera.updateMatrixWorld();
       projV.set(v.x, 0.45, -v.laneF).project(camera);
       hud.setPlayerPos(projV.x * 0.5 + 0.5, 0.5 - projV.y * 0.5);
+      checkTutorialTrigger();
       hud.setActionPrompt(menu ? null : projectActionPrompt());
       renderer.render(scene, camera);
     }

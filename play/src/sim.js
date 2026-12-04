@@ -25,6 +25,7 @@ export const LAND_TOL = 0.42; // landing on a moving ladder/floe is forgiving: y
 
 export const HOP_TIME = 0.135;      // seconds per hop (snappy)
 export const VAULT_TIME = 0.19;     // seconds for 2-lane Pick-Vault arc
+export const HOOK_TIME = 0.17;      // seconds for wide-gap Platform Hook grapple arc
 export const IDLE_VULTURE = 8.0;    // seconds without moving before the lammergeier comes
 export const BACK_LIMIT = 5;        // lanes you may retreat below your best before it comes
 export const SHIELD_INVULN = 1.2;
@@ -33,8 +34,8 @@ export const SLIDE_TIME = 0.052;    // seconds per cell sliding on glassy ice (c
 export const CRAMPON_ROWS = 30;     // crampons last this many new rows
 export const ROPE_INVULN = 1.5;
 export const CRUMBLE_TIME = 0.90;   // seconds a fragile snow cornice holds before collapsing
-export const ANCHOR_MAX = 1.5;      // seconds you can hold the active ice-axe anchor (K2)
-export const ANCHOR_CD = 3.2;       // cooldown before anchoring again
+export const ANCHOR_MAX = 1.65;     // seconds you can hold the active ice-axe anchor (K2)
+export const ANCHOR_CD = 1.8;       // snappy cooldown so hard E/Shift gates feel crisp and never stall
 export const TOUCH_REVIVE_WINDOW = 5.0; // seconds a fallen K2 climber floats as spirit toward nearby partner
 export const TOUCH_REVIVE_RANGE = 5;    // max lane gap for nearby 5 s touch-revive on K2
 const PARTNER_NEAR_RANGE = 4;
@@ -259,6 +260,8 @@ export function createSim(world, opts = {}) {
       if (s.shield < TEA_MAX) addTea();
       else s.crampons = Math.max(s.crampons, 12);
       if (cl >= o2From && !s.summited) s.o2 = Math.min(1, s.o2 + 0.18);
+    } else if (reward === 'none') {
+      // Barricade breach tile: opens the passage cleanly without letting players farm infinite tea
     } else if (reward === 'token_flag') {
       s.tokens += 2;
     } else {
@@ -284,19 +287,16 @@ export function createSim(world, opts = {}) {
     return true;
   }
 
+  // Hard gate: bumping a Frozen Crate with WASD shakes it and hints E / Shift — only E / Shift (or falling boulders) smashes it!
   function bumpCrate(cl, cx) {
     const k = crateKey(cl, cx);
     const L = laneObj(cl);
     const cr = findCrateMeta(L, cx);
     const kind = cr?.kind || (L?.obstacles?.get?.(cx) === 'ice_crate' ? 'cache' : 'supply');
-    const hits = (s.crateHits.get(k) || 0) + 1;
+    const hits = Math.min(1, (s.crateHits.get(k) || 0) + 1);
     if (cr) cr.hits = hits;
-    if (hits >= 2) {
-      smashCrate(cl, cx);
-    } else {
-      s.crateHits.set(k, hits);
-      emit('crate_bump', { lane: cl, x: cx, kind });
-    }
+    s.crateHits.set(k, hits);
+    emit('crate_bump', { lane: cl, x: cx, kind });
   }
 
   function clearSnowShelf(shelfLane, x) {
@@ -527,9 +527,13 @@ export function createSim(world, opts = {}) {
       emit('crumble_warn', { lane: s.lane, x: rx });
     }
     if (isPlatformLane(lane.type)) {
+      // Hard gate: wide-gap Hook chasms cannot be crossed from the south bank with a plain WASD hop — E / Shift Hook required!
+      if (lane.hookRequired && !wasHooking && fromLane < s.lane) {
+        return die(lane.type === 'stream' ? 'stream' : 'crevasse');
+      }
       const lt = laneT(s.lane);
       const drift = lane.gustDrift ? gustDriftOffset(lane, lt) : 0;
-      const tol = wasHooking ? Math.max(LAND_TOL, 0.85) : LAND_TOL;
+      const tol = wasHooking ? Math.max(LAND_TOL, 1.05) : LAND_TOL;
       const p = platformAt(lane, s.x - drift, lt, tol);
       if (!p) return die(lane.type === 'stream' ? 'stream' : 'crevasse');
       const [a0, b0] = platformSpan(lane, p, lt);
@@ -573,7 +577,7 @@ export function createSim(world, opts = {}) {
       emit('progress', { lane: s.lane, alt: altOf(s.lane), biome: lane.biome });
 
       if (world.mountain === 'k2') {
-        if (!s.axeSeen && (lane.practice === 'crate' || lane.practice === 'stabilize' || s.lane >= 28)) {
+        if (!s.axeSeen && s.lane >= 5) {
           s.axeSeen = true;
         }
         if (!s.sunriseSent && s.lane >= K2_SUNRISE_FROM) {
@@ -1091,7 +1095,7 @@ export function createSim(world, opts = {}) {
     if (!s.alive) return;
 
     if (s.hop >= 0) {
-      const dur = s.sliding ? SLIDE_TIME : s.vaulting ? VAULT_TIME : HOP_TIME;
+      const dur = s.sliding ? SLIDE_TIME : s.vaulting ? VAULT_TIME : s.hooking ? HOOK_TIME : HOP_TIME;
       s.hop += dt / dur;
       const k = Math.min(1, s.hop);
       s.x = s.fromX + (s.toX - s.fromX) * k;
@@ -1188,8 +1192,11 @@ export function createSim(world, opts = {}) {
           } else {
             emit('wind_shelter', { lane: curLane, x: curX, sail: true, boosted: false });
           }
-        } else if (isObstacleBlocking(lane, curLane, curX - w.dir, s)) {
+        } else if (!lane.exposedWind && isObstacleBlocking(lane, curLane, curX - w.dir, s)) {
           emit('wind_shelter', { lane: curLane, x: curX });
+        } else if (lane.exposedWind) {
+          // Hard gate: exposed gale ridge throws unanchored climbers off unless holding E/Shift (or crampons/wind_sail)
+          die('wind');
         } else {
           const nx = curX + w.dir;
           if (Math.abs(nx) > COLS) die('wind');

@@ -36,6 +36,8 @@ const DEFAULTS = {
   summitV2Seen: false,     // one-time "the summit has new things" welcome shown
   ghost: { everest: null, k2: null }, // best run trace: [[lane, x, t], ...]
   seenIntro: false,
+  k2Tutorial: true,        // K2 just-in-time visual tutorial pop-ups (auto-ON first run, toggleable on K2 title)
+  k2TutSeen: [],           // subset of ['crate', 'hook', 'stabilize', 'vault'] already shown
   eggs: [],                // found Easter egg ids
   k2ResetV1: 1,            // one-time wipe of pre-3600m K2 test stats
   k2ResetV2: 1,

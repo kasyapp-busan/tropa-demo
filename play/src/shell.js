@@ -144,6 +144,24 @@ const THEME_ICONS = {
   aurora: '<svg class="th-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M1.8 11.6c2.6-5.2 5.4 1.6 8-2.8s5.6-3.6 8.4-1.8M1.8 16c2.6-4 5.4 1.2 8-2.2s5.6-2.8 8.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="5" cy="4" r="1.1" fill="currentColor"/><circle cx="14.6" cy="2.8" r=".9" fill="currentColor"/></svg>',
 };
 const CUP_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.4h10v4.4a5 5 0 0 1-10 0z" fill="currentColor"/><path d="M5.2 4.2H2.7v1.5a3.3 3.3 0 0 0 3.1 3.3M14.8 4.2h2.5v1.5a3.3 3.3 0 0 1-3.1 3.3" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/><path d="M8.5 11.3h3v3.2h-3zM5.8 15.2h8.4v2.4H5.8z" fill="currentColor"/></svg>';
+const DICE_ICON = '<svg class="ks-ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="5.2" cy="5.2" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="10.8" cy="10.8" r="1.25" fill="currentColor"/></svg>';
+// K2 starter-kit emblems (64×64 vector gear art) + short perk tags (no numbers, matching campcards.js copy)
+const KIT_ART = {
+  kit_thermos: {
+    role: 'warm', label: 'Тепло', perks: ['Горячий чай со старта', 'Спасёт от удара'],
+    svg: '<svg viewBox="0 0 64 64"><path class="ke-steam" d="M27.5 10.5c-2.2-2.6 2.2-3.8 0-6.6M33 10.5c-2.2-2.6 2.2-3.8 0-6.6M38.5 10.5c-2.2-2.6 2.2-3.8 0-6.6" stroke="#9CB8D6" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="22" y="12" width="20" height="8" rx="2.6" fill="#33405C"/><rect x="22" y="12" width="20" height="3" rx="1.5" fill="#4A5978"/><rect x="24.5" y="19.5" width="15" height="4" fill="#232E46"/><rect x="19" y="22.5" width="26" height="36" rx="8" fill="#E2804A"/><path d="M37 22.5h.5a7.5 7.5 0 0 1 7.5 7.5v21a7.5 7.5 0 0 1-7.5 7.5H37z" fill="#C4612E"/><rect x="19" y="33" width="26" height="8" fill="#FFF1E2"/><path d="M28.5 37h7M32 33.6v6.8M29.6 34.6l4.8 4.8M34.4 34.6l-4.8 4.8" stroke="#E2804A" stroke-width="1.3" stroke-linecap="round"/><rect x="23" y="26" width="3" height="28" rx="1.5" fill="#FFFFFF" opacity=".32"/></svg>',
+  },
+  kit_crampons: {
+    role: 'ice', label: 'Лёд', perks: ['Держат скользкий лёд', 'Ледоруб быстрее'],
+    svg: '<svg viewBox="0 0 64 64"><path d="M15 15h16l1.6 15c8 .6 15.4 3 18.4 7.4 1.6 2.4 1.4 5.2-.6 6.6H15z" fill="#4E6288"/><path d="M15 15h16l.6 6H15z" fill="#C84664"/><path d="M19.5 27h9M19.5 32.5h10" stroke="#E8EEF6" stroke-width="2" stroke-linecap="round"/><path d="M33 31c7.4.8 13.4 3 16.4 6.6" stroke="#6F84AC" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="13" y="43" width="40" height="5" rx="2.2" fill="#26324C"/><path d="M14 51h38" stroke="#B9C6D6" stroke-width="3" stroke-linecap="round"/><path d="M17 52l1.6 7.4 1.6-7.4M25.5 52l1.6 7.4 1.6-7.4M34 52l1.6 7.4 1.6-7.4M42.5 52l1.6 7.4 1.6-7.4" fill="#E6EDF5" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path d="M51.5 48.6l8 2.4-8 2z" fill="#E6EDF5" stroke="#7C8CA6" stroke-width="1.1" stroke-linejoin="round"/><path d="M17 38.5h22" stroke="#E9A63B" stroke-width="3" stroke-linecap="round"/></svg>',
+  },
+  kit_scout: {
+    role: 'light', label: 'Свет', perks: ['Авто-ледоруб ★', 'Мягче буран', 'Камнепады видно раньше'],
+    svg: '<svg viewBox="0 0 64 64"><path class="ke-beam" d="M40 26 62 15v34L40 38z" fill="#FFE07A" opacity=".5"/><path d="M40 28.5 62 22M40 35.5 62 42" stroke="#FFE07A" stroke-width="1.2" opacity=".8"/><ellipse cx="23" cy="32" rx="16" ry="12" fill="none" stroke="#33405C" stroke-width="5"/><ellipse cx="23" cy="32" rx="16" ry="12" fill="none" stroke="#E9A63B" stroke-width="1.4" stroke-dasharray="3 3.4"/><rect x="28" y="23" width="14" height="18" rx="4.6" fill="#232E46"/><rect x="28" y="23" width="14" height="5" rx="2.5" fill="#3E4C6C"/><circle cx="38" cy="32" r="5.6" fill="#FFF6CF" stroke="#E9C24F" stroke-width="2.2"/><circle cx="36.4" cy="30.4" r="1.5" fill="#FFFFFF"/></svg>',
+  },
+};
+const KIT_CHECK = '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const KIT_PACK = '<svg class="kk-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.2V3a2.5 2.5 0 0 1 5 0v1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="2.8" y="4.2" width="10.4" height="10.3" rx="3" fill="currentColor"/><rect x="5.2" y="8.6" width="5.6" height="3.4" rx="1" fill="none" stroke="var(--card-bg)" stroke-width="1.2"/></svg>';
 const BARS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="8.5" width="3.2" height="6" rx="1" fill="currentColor"/><rect x="6.4" y="5" width="3.2" height="9.5" rx="1" fill="currentColor"/><rect x="11.3" y="1.5" width="3.2" height="13" rx="1" fill="currentColor"/></svg>';
 const MTN_ICONS = {
   everest: '<svg class="mtn-ic" viewBox="0 0 40 24" aria-hidden="true"><path class="rk" d="M0 24v-4h4v-4h4v-2h4v-4h4V6h4V3h4v4h3v4h4v3h4v4h5v6z"/><path class="sn" d="M16 10V6h4V3h4v4h3v4h-3V9h-4v3h-2v-2z"/></svg>',
@@ -185,6 +203,7 @@ export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
   onProfile, getRival, getSyncStatus, getThumb, onCampGiftFromResults, onCheckpoint, onHome,
   sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap, onSummitCert, getTogether, onTogether,
+  getTutorial, onTutorial,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
   const root = document.createElement('div');
@@ -311,18 +330,24 @@ export function createShell({
       .replace(/^На этот забег выпали:\s*/, '')
       .replace(/\s*\(([^)]+)\)\s*$/, ' · $1')
       .replace(/(\d) /g, '$1\u00A0'); // keep "2 лавины" on one line
-    const k2Note = isK2 ? `<div class="k2-note t-ui" title="Скалы — укрытие от порывов · на развилках выбирай путь сам">
-        <span class="k2-roll"><b>🎲 Этот забег:</b> ${forecast || 'новые биомы и лагеря каждый раз'}</span>
-        <span class="k2-axe">⛏ ${desk ? '<kbd>Shift</kbd>/<kbd>E</kbd>' : 'кнопка'} — ледоруб</span>
-      </div>` : '';
-
-    // «Вместе» (Climb Together, K2 only): a small switch + live room status, never connects on its own
+    // K2 control strip: «Обучение» + «Вместе» switches and the quiet run roll, one slim row over the mountain.
+    // «Вместе» keeps .tg-toggle / data-a="together" / .tg-chip so setTogether(info) patches it in place.
     const tg = isK2 ? getTogether?.() : null;
-    const tgRow = tg ? `<div class="tg-row t-ui">
-        <button type="button" class="tg-toggle${tg.on ? ' on' : ''}" data-a="together" role="switch" aria-checked="${tg.on}" title="Вместе: один маршрут K2 на двоих, видно друг друга в пути">
-          <span class="tg-track" aria-hidden="true"><i></i></span><span>Вместе</span>
-        </button>
-        <span class="tg-chip ${esc(tg.tone)}">${esc(tg.label)}</span>
+    const tut = isK2 ? getTutorial?.() : null;
+    const tutOn = !!tut?.on;
+    const tutMeta = tutOn && tut.total > 0 ? `<small class="ks-meta">${Math.min(tut.seenCount || 0, tut.total)}/${tut.total}</small>` : '';
+    const k2Strip = isK2 && (tg || tut) ? `<div class="k2-strip t-ui" role="group" aria-label="K2">
+        ${tut ? `<button type="button" class="ks-sw${tutOn ? ' on' : ''}" data-a="tutorial" role="switch" aria-checked="${tutOn}" title="Обучение: подсказка-пауза у первой встречи каждого препятствия">
+          <span class="tg-track" aria-hidden="true"><i></i></span><span>Обучение</span>${tutMeta}
+        </button>` : ''}
+        ${tut && tg ? '<i class="ks-sep" aria-hidden="true"></i>' : ''}
+        ${tg ? `<span class="ks-tg">
+          <button type="button" class="ks-sw tg-toggle${tg.on ? ' on' : ''}" data-a="together" role="switch" aria-checked="${tg.on}" title="Вместе: один маршрут K2 на двоих, видно друг друга в пути">
+            <span class="tg-track" aria-hidden="true"><i></i></span><span>Вместе</span>
+          </button>
+          <span class="tg-chip ${esc(tg.tone)}">${esc(tg.label)}</span>
+        </span>` : ''}
+        ${forecast ? `<i class="ks-sep" aria-hidden="true"></i><span class="ks-roll" title="Этот забег: ${esc(forecast)}">${DICE_ICON}<span>${esc(forecast)}</span></span>` : ''}
       </div>` : '';
 
     // one crisp record pill; the full journal (map, partner, badges) lives in the Stats modal
@@ -363,8 +388,7 @@ export function createShell({
         </header>
 
         <footer class="t-bottom">
-          ${k2Note}
-          ${tgRow}
+          ${k2Strip}
           <div class="t-start t-ui">
             <div class="cp-bar">
               <div class="cp-wrap">
@@ -395,7 +419,7 @@ export function createShell({
             <button type="button" data-a="settings" class="dock-btn"><span class="ic ic-gear">⚙</span><span class="lb">Настройки</span></button>
           </nav>
           <div class="hint">${desk
-            ? 'WASD или стрелки — ход · R — мгновенный повтор · Esc — пауза'
+            ? (isK2 ? 'WASD — шаг · E / Shift — ледоруб · R — повтор · Esc — пауза' : 'WASD или стрелки — ход · R — мгновенный повтор · Esc — пауза')
             : 'Тап — шаг вперёд · свайп — в сторону или назад'}</div>
         </footer>
       </div>`;
@@ -477,6 +501,7 @@ export function createShell({
         return;
       }
       if (a === 'together') { e.stopPropagation(); sfx?.('ui'); onTogether?.(!getTogether?.()?.on); title(); return; }
+      if (a === 'tutorial') { e.stopPropagation(); sfx?.('ui'); onTutorial?.(!getTutorial?.()?.on); title(); return; }
       if (a) {
         e.stopPropagation(); sfx?.('ui');
         if (a === 'tent') tent();
@@ -989,10 +1014,11 @@ export function createShell({
   }
 
   // ---------- K2 Run 2+ Base Camp 1-of-3 Starter Kit (own slot outside the 3 campfire twists) ----------
+  // Expedition loadout: three gear cards with vector emblems, 1/2/3 keycaps and a «В путь · Enter» confirm.
+  // A click on a card still takes it at once; keys move the highlight and Enter / Space / Esc take it (main.js → kitPick()).
   let kitSel = 0, kitPickFn = null;
   function starterKit({ kits = [], selectedId = null, radio = null, onPick }) {
     currentScreen = 'starter_kit';
-    const desk = isDesktop();
     kitSel = Math.max(0, kits.findIndex((k) => k.id === selectedId));
     kitPickFn = (idx) => {
       const kit = kits[idx];
@@ -1000,23 +1026,34 @@ export function createShell({
       sfx?.('ui'); hide(); kitPickFn = null; onPick?.(kit.id);
       return true;
     };
+    const card = (k, idx) => {
+      const art = KIT_ART[k.id];
+      const perks = art?.perks?.length
+        ? `<span class="kc-perks">${art.perks.map((p) => `<i>${esc(p)}</i>`).join('')}</span>`
+        : `<small class="kc-desc">${esc(k.desc)}</small>`;
+      return `
+              <button type="button" class="kit-card ${art ? `role-${art.role}` : ''}${idx === kitSel ? ' sel' : ''}" data-kit="${idx}" aria-pressed="${idx === kitSel}" title="${esc(k.desc)}">
+                <span class="kc-top"><kbd class="kc-key">${idx + 1}</kbd>${art ? `<span class="kc-role">${esc(art.label)}</span>` : ''}<span class="kc-check" aria-hidden="true">${KIT_CHECK}</span></span>
+                <span class="kc-art" aria-hidden="true">${art ? art.svg : `<span class="kc-emoji">${esc(k.icon)}</span>`}</span>
+                <b class="kc-name">${esc(k.name)}</b>
+                ${perks}
+              </button>`;
+    };
     root.innerHTML = `
       <div class="screen camp-modal kit-modal is-k2">
         <div class="kit-sheet" role="dialog" aria-modal="true" aria-labelledby="kit-title">
           ${radioStrip(radio, 'in-kit')}
           <div class="kit-head">
+            <span class="kit-kick">${KIT_PACK}Экспедиция K2</span>
             <h2 id="kit-title">Сборы в базовом лагере</h2>
             <p>Одна вещь в рюкзак на весь путь</p>
           </div>
-          <div class="kit-cards">
-            ${kits.map((k, idx) => `
-              <button type="button" class="kit-card${idx === kitSel ? ' sel' : ''}" data-kit="${idx}" aria-pressed="${idx === kitSel}">
-                <span class="kc-ic" aria-hidden="true">${k.icon}</span>
-                <span class="kc-tx"><b>${esc(k.name)}</b><small>${esc(k.desc)}</small></span>
-                ${desk ? `<kbd class="kc-key">${idx + 1}</kbd>` : ''}
-              </button>`).join('')}
+          <div class="kit-cards">${kits.map(card).join('')}
           </div>
-          ${desk ? '<div class="kit-foot"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> выбрать · <kbd>Enter</kbd> взять отмеченное</div>' : ''}
+          <div class="kit-foot">
+            <span class="kit-keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>выбрать</span></span>
+            <button type="button" class="primary kit-go" data-a="kit-go"><span>В путь</span><kbd>Enter</kbd></button>
+          </div>
         </div>
       </div>`;
     root.className = 'on';
@@ -1026,6 +1063,7 @@ export function createShell({
     };
     starterKit.move = (d) => { sfx?.('ui'); setSel(kitSel + d); };
     root.querySelector('.kit-modal').addEventListener('click', (e) => {
+      if (e.target.closest('button[data-a="kit-go"]')) { e.stopPropagation(); kitPickFn?.(kitSel); return; }
       const b = e.target.closest('button[data-kit]');
       if (!b) return;
       e.stopPropagation();
