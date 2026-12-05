@@ -12,10 +12,13 @@
 //   pump?(nowMs) (mock only: deliver due messages).
 //
 // Node written by each climber at /tropa/live/<me> (merged with update(), never set()):
-//   { id, mode, outfit, spirit, chirpSeq, chirp:{ s, lane, x }, hop:{ packet }, hb, ping:{ s, t0 }, pong:{ s, t0, th },
-//     ready:{ band, at } (lobby: pressed Start), run (shared run id I am climbing), end:{ run, cause, maxLane } }
-// Room at /tropa/room: { host, mountain, seed, updatedAt, runId, band, startAt } — the host proposes each shared run
-// (fresh seed + a start moment on the host clock) once both climbers are ready; neither can start alone.
+//   { id, mode, outfit, spirit, chirpSeq, chirp:{ s, lane, x, tg }, hop:{ packet }, hb, ping:{ s, t0 }, pong:{ s, t0, th } }
+// The RTDB rules only accept those field names, so every newer co-op field rides inside chirp.tg
+// (the rules let a full chirp object carry extra children): tg = { ready:{ band, at }, run, end:{ run, cause, maxLane },
+// brace, clk:{ t, at }, forks:{ idx: side } }. Never add a new top-level node field: the write is denied and the session drops.
+// Room at /tropa/room: { host, mountain, seed, updatedAt } (the rules allow nothing else). The host proposes each shared run
+// (fresh seed + a start moment on the host clock) by packing it into seed: 'tg|<runId>|<startAt>|<band>|<seed>';
+// onRoom decodes it back to { runId, startAt, band, seed }. Neither climber can start alone.
 import { WRAP, moverX, isPlatformLane } from './world.js';
 import { gustDriftOffset } from './k2actions.js';
 
@@ -38,6 +41,13 @@ export const ACTIVE_MODES = Object.freeze(['climbing', 'spirit', 'summit']);
 export const RESTING_MODES = Object.freeze(['paused', 'camp', 'title']);
 const MODES = new Set([...ACTIVE_MODES, ...RESTING_MODES]);
 
+const TG_KEYS = ['ready', 'run', 'end', 'brace', 'clk', 'forks'];
+// Room proposals travel inside the seed string (see header). Plain seeds pass through untouched.
+export function decodeRoom(r) {
+  if (!r || typeof r !== 'object') return null;
+  const m = typeof r.seed === 'string' ? /^tg\|(\d+)\|(-?\d+)\|(-?\d+)\|(.*)$/.exec(r.seed) : null;
+  return m ? { ...r, runId: Number(m[1]), startAt: Number(m[2]), band: Number(m[3]), seed: m[4] } : { ...r };
+}
 const partnerOf = (id) => (id === 'arailym' ? 'kasym' : id === 'kasym' ? 'arailym' : null);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const clamp01 = (u) => (u < 0 ? 0 : u > 1 ? 1 : u);
@@ -170,6 +180,9 @@ export function sanitizeForDb(v) {
   return undefined;
 }
 
+// Field names the live RTDB rules accept (probed 2026-12-05): anything else is denied.
+export const RTDB_NODE_KEYS = new Set(['id', 'mode', 'outfit', 'spirit', 'chirpSeq', 'chirp', 'hop', 'hb', 'ping', 'pong', 'axe']);
+export const RTDB_ROOM_KEYS = new Set(['host', 'mountain', 'seed', 'updatedAt']);
 // Deterministic in-memory pair. Messages arrive after rtt/2 ± jitter (seeded), in send order.
 export class MockLiveTransport {
   constructor(hub, id) {
@@ -195,6 +208,9 @@ export class MockLiveTransport {
   }
   publish(patch) {
     if (!this.connected) return false;
+    for (const k of Object.keys(patch || {})) {
+      if (!RTDB_NODE_KEYS.has(k)) { this.hub.denied = (this.hub.denied || 0) + 1; this._status?.('error'); return true; } // like RTDB: async denial
+    }
     this.writes++;
     this.hub.nodes[this.id] = mergePatch(this.hub.nodes[this.id], { ...sanitizeForDb(patch), id: this.id });
     const other = this.hub.peerOf(this.id);
@@ -203,6 +219,9 @@ export class MockLiveTransport {
   }
   setRoom(room) {
     if (!this.connected) return false;
+    for (const k of Object.keys(room || {})) {
+      if (!RTDB_ROOM_KEYS.has(k)) { this.hub.denied = (this.hub.denied || 0) + 1; this._status?.('error'); return true; }
+    }
     this.writes++;
     this.hub.room = room ? clone(sanitizeForDb(room)) : null;
     for (const t of [this, this.hub.peerOf(this.id)]) if (t?.connected) this.hub.deliver(t, 'room', this.hub.room, this);
@@ -374,7 +393,14 @@ export function createLiveSession({
 
   let status = 'off', connected = false, room = null, isHost = false, wantRoom = null;
   let writes = 0, mySeq = 0, myChirp = 0, lastWriteAt = -Infinity, lastSyncAt = -Infinity;
-  const mine = { mode: null, outfit: null, spirit: false, axe: null, ready: null, run: null, end: null, brace: null, clk: null };
+  const mine = { mode: null, outfit: null, spirit: false, axe: null, ready: null, run: null, end: null, brace: null, clk: null, forks: null };
+  let chirpPos = { lane: 0, x: 0 };
+  // the full chirp object (rules require s/lane/x) with the co-op fields riding along in tg
+  function chirpNode() {
+    const tg = {};
+    for (const k of TG_KEYS) if (mine[k] != null) tg[k] = mine[k];
+    return { s: myChirp, lane: chirpPos.lane, x: chirpPos.x, ...(Object.keys(tg).length ? { tg } : {}) };
+  }
   // adaptive interpolation delay: sized from how late recent hop packets arrived (in the synced timeline)
   let late = [], delayTarget = D_INTERP_MS, delayCur = D_INTERP_MS, lastDelayAt = null;
   // partner
@@ -422,7 +448,8 @@ export function createLiveSession({
     }
     lastRecvAt = t3;
     const first = !pNode;
-    pNode = node;
+    const tg = node.chirp && typeof node.chirp.tg === 'object' && node.chirp.tg ? node.chirp.tg : null;
+    pNode = tg ? { ...node, ...tg } : node;
     // host answers pings with its own clock
     if (isHost && node.ping && isNum(node.ping.s) && node.ping.s !== lastPingServed) {
       lastPingServed = node.ping.s;
@@ -468,7 +495,7 @@ export function createLiveSession({
   }
 
   function onRoom(r) {
-    room = r && typeof r === 'object' ? r : null;
+    room = decodeRoom(r);
     if (room?.host) {
       const hostNow = room.host === me;
       if (hostNow !== isHost) {
@@ -509,8 +536,7 @@ export function createLiveSession({
     setStatus(pNode ? 'syncing' : 'waiting');
     if (isHost && tp.setRoom(wantRoom)) writes++;
     mine.mode = mine.mode || 'title';
-    write({ id: me, mode: mine.mode, chirpSeq: myChirp, ...(mine.outfit ? { outfit: mine.outfit } : {}),
-      ...(mine.ready ? { ready: mine.ready } : {}), ...(mine.run != null ? { run: mine.run } : {}), ...(mine.end ? { end: mine.end } : {}) });
+    write({ id: me, mode: mine.mode, chirpSeq: myChirp, chirp: chirpNode(), ...(mine.outfit ? { outfit: mine.outfit } : {}) });
     if (pNode && !isHost) startPingBurst();
     if (pNode && (isHost || clock.locked)) setStatus('live');
     return true;
@@ -554,9 +580,8 @@ export function createLiveSession({
   function sendChirp(pos = null) {
     myChirp++;
     if (!connected) return false;
-    const patch = { chirpSeq: myChirp };
-    if (pos && isNum(pos.lane) && isNum(pos.x)) patch.chirp = { s: myChirp, lane: pos.lane, x: pos.x };
-    return write(patch);
+    if (pos && isNum(pos.lane) && isNum(pos.x)) chirpPos = { lane: pos.lane, x: pos.x };
+    return write({ chirpSeq: myChirp, chirp: chirpNode() });
   }
   // Only writes fields that actually changed (0 Hz idle writes).
   function sendState(patch = {}) {
@@ -566,12 +591,14 @@ export function createLiveSession({
     if (patch.axe !== undefined && patch.axe !== mine.axe) { mine.axe = patch.axe; out.axe = patch.axe; }
     if (patch.outfit && JSON.stringify(patch.outfit) !== JSON.stringify(mine.outfit)) { mine.outfit = clone(patch.outfit); out.outfit = mine.outfit; }
     // lobby + shared-run fields: null clears them on the server
-    for (const k of ['ready', 'run', 'end', 'brace', 'clk']) {
+    let tgDirty = false;
+    for (const k of TG_KEYS) {
       if (!(k in patch)) continue;
       const v = patch[k] ?? null;
       if (JSON.stringify(v) === JSON.stringify(mine[k] ?? null)) continue;
-      mine[k] = clone(v); out[k] = v;
+      mine[k] = clone(v); tgDirty = true;
     }
+    if (tgDirty) out.chirp = chirpNode();
     if (!Object.keys(out).length || !connected) return false;
     return write(out);
   }
@@ -642,7 +669,7 @@ export function createLiveSession({
   // host only: propose the next shared run (both climbers start it at startAt on the host clock)
   function proposeRun({ runId, seed, band = 0, startAt } = {}) {
     if (!connected || !isHost || !isNum(runId) || seed == null || !isNum(startAt)) return false;
-    const r = { ...(room || {}), host: me, mountain: 'k2', seed: String(seed), band: Number(band) || 0, startAt, runId, updatedAt: Date.now() };
+    const r = { host: me, mountain: 'k2', seed: `tg|${Math.round(runId)}|${Math.round(startAt)}|${Number(band) || 0}|${String(seed)}`, updatedAt: Date.now() };
     const ok = tp.setRoom(r);
     if (ok) writes++;
     return ok;
