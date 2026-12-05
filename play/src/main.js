@@ -68,7 +68,8 @@ async function boot() {
   let reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !save.get().settings.motion;
   audio.setEnabled(save.get().settings.sound);
   audio.setMusicEnabled(save.get().settings.music !== false);
-  const fogBase = new THREE.Color(), fogWhite = new THREE.Color('#F5F8FC');
+  const fogBase = new THREE.Color(), fogWhite = new THREE.Color('#F5F8FC'), fogTarget = new THREE.Color();
+  let fogInit = false;
   let activeTheme = save.get().theme || 'alpine';
   let lastSkyKey = 'day';
   const onSky = (key) => {
@@ -76,7 +77,8 @@ async function boot() {
     sky.set(key);
     const hor = sky.colors(key).hor;
     mood(key, hor);
-    fogBase.copy(scene.fog.color);
+    fogTarget.copy(scene.fog.color);
+    if (!fogInit) { fogBase.copy(fogTarget); fogInit = true; }
     const dark = activeTheme === 'after_dark' || activeTheme === 'aurora' || key === 'night' || key === 'dusk' || key === 'k2_dusk';
     document.body.classList.toggle('night', dark);
   };
@@ -86,7 +88,7 @@ async function boot() {
     sky.setTheme(activeTheme);
     const hor = sky.colors(lastSkyKey).hor;
     setSceneTheme(activeTheme, hor);
-    fogBase.copy(scene.fog.color);
+    fogBase.copy(scene.fog.color); fogTarget.copy(fogBase);
     const dark = activeTheme === 'after_dark' || activeTheme === 'aurora' || lastSkyKey === 'night' || lastSkyKey === 'dusk' || lastSkyKey === 'k2_dusk';
     document.body.classList.toggle('night', dark);
   }
@@ -98,6 +100,8 @@ async function boot() {
     if (!w) return 'low';
     if (w.mountain === 'k2') {
       if (lane >= K2_SUNRISE_FROM) return 'summit';
+      const b = w.biomeAt?.(lane);
+      if (b?.fork && b.music) return `route_${b.music}`; // each fork route has its own theme
       const f = Math.max(0, Math.min(1, lane / (w.summitLane || 1200)));
       return f >= 0.52 ? 'high' : f >= 0.22 ? 'mid' : 'low';
     }
@@ -513,6 +517,7 @@ async function boot() {
     if (inRun && live.partnerStale(t)) return lost();
     // shared pause: when one of you stops (pause, camp cards, kit, tutorial), the whole mountain waits
     partnerHold = inRun && (p.mode === 'paused' || p.mode === 'camp');
+    if (inRun && p.forks && typeof p.forks === 'object') for (const [k, side] of Object.entries(p.forks)) applyPartnerFork(Number(k), side);
     // partner reached a camp ahead of me
     const pl = partnerNow?.laneInt;
     if (pl != null) {
@@ -531,6 +536,63 @@ async function boot() {
     const err = c.t / 1000 + (live.clock.now(t) - c.at) / 1000 - sim.state.t;
     if (!Number.isFinite(err) || Math.abs(err) > 4 || Math.abs(err) < 0.03) return 1;
     return 1 + Math.max(-0.04, Math.min(0.04, err * 0.25));
+  }
+
+  // ---------- K2 route forks: transition card, colour grade, team route ----------
+  let routeCardEl = null, routeGradeEl = null, routeLookKey = '', myForks = {};
+  const ROUTE_PERK = { tea: 'горячий чай с собой', rope_flow: 'верёвка и Поток с первого шага', axe_rope: 'верёвка и Поток с первого шага', flow: 'Поток с первого шага', o2: 'кислород 100%' };
+  function forkTransition(e) {
+    const b = e.branch;
+    if (!b || world?.mountain !== 'k2') return;
+    if (!reducedMotion) slowmo = Math.min(slowmo, 0.35);
+    if (!routeCardEl) {
+      routeCardEl = document.createElement('div');
+      routeCardEl.className = 'route-card';
+      routeCardEl.setAttribute('aria-live', 'polite');
+      document.body.appendChild(routeCardEl);
+    }
+    const tint = b.tint || (e.side === 'left' ? '#5FB2EC' : '#E9965A');
+    const sub = [ROUTE_PERK[b.entryPerk], b.flagBonus > 1 ? `флажки ×${b.flagBonus}` : ''].filter(Boolean).join(' · ');
+    const kick = e.followed && tgRun ? `путь ${verb('выбрал', 'выбрала')} ${pName()}` : (e.side === 'left' ? '← налево' : 'направо →');
+    routeCardEl.style.setProperty('--tint', tint);
+    routeCardEl.innerHTML = `<div class="rc-wipe"></div><div class="rc-text"><small>${kick}</small><b>${b.name}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
+    routeCardEl.classList.remove('on'); void routeCardEl.offsetWidth; routeCardEl.classList.add('on');
+    clearTimeout(routeCardEl._t);
+    routeCardEl._t = setTimeout(() => routeCardEl.classList.remove('on'), 2700);
+    setRouteLook(world.biomeAt(Math.round(sim.state.lane) + 1));
+    audio.music(musicTierFor(Math.round(sim.state.lane) + 1, world));
+    // «Вместе»: my pick becomes the team's route
+    if (tgRun && !tgRun.ended && !e.followed && live?.isConnected?.()) {
+      myForks = { ...myForks, [e.fork]: e.side };
+      live.sendState({ forks: myForks });
+    }
+  }
+  function setRouteLook(b) {
+    const key = b?.fork && b.tint ? `${b.id}|${b.tint}` : '';
+    if (key === routeLookKey) return;
+    routeLookKey = key;
+    if (!routeGradeEl) {
+      routeGradeEl = document.createElement('div');
+      routeGradeEl.id = 'route-grade';
+      routeGradeEl.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(routeGradeEl);
+    }
+    if (key) { routeGradeEl.style.setProperty('--tint', b.tint); document.body.dataset.route = b.music || 'route'; }
+    else delete document.body.dataset.route;
+    routeGradeEl.classList.toggle('on', !!key);
+  }
+  // partner picked a route: my mountain takes the same one (host's pick wins a tie)
+  function applyPartnerFork(idx, side) {
+    const fk = world?.forks?.[idx];
+    if (!fk || (side !== 'left' && side !== 'right') || fk.chosen === side) return;
+    if (fk.chosen && live.isHost()) return;
+    const switched = !!fk.chosen;
+    fk.chosen = null;
+    const branch = world.chooseFork(idx, side);
+    if (!branch) return;
+    view.rebuildAbove(fk.lane + 1);
+    myForks = { ...myForks, [idx]: side };
+    hud.toast(`🧭 ${pName()} ${verb('выбрал', 'выбрала')}: ${branch.name}`, switched ? 'идём одним путём — маршрут перестроен' : 'путь у связки общий — догоняй', 2600);
   }
 
   // ---------- lobby: «Вместе» never starts alone ----------
@@ -636,7 +698,8 @@ async function boot() {
     lobby = null; lobbyHtml = '';
     lobbyEl?.classList.remove('on');
     tgSeed = c.seed;
-    live.sendState({ ready: null, run: c.runId, end: null });
+    myForks = {};
+    live.sendState({ ready: null, run: c.runId, end: null, forks: null });
     startPlay({ mountain: 'k2', band: c.band, _tg: true, _fresh: true });
     tgRun = {
       id: c.runId, startedAt: performance.now(), seen: false, ended: false, partnerSummit: false, recoAt: null, partnerMax: null,
@@ -1892,7 +1955,7 @@ async function boot() {
       if (e.type === 'crumble_warn') audio.play('crumble_crack');
       if (e.type === 'crumble_drop') audio.play('crumble_fall');
       if (e.type === 'wind_shelter') audio.play('shelter');
-      if (e.type === 'fork_choice') audio.play('fork');
+      if (e.type === 'fork_choice') { audio.play('fork'); forkTransition(e); }
       if (e.type === 'slide') audio.play('slide');
       if (e.type === 'avalanche_warn') {
         audio.play('serac_warn');
@@ -2033,6 +2096,7 @@ async function boot() {
       const [fNear, fFar] = fogRange();
       scene.fog.near = fNear - wk * (fNear - 13.8);
       scene.fog.far = fFar - wk * (fFar - 19.2);
+      fogBase.lerp(fogTarget, Math.min(1, dt * 1.6));
       scene.fog.color.copy(fogBase).lerp(fogWhite, wk * 0.72);
       // avalanche: a continuous rumble while it rolls
       const ch = sim.state.chase;
@@ -2082,6 +2146,7 @@ async function boot() {
       dt,
     });
     if ((game.frames & 15) === 0) {
+      setRouteLook(mode === 'play' || mode === 'title' ? world?.biomeAt?.(Math.round(sim.state.lane)) : null);
       if (mode === 'play') audio.music(sim.state.summited ? 'summit' : musicTierFor(sim.state.lane, world));
       else if (mode !== 'results') audio.music('menu');
     }

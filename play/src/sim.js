@@ -102,6 +102,7 @@ export function createSim(world, opts = {}) {
     windByPartner: false, // gust cover comes from a braced partner («Живой заслон»), not a rock
     windbreakGivenId: -1, windbreaks: 0, // gusts I broke for my partner this run
     ridgesSeen: new Set(), ridgeZone: null, // «Гребни связки» (co-op only wind ridges)
+    forksEntered: new Set(), // fork gates already crossed this run (perk granted once)
     reviveSpirit: null,   // { active, remaining, cause, startLane, startX, lane, x, targetLane, targetX }
     reviveCd: 0,          // short anti-loop cooldown after a touch-revive
     sharedCamps: new Set(), // camp keys where shared campfire tea bonus already fired this run
@@ -740,9 +741,12 @@ export function createSim(world, opts = {}) {
       // K2 live route fork: crossing above a fork lane locks in left or right branch dynamically + grants its entry perk!
       if (world.forks?.length) {
         for (const fk of world.forks) {
-          if (!fk.chosen && s.lane === fk.lane + 1) {
-            const side = s.x < 0 ? 'left' : 'right';
-            const branch = world.chooseFork?.(fk.idx, side);
+          if (s.lane === fk.lane + 1 && !s.forksEntered.has(fk.idx)) {
+            // «Вместе»: the partner may already have picked this route for the team — then you follow it
+            const followed = !!fk.chosen;
+            const side = followed ? fk.chosen : (s.x < 0 ? 'left' : 'right');
+            const branch = followed ? fk[side] : world.chooseFork?.(fk.idx, side);
+            s.forksEntered.add(fk.idx);
             if (branch) {
               if (branch.entryPerk === 'tea') {
                 addTea();
@@ -760,7 +764,7 @@ export function createSim(world, opts = {}) {
               } else if (branch.entryPerk === 'o2') {
                 s.o2 = 1; s.o2Low = false; s.o2Pause = Math.max(s.o2Pause, 3.0);
               }
-              emit('fork_choice', { fork: fk.idx, side, branch });
+              emit('fork_choice', { fork: fk.idx, side, branch, followed });
             }
           }
         }

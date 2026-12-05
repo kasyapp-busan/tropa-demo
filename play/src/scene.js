@@ -107,7 +107,7 @@ export function createScene(canvas) {
     k2_day:  { amb: 1.95, sky: 0xEBF2FB, gnd: 0x9BB7DB, sun: 2.35, sunC: 0xF5F8FF },
     k2_dusk: { amb: 1.5, sky: 0xD8CEE4, gnd: 0x727DAE, sun: 1.58, sunC: 0xF4C4D0 },
   };
-  let activeTheme = 'alpine', lastMoodKey = 'day';
+  let activeTheme = 'alpine', lastMoodKey = 'day', moodTween = 0, moodReady = false;
   function mood(key, horizonHex) {
     lastMoodKey = key;
     let m = MOODS[key] || MOODS.day;
@@ -122,8 +122,21 @@ export function createScene(canvas) {
         ? { amb: 1.25, sky: 0xC79BB8, gnd: 0x3D355E, sun: 0.95, sunC: 0xF5B8A8 }
         : { amb: 1.95, sky: 0xFFE0D1, gnd: 0x8F7AA3, sun: 2.35, sunC: 0xFFC099 };
     }
-    ambient.intensity = m.amb; ambient.color.setHex(m.sky); ambient.groundColor.setHex(m.gnd);
-    sun.intensity = m.sun; sun.color.setHex(m.sunC);
+    // light crossfade (~1.6 s) so a new biome or route washes in instead of snapping
+    const from = { amb: ambient.intensity, sky: ambient.color.clone(), gnd: ambient.groundColor.clone(), sun: sun.intensity, sunC: sun.color.clone() };
+    const to = { sky: new THREE.Color(m.sky), gnd: new THREE.Color(m.gnd), sunC: new THREE.Color(m.sunC) };
+    const id = ++moodTween;
+    const apply = (e) => {
+      ambient.intensity = from.amb + (m.amb - from.amb) * e;
+      ambient.color.copy(from.sky).lerp(to.sky, e); ambient.groundColor.copy(from.gnd).lerp(to.gnd, e);
+      sun.intensity = from.sun + (m.sun - from.sun) * e; sun.color.copy(from.sunC).lerp(to.sunC, e);
+    };
+    if (!moodReady || typeof requestAnimationFrame !== 'function') { apply(1); moodReady = true; }
+    else {
+      const t0 = performance.now();
+      const step = () => { if (id !== moodTween) return; const u = Math.min(1, (performance.now() - t0) / 1600); apply(u * u * (3 - 2 * u)); if (u < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    }
     if (horizonHex) scene.fog.color.set(horizonHex);
     const wantAurora = activeTheme === 'aurora';
     if (wantAurora !== auroraOn) {

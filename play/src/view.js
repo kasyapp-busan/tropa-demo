@@ -132,6 +132,12 @@ export const SIGNS = new Map([
 // Shared box geometries / materials for small static pieces (created once, never per lane)
 const _geo = new Map(), _mat = new Map();
 function sgeo(w, h, d) { const k = `${w},${h},${d}`; let g = _geo.get(k); if (!g) { g = new THREE.BoxGeometry(w, h, d); g.userData.shared = true; _geo.set(k, g); } return g; }
+const _mist = new Map();
+function mistMat(op = 1) {
+  let m = _mist.get(op);
+  if (!m) { m = new THREE.MeshLambertMaterial({ color: '#F7F9FD', emissive: new THREE.Color('#5E6B82'), transparent: op < 1, opacity: op }); _mist.set(op, m); }
+  return m;
+}
 function smat(hex) { let m = _mat.get(hex); if (!m) { m = new THREE.MeshLambertMaterial({ color: hex }); _mat.set(hex, m); } return m; }
 let _shineMat = null, _chasmShimmerMat = null, _abyssVoidMat = null, _chasmNightRimMat = null, _chuteRingGeo = null, _shardCoreGeo = null;
 function chuteRingGeo() {
@@ -1258,10 +1264,29 @@ export function createView(scene, world, sim, opts = {}) {
         place('k2_summit_beacon', bx, lane.special === 'summit' ? 1.2 : 1.05, 0.1);
       }
     }
-    if (lane.special === 'fork' && lane.fork) {
-      // Glowing left/right fork floor markers leading into each branch
-      for (let c = -COLS; c <= -1; c++) batch.addBox(c - 0.42, 0.015, -0.42, 0.84, 0.02, 0.84, '#6FB7E8', false);
-      for (let c = 1; c <= COLS; c++) batch.addBox(c - 0.42, 0.015, -0.42, 0.84, 0.02, 0.84, '#E89B5F', false);
+    // K2 fork: a Y of route-coloured tiles (run-up → fork row → split corridor) so the choice reads at a glance
+    if (lane.fork && String(lane.special || '').startsWith('fork')) {
+      const fk = lane.fork, lt = fk.left.tint || '#5FB2EC', rt = fk.right.tint || '#E9965A';
+      const tile = (c, col, h = 0.02) => batch.addBox(c - 0.42, 0.015, -0.42, 0.84, h, 0.84, col, false);
+      const d = n - fk.lane;
+      if (lane.special === 'fork_runup') {
+        if (d === -2) tile(0, '#F4EEE4');
+        if (d === -1) { tile(-1, lt); tile(0, '#F4EEE4'); tile(1, rt); }
+      } else if (lane.special === 'fork') {
+        for (let c = -COLS; c <= -1; c++) tile(c, lt);
+        for (let c = 1; c <= COLS; c++) tile(c, rt);
+        tile(0, '#F4EEE4');
+      } else if (!fk.chosen || lane.special === 'fork_gate') {
+        // split rows: both routes until you pick; afterwards only your route keeps its colour on the gate row
+        if (!fk.chosen || fk.chosen === 'left') for (let c = -COLS; c <= -1; c++) tile(c, lt);
+        if (!fk.chosen || fk.chosen === 'right') for (let c = 1; c <= COLS; c++) tile(c, rt);
+      }
+      if (lane.special === 'fork_gate') {
+        // route marker on the spine: a tall cairn pole with one pennant pointing down each route
+        batch.addBox(-0.07, 0.35, -0.07, 0.14, 1.55, 0.14, '#6B5A48');
+        batch.addBox(-0.52, 1.5, -0.03, 0.45, 0.26, 0.04, lt);
+        batch.addBox(0.07, 1.5, -0.03, 0.45, 0.26, 0.04, rt);
+      }
     }
     if (lane.special === 'gate') {
       batch.addBox(-COLS - 1, 0.52, 0.27, COLS * 2 + 2, 0.06, 0.06, '#8F263F');
@@ -1313,11 +1338,32 @@ export function createView(scene, world, sim, opts = {}) {
       if (f.lane !== n) continue;
       g.add(signPost(f.label, f.side * (COLS + 0.85), f.color));
     }
+    // unchosen K2 fork: the first rows past the split sit under a cloud bank — the route is revealed when you pick it
+    const fkVeil = world.forks?.find((f) => !f.chosen && n >= f.branchFrom && n < f.branchFrom + 6);
+    if (fkVeil) {
+      // chunky voxel cloud puffs (same look as the sky clouds); the first row is low and sparse so the edge feels soft
+      const k = n - fkVeil.branchFrom;
+      const hsh = (a, b) => { let h = Math.imul(a * 374761393 + b * 668265263, 1274126177); h ^= h >>> 13; return ((h >>> 0) % 1000) / 1000; };
+      const base = new THREE.Mesh(sgeo(COLS * 2 + 3, k === 0 ? 0.45 : 0.8, 1.04), mistMat(0.92));
+      base.position.set(0, k === 0 ? 0.23 : 0.4, 0); g.add(base);
+      for (let c = -COLS - 2; c <= COLS + 2; c++) {
+        const r1 = hsh(n, c), r2 = hsh(c + 31, n), r3 = hsh(n + 7, c * 3);
+        if (k === 0 && r1 < 0.45) continue;
+        const w = 1.0 + r1 * 0.9, h = (k === 0 ? 0.35 : 0.55) + r2 * (k === 0 ? 0.35 : 0.7), d = 0.85 + r3 * 0.5;
+        const puff = new THREE.Mesh(sgeo(+w.toFixed(2), +h.toFixed(2), +d.toFixed(2)), mistMat(1));
+        puff.position.set(c + (r2 - 0.5) * 0.6, (k === 0 ? 0.3 : 0.55) + h / 2, (r1 - 0.5) * 0.3);
+        g.add(puff);
+      }
+    }
     const sign = (world.signs || SIGNS).get(n);
     if (sign) g.add(signPost(sign.text, sign.side * (COLS + 1.3), sign.color, sign.big));
     if (lane.special === 'fork' && lane.fork) {
-      g.add(signPost(lane.fork.left.tag, -(COLS + 0.9), '#4A9CD6', false));
-      g.add(signPost(lane.fork.right.tag, COLS + 0.9, '#C86D46', false));
+      g.add(signPost(`← ${lane.fork.left.name}`, -(COLS + 0.9), lane.fork.left.tint || '#4A9CD6', true));
+      g.add(signPost(`${lane.fork.right.name} →`, COLS + 0.9, lane.fork.right.tint || '#C86D46', true));
+    }
+    if (lane.special === 'fork_gate' && lane.fork && !lane.fork.chosen) {
+      g.add(signPost(lane.fork.left.tag, -(COLS + 0.9), lane.fork.left.tint || '#4A9CD6', false));
+      g.add(signPost(lane.fork.right.tag, COLS + 0.9, lane.fork.right.tint || '#C86D46', false));
     }
     if (lane.landmark === 'resting_climber' && world.mountain === 'everest') {
       g.add(signPost('Зелёные ботинки · 8 500 м', -(COLS + 1.3), '#5E6690', false));
@@ -2046,7 +2092,9 @@ export function createView(scene, world, sim, opts = {}) {
         shake(0.045);
       }
       if (e.type === 'fork_choice') {
-        burst(s.x, 0.8, -s.lane, e.side === 'left' ? '#6FB7E8' : '#E89B5F', 18, 2.2, 3.0, 0.75, 1.15);
+        burst(s.x, 0.8, -s.lane, e.branch?.tint || (e.side === 'left' ? '#6FB7E8' : '#E89B5F'), reduced ? 10 : 34, 2.6, 3.4, 0.9, 1.3);
+        spawnRing(s.x, 0.14, -s.lane, e.branch?.tint || '#F2C872', 3.2, 0.6);
+        shake(0.05);
         rebuildAbove(s.lane - 1);
       }
       if (e.type === 'crumble_drop') { burst(e.x, 0.0, -e.lane, '#B3DDF5', 10, 1.4, 1.2, 0.5, 1.1); }

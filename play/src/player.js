@@ -8,7 +8,7 @@ export const isHumanChar = (c) => c === 'arailym' || c === 'kasym' || c === 'she
 
 const SHERPA_DEFAULT = {
   outer: 'downsuit_red', pants: 'shell_black', shoes: 'boots_8000',
-  ears: 'none', head: 'beanie_pompom', neck: 'none', eyes: 'none',
+  ears: 'none', head: 'beanie_pompom', neck: 'none', eyes: 'glasses_glacier',
   hands: 'none', jewelry: 'none', hair: 'none', bag: 'ice_axe',
 };
 const ANIMAL_DEFAULT = {
@@ -39,7 +39,11 @@ export function sherpaBodyFor(wardrobe) {
     const up = String(v).toUpperCase();
     colors[k] = skinRe.get(up) || v;
   }
-  _sherpaBodyCache = { ...src, colors };
+  // his own face, not Kasym's: the fringe goes (bare sun-tanned forehead under the beanie), brows go lighter
+  const HAIR = new Set(['hair', 'hairHi', 'hairCurl', 'hairPart']);
+  const voxels = (src.voxels || []).map((v) => (HAIR.has(v[3]) && v[2] >= 9 && v[1] <= 41 ? [v[0], v[1], v[2], 'skin'] : v));
+  colors.brow = '#3A2A22'; colors.browSoft = '#6A5040';
+  _sherpaBodyCache = { ...src, colors, voxels };
   return _sherpaBodyCache;
 }
 

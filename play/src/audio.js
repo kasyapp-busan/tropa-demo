@@ -14,6 +14,11 @@ const MUSIC_TIERS = {
   mid:  ['heights.mp3', 'mid_beethoven5.mp3', 'mid_moonlight3.mp3'],
   high: ['high_summer.mp3', 'high_bald.mp3', 'high_mars.mp3'],
   summit: ['low_morning.mp3', 'menu.mp3', 'menu_chopin.mp3'], // Everest summit: Grieg's «Morning» at sunrise first
+  // K2 fork routes: each route gets its own mood for its 60 rows
+  route_cold:  ['menu_moonlight1.mp3', 'mid_moonlight3.mp3'], // blue ice: hushed, glassy
+  route_bold:  ['high_mars.mp3', 'mid_beethoven5.mp3'],       // dark rock & gusts: driving
+  route_warm:  ['low_spring.mp3', 'high_summer.mp3'],         // golden pass: bright
+  route_night: ['high_bald.mp3', 'mid_moonlight3.mp3'],       // night shelf: eerie
 };
 const TIER_ALIAS = { trail: 'low', heights: 'mid' };
 // Short names shown when the player skips to another piece (♪ button / M key)

@@ -488,16 +488,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
           else if (e.partner) nearPop(`🫂 За спиной ${e.partnerName ? '· ' + e.partnerName : ''}`);
         } else if (e.type === 'wind_shelter' && e.sail && !sailSeen) { sailSeen = true; toast('⛵ Парус ветра!', e.boosted ? 'порыв подтолкнул вверх по склону' : 'парка поймала ветер — ты на месте', 1500); }
         else if (e.type === 'wind_shelter' && !e.sail && !shelterSeen) { shelterSeen = true; toast(e.anchored ? 'Ледоруб удержал!' : 'Укрытие за скалой!', 'ветер прошёл мимо', 1600); }
-        if (e.type === 'fork_choice') {
-          const perkSub = {
-            tea: 'горячий чай и флажки ×2',
-            rope_flow: 'верёвка, Поток и тайник впереди',
-            axe_rope: 'верёвка, Поток и тайник впереди',
-            flow: e.branch.flagBonus > 1 ? 'Поток включён и флажки ×2' : 'Поток включён и тайник впереди',
-            o2: 'кислород 100% и тайник впереди',
-          }[e.branch.entryPerk] || (e.branch.flagBonus > 1 ? 'на этом участке флажки ×2' : 'впереди тайник со снаряжением');
-          toast(`Путь: ${e.branch.name}`, perkSub, 2200);
-        }
+        // fork_choice: the full-screen route card lives in main.js (forkTransition)
         if (e.type === 'slide' && !slidSeen) { slidSeen = true; toast('Гладкий лёд', isK2 ? 'зажми E / Shift, и ледоруб затормозит' : 'скользишь до упора · кошки держат', 2000); }
         if (e.type === 'avalanche_warn') toast('Лавина!', 'беги вверх и не останавливайся', 2000);
         if (e.type === 'avalanche_end') toast('Лавина позади!', `+${e.bonus} флажков`, 1800);

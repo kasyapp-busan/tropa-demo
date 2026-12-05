@@ -114,7 +114,26 @@ export function createSky() {
     if (mountain === 'k2' && k === 'sunrise') return SKY.k2_sunrise;
     return SKY[k] || SKY.day;
   }
+  // palette crossfade: biome and route changes glide over ~1.6 s instead of snapping
+  const FIELDS = ['top', 'mid', 'hor', 'snow', 'snowB', 'rock', 'shadow', 'far'];
+  let curPal = null, tweenId = 0;
+  const canAnimate = typeof requestAnimationFrame === 'function' && typeof performance !== 'undefined';
+  function blendTo(c, k, glow, dur = 1600) {
+    const from = curPal;
+    if (!from || !canAnimate || dur <= 0) { tweenId++; applyPalette(c, k, glow); return; }
+    const id = ++tweenId, t0 = performance.now();
+    const step = () => {
+      if (id !== tweenId) return;
+      const u = Math.min(1, (performance.now() - t0) / dur), e = u * u * (3 - 2 * u);
+      const mix = {};
+      for (const f of FIELDS) mix[f] = lerpHex(from[f], c[f], e);
+      applyPalette(u >= 1 ? c : mix, k, glow);
+      if (u < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
   function applyPalette(c, k, sunGlow = 0) {
+    curPal = c;
     const glow = sunGlow > 0.04
       ? `radial-gradient(ellipse 68% 28% at 50% 25%, rgba(255,214,148,${(0.46 * sunGlow).toFixed(3)}) 0%, rgba(255,182,130,${(0.18 * sunGlow).toFixed(3)}) 45%, rgba(255,182,130,0) 78%), `
       : '';
@@ -136,7 +155,7 @@ export function createSky() {
     const glow = (mountain === 'k2' && theme === 'alpine')
       ? (k2SunriseK >= 0 ? k2SunriseK : (k === 'sunrise' || k === 'k2_sunrise' ? 1 : 0))
       : 0;
-    applyPalette(c, k, glow);
+    if (force || k2SunriseK >= 0) { tweenId++; applyPalette(c, k, glow); } else blendTo(c, k, glow);
   }
   function setK2Sunrise(t) {
     if (mountain !== 'k2') return;
@@ -147,6 +166,7 @@ export function createSky() {
     const q = Math.round(Math.max(0, Math.min(1, t)) * 50) / 50;
     if (q === k2SunriseK) return;
     k2SunriseK = q;
+    tweenId++;
     const c = resolvePalette(key || 'k2_sunrise');
     applyPalette(c, key || 'k2_sunrise', theme === 'alpine' ? q : 0);
   }

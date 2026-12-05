@@ -501,6 +501,9 @@ function k2MoverSpecTransform(lane, type, spec) {
   return spec;
 }
 
+export const FORK_RUNUP = 4;      // calm rows before a K2 fork
+export const FORK_CORRIDOR = 2;   // split rows after the fork gate (lane+2, lane+3); branches start at lane+4
+
 export function alignToChunkBoundary(lane, chunkSize = K2_CHUNK_SIZE) {
   return Math.ceil(lane / chunkSize) * chunkSize;
 }
@@ -657,34 +660,37 @@ function buildK2Layout(baseSeed) {
   // 4 distinct tactical route forks (Ch 2, Ch 3, Ch 4, Ch 5) — both sides grant immediate entry perks + distinct terrain!
   const forks = [
     {
-      idx: 0, chapter: 2, lane: 248, branchFrom: 250, len: 60, chosen: null,
-      left:  { id: 'blue_glacier', name: 'Синий разлом', sky: 'glacier', ground: 'deepice', tag: '← Разлом · верёвка и Поток', flagBonus: 1, bonusGear: true, entryPerk: 'rope_flow' },
-      right: { id: 'karakoram_ridge', name: 'Скальный кулуар', sky: 'ridge', ground: 'obsidian', tag: 'Кулуар · чай и ×2 →', flagBonus: 2, entryPerk: 'tea' },
+      idx: 0, chapter: 2, lane: 248, branchFrom: 252, len: 60, chosen: null,
+      left:  { id: 'blue_glacier', name: 'Синий разлом', sky: 'glacier', ground: 'deepice', tag: 'верёвка и Поток', flagBonus: 1, bonusGear: true, entryPerk: 'rope_flow', music: 'cold', tint: '#5FB2EC' },
+      right: { id: 'karakoram_ridge', name: 'Скальный кулуар', sky: 'ridge', ground: 'obsidian', tag: 'чай и флажки ×2', flagBonus: 2, entryPerk: 'tea', music: 'bold', tint: '#D2774E' },
     },
     {
-      idx: 1, chapter: 3, lane: 448, branchFrom: 450, len: 60, chosen: null,
-      left:  { id: 'serac_field', name: 'Лабиринт сераков', sky: 'glacier', ground: 'ice', tag: '← Сераки · Поток и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'flow' },
-      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'Перевал · чай и ×2 →', flagBonus: 2, entryPerk: 'tea' },
+      idx: 1, chapter: 3, lane: 448, branchFrom: 452, len: 60, chosen: null,
+      left:  { id: 'serac_field', name: 'Лабиринт сераков', sky: 'glacier', ground: 'ice', tag: 'Поток и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'flow', music: 'cold', tint: '#5FB2EC' },
+      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'чай и флажки ×2', flagBonus: 2, entryPerk: 'tea', music: 'warm', tint: '#E9965A' },
     },
     {
-      idx: 2, chapter: 4, lane: 668, branchFrom: 670, len: 60, chosen: null,
-      left:  { id: 'blue_glacier', name: 'Ледяное зеркало', sky: 'glacier', ground: 'deepice', tag: '← Лёд · верёвка и Поток', flagBonus: 1, bonusGear: true, entryPerk: 'rope_flow' },
-      right: { id: 'karakoram_ridge', name: 'Шквальный гребень', sky: 'k2_dusk', ground: 'obsidian', tag: 'Гребень · Поток и ×2 →', flagBonus: 2, entryPerk: 'flow' },
+      idx: 2, chapter: 4, lane: 668, branchFrom: 672, len: 60, chosen: null,
+      left:  { id: 'blue_glacier', name: 'Ледяное зеркало', sky: 'glacier', ground: 'deepice', tag: 'верёвка и Поток', flagBonus: 1, bonusGear: true, entryPerk: 'rope_flow', music: 'cold', tint: '#5FB2EC' },
+      right: { id: 'karakoram_ridge', name: 'Шквальный гребень', sky: 'k2_dusk', ground: 'obsidian', tag: 'Поток и флажки ×2', flagBonus: 2, entryPerk: 'flow', music: 'bold', tint: '#C45A7C' },
     },
     {
-      idx: 3, chapter: 5, lane: 888, branchFrom: 890, len: 60, chosen: null,
-      left:  { id: 'serac_field', name: 'Кислородная полка', sky: 'night', ground: 'blueice', tag: '← Полка · полный O₂ и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'o2' },
-      right: { id: 'karakoram_ridge', name: 'Ночной штурм', sky: 'night', ground: 'obsidian', tag: 'Штурм · Поток и ×2 →', flagBonus: 2, entryPerk: 'flow' },
+      idx: 3, chapter: 5, lane: 888, branchFrom: 892, len: 60, chosen: null,
+      left:  { id: 'serac_field', name: 'Кислородная полка', sky: 'night', ground: 'blueice', tag: 'полный O₂ и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'o2', music: 'night', tint: '#6C8CE6' },
+      right: { id: 'karakoram_ridge', name: 'Ночной штурм', sky: 'night', ground: 'obsidian', tag: 'Поток и флажки ×2', flagBonus: 2, entryPerk: 'flow', music: 'bold', tint: '#D0587E' },
     },
   ];
   const forkByLane = new Map();
   const forkGateByLane = new Map();
   const forkReserved = new Set();
+  const forkRunupByLane = new Map();   // 4 calm rows before the fork: time to read the signs and pick a side
+  const forkCorridorByLane = new Map(); // 2 split rows after the gate: a rock spine keeps the two routes apart
   for (const fk of forks) {
     forkByLane.set(fk.lane, fk);
     forkGateByLane.set(fk.lane + 1, fk);
-    forkReserved.add(fk.lane);
-    forkReserved.add(fk.lane + 1);
+    for (let d = -FORK_RUNUP; d <= FORK_CORRIDOR + 1; d++) forkReserved.add(fk.lane + d);
+    for (let d = 1; d <= FORK_RUNUP; d++) forkRunupByLane.set(fk.lane - d, fk);
+    for (let d = 2; d <= FORK_CORRIDOR + 1; d++) forkCorridorByLane.set(fk.lane + d, fk);
   }
   const practiceSet = new Set([K2_PRACTICE_LANES.chasmLead, K2_PRACTICE_LANES.chasm, K2_PRACTICE_LANES.chasmExit]);
 
@@ -956,7 +962,7 @@ function buildK2Layout(baseSeed) {
     baseOverrides, forkOverrides, overrides,
     checkpointSpecs, cpForced, cpZone,
     avalancheLanes, storms, windZones, windZoneAtLane, cacheLanes, forkBonusLanes, recipes, speedMul,
-    forks, forkByLane, forkGateByLane, landmarks, chunkMap,
+    forks, forkByLane, forkGateByLane, forkRunupByLane, forkCorridorByLane, landmarks, chunkMap,
   };
 }
 
@@ -1002,6 +1008,10 @@ export function createK2Adapter(baseSeed, opts = {}) {
     if (fk) return { type: 'safe_rock', calm: true, refuge: true, special: 'fork', fork: fk };
     const fkGate = k2.forkGateByLane.get(n);
     if (fkGate) return { type: 'safe_rock', calm: true, special: 'fork_gate', fork: fkGate };
+    const fkRun = k2.forkRunupByLane.get(n);
+    if (fkRun) return { type: 'safe_rock', calm: true, special: 'fork_runup', fork: fkRun };
+    const fkCor = k2.forkCorridorByLane.get(n);
+    if (fkCor) return { type: 'safe_rock', calm: true, special: 'fork_corridor', fork: fkCor };
     if (n === K2_PRACTICE_LANES.chasmLead) return { type: 'safe', calm: true, practice: 'chasm_lead' };
     if (n === K2_PRACTICE_LANES.chasm) return { type: 'chasm', calm: false, practice: 'chasm' };
     if (n === K2_PRACTICE_LANES.chasmExit) return { type: 'safe', calm: true, practice: 'chasm_exit' };
@@ -1165,7 +1175,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
       chunkId = 'sunrise_finale'; chunkLaneIdx = n - K2_SUNRISE_FROM; silhouette = 'sunrise_crest';
     } else if (forced?.camp) {
       waveState = 'relax'; chunkId = `camp_${biome.band || 0}`; silhouette = 'camp_refuge';
-    } else if (forced?.special === 'fork' || forced?.special === 'fork_gate') {
+    } else if (String(forced?.special || '').startsWith('fork')) {
       waveState = 'relax'; chunkId = `fork_${forced.fork.idx}`; silhouette = 'route_fork';
     } else if (forced?.practice) {
       waveState = 'relax'; chunkId = `practice_${forced.practice}`; silhouette = 'onboarding_beat';
@@ -1560,12 +1570,21 @@ export function createK2Adapter(baseSeed, opts = {}) {
       lane.obstacles.clear();
       lane.fragile.clear();
       lane.holes.clear();
-    } else if (forced?.special === 'fork_gate') {
-      lane.special = 'fork_gate';
+    } else if (forced?.special === 'fork_gate' || forced?.special === 'fork_corridor') {
+      // the split: a rock spine on the centre column, so you step left or right — never straight up the middle
+      lane.special = forced.special;
       lane.fork = forced.fork;
       lane.obstacles.clear();
       lane.fragile.clear();
       lane.holes.clear();
+      lane.obstacles.set(0, 'slate_boulder');
+      lane.pickups?.delete?.(0);
+    } else if (forced?.special === 'fork_runup') {
+      lane.special = 'fork_runup';
+      lane.fork = forced.fork;
+      lane.fragile.clear();
+      lane.holes.clear();
+      for (const c of [...lane.obstacles.keys()]) if (Math.abs(c) <= 2) lane.obstacles.delete(c);
     }
 
     const hasCrossTraffic = (lane.movers && !lane.platform) || lane.type === 'serac' || lane.type === 'chasm';
@@ -1603,27 +1622,28 @@ export function createK2Adapter(baseSeed, opts = {}) {
 
   function onForkChoice(world, fork, branch, helpers) {
     if (!fork || !branch) return null;
-    const minBranchStart = Math.max(fork.branchFrom ?? 0, fork.lane + 2);
-    const invalidateFrom = alignToChunkBoundary(minBranchStart, K2_CHUNK_SIZE);
+    const invalidateFrom = Math.max(fork.branchFrom ?? 0, fork.lane + FORK_CORRIDOR + 2);
     const branchTo = invalidateFrom + fork.len - 1;
+    const lookFrom = fork.lane + 2; // the split corridor already wears the new route's ground and sky
 
     for (let i = k2.forkOverrides.length - 1; i >= 0; i--) {
       const o = k2.forkOverrides[i];
-      if (o.from <= branchTo && o.to >= invalidateFrom) k2.forkOverrides.splice(i, 1);
+      if (o.from <= branchTo && o.to >= lookFrom) k2.forkOverrides.splice(i, 1);
     }
     const entry = {
       id: branch.id,
       name: branch.name,
       sky: branch.sky,
       ground: branch.ground,
-      from: invalidateFrom,
+      from: lookFrom,
       to: branchTo,
       flagBonus: branch.flagBonus || 1,
+      fork: true, music: branch.music || null, tint: branch.tint || null,
     };
     k2.forkOverrides.unshift(entry);
     for (let i = k2.overrides.length - 1; i >= 0; i--) {
       const o = k2.overrides[i];
-      if (o.from >= invalidateFrom && o.to <= branchTo) k2.overrides.splice(i, 1);
+      if (o.from >= lookFrom && o.to <= branchTo) k2.overrides.splice(i, 1);
     }
     k2.overrides.unshift(entry);
 
@@ -1647,7 +1667,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
     const lanes = helpers?.lanes;
     if (lanes) {
       for (const ln of lanes.keys()) {
-        if (ln >= invalidateFrom) lanes.delete(ln);
+        if (ln >= lookFrom) lanes.delete(ln);
       }
     }
 
