@@ -606,21 +606,28 @@ async function boot() {
   function renderLobby({ online, pReady, synced, left }) {
     const me = save.profile(), them = save.rival();
     const color = { arailym: '#E87A9E', kasym: '#5B8FD0' };
-    const name = pName();
-    const row = (id, label, ok) => `<div class="tl-row${ok ? ' ok' : ''}"><i style="background:${color[id] || '#999'}"></i><b>${LIVE_NAMES[id] || id}</b><span>${label}</span></div>`;
-    const meLabel = (liveStatus === 'offline' || liveStatus === 'off') ? 'нет связи' : !synced ? 'синхронизация…' : 'готов к старту ✓';
-    const themLabel = !online ? 'не в сети' : pReady ? 'готов к старту ✓' : 'в сети · ждём «Старт»';
-    const big = left != null ? `<div class="tl-count">${left > 0 ? Math.ceil(left / 1000) : 'Вперёд!'}</div>` : '';
-    const hint = left != null ? 'Связка стартует на одном маршруте'
-      : !online ? `Одному не начать: пусть ${name} откроет K2 и включит «Вместе»`
-        : pReady ? 'Сверяем маршрут…' : `${name} в сети — ждём, когда ${partnerFem() ? 'она' : 'он'} нажмёт «Старт»`;
-    const html = `<div class="tl-card">
-      <div class="tl-kick">🪢 Вместе · K2</div>
-      ${big}
-      <div class="tl-rows">${row(me, meLabel, synced)}${row(them, themLabel, pReady)}</div>
-      <p class="tl-hint">${hint}</p>
-      <ul class="tl-rules"><li>Одна жизнь на двоих</li><li>Упрись (E) с наветренной стороны — прикроешь от шквала</li><li>Пауза одного — пауза для обоих</li></ul>
-      ${left == null ? '<button type="button" class="tl-cancel" data-a="tg-cancel">Отмена</button>' : ''}
+    const fem = (id) => id === 'arailym';
+    const meOff = liveStatus === 'offline' || liveStatus === 'off';
+    const who = (id, st, word) => `<div class="tl-who ${st}"><span class="tl-av" style="--c:${color[id] || '#999'}">${(LIVE_NAMES[id] || '?')[0]}<i aria-hidden="true">✓</i></span><b>${LIVE_NAMES[id] || id}</b><small>${word}</small></div>`;
+    const meSt = meOff ? 'off' : synced ? 'ok' : 'wait';
+    const themSt = !online ? 'off' : pReady ? 'ok' : 'wait';
+    const meWord = meOff ? 'нет связи' : synced ? (fem(me) ? 'готова' : 'готов') : 'связь…';
+    const themWord = !online ? 'не в сети' : pReady ? (fem(them) ? 'готова' : 'готов') : 'в сети';
+    const counting = left != null;
+    const taut = counting || (meSt === 'ok' && themSt === 'ok');
+    const line = counting ? 'Одна жизнь на двоих'
+      : meOff ? 'Нет связи с горой'
+        : !online ? `Ждём ${PARTNER_ACC[them] || 'напарника'} во «Вместе»`
+          : !pReady ? `Ждём, когда ${pName()} ${fem(them) ? 'нажмёт' : 'нажмёт'} «Старт»` : 'Связываемся…';
+    const num = counting ? `<span class="tl-num">${left > 0 ? Math.ceil(left / 1000) : '↑'}</span>` : '';
+    const html = `<div class="tl-card${taut ? ' taut' : ''}${counting ? ' counting' : ''}">
+      ${counting ? '' : '<button type="button" class="tl-x" data-a="tg-cancel" aria-label="Отмена" title="Отмена (Esc)">×</button>'}
+      <div class="tl-team">
+        ${who(me, meSt, meWord)}
+        <div class="tl-rope" aria-hidden="true"><svg viewBox="0 0 120 36" preserveAspectRatio="none"><path class="slack" d="M2 12 Q60 34 118 12"/><path class="tight" d="M2 12 L118 12"/></svg>${num}</div>
+        ${who(them, themSt, themWord)}
+      </div>
+      <p class="tl-line">${line}</p>
     </div>`;
     if (html !== lobbyHtml) { lobbyHtml = html; lobbyEl.innerHTML = html; }
   }
