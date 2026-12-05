@@ -423,7 +423,7 @@ const K2_EXTRA_POOLS = {
 
 const K2_PICKUPS = [
   ['token_flag', 0.034, 1],
-  ['tea_thermos', 0.0085, 1],
+  ['tea_thermos', 0.005, 1],
   ['litter', 0.018, 4],
   ['sherpa_rope', 0.0036, 16],
   ['crampons', 0.0042, 42],
@@ -1491,7 +1491,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
         const openLandingCols = free.filter((c) => !prevL.bridges?.has(c));
         if (openLandingCols.length) {
           const targetCol = openLandingCols.includes(path) ? path : pr.pick(openLandingCols);
-          lane.pickups.set(targetCol, pr.chance(0.24) ? 'tea_thermos' : 'token_flag');
+          lane.pickups.set(targetCol, pr.chance(0.15) ? 'tea_thermos' : 'token_flag');
         }
       }
       // Risky detour tea/flag placement (replaces boring crate walls with genuine risk/reward!)
@@ -1509,7 +1509,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
           spot = offLine.length ? pr.pick(offLine) : free[0];
         }
         if (spot != null) {
-          lane.pickups.set(spot, pr.chance(0.45) ? 'tea_thermos' : 'token_flag');
+          lane.pickups.set(spot, pr.chance(0.3) ? 'tea_thermos' : 'token_flag');
         }
       }
       // Supply caches & fork bonus-gear refuges (K2 uses sherpa_rope / crampons / tea_thermos — zero legacy ice_axe_pickup!)
