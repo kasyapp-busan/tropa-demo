@@ -1744,7 +1744,7 @@ export function createView(scene, world, sim, opts = {}) {
       label: null, labelName: '', fpMesh, prints: prints2, printHead: 0, printSide: 0, lastPrintSeq: -1, fpDirty: false,
       lantern, lanternBody, lanternCap, lanternGlowMat, lanternK: 0,
       orbLocal: makeOrb('#DFF8FF'), orbPartner: makeOrb('#FFD6E2'),
-      yaw: Math.PI, lastX: null, lastLane: null, fade: 0,
+      yaw: Math.PI, lastX: null, lastLane: null, fade: 0, rawX: null, rawZ: 0, offX: 0, offZ: 0,
     };
     return pfx;
   }
@@ -1757,7 +1757,7 @@ export function createView(scene, world, sim, opts = {}) {
     if (!pfx) return;
     pfx.grp.visible = false; pfx.lantern.visible = false; pfx.lanternK = 0; pfx.fade = 0;
     for (const o of [pfx.orbLocal, pfx.orbPartner]) { o.g.visible = false; o.tether.visible = false; o.k = 0; }
-    pfx.lastX = null; pfx.lastLane = null;
+    pfx.lastX = null; pfx.lastLane = null; pfx.rawX = null; pfx.offX = 0; pfx.offZ = 0;
     clearPartnerPrints();
   }
   function setPartner(partner) {
@@ -1834,7 +1834,14 @@ export function createView(scene, world, sim, opts = {}) {
       const targetFade = (p.stale ? 0.35 : 1) * (p.spirit ? 0.3 : 1);
       P.fade += (targetFade - P.fade) * Math.min(1, dt * 6);
       P.grp.visible = near && P.fade > 0.02;
-      P.grp.position.set(px, py, pz);
+      // network corrections (late packet, placement fix-up) glide instead of popping; real teleports (> 4 tiles) snap
+      if (P.rawX != null) {
+        const jx = px - P.rawX, jz = pz - P.rawZ, j = Math.hypot(jx, jz);
+        if (j > 4) { P.offX = 0; P.offZ = 0; } else if (j > Math.max(0.35, dt * 9)) { P.offX -= jx; P.offZ -= jz; }
+      }
+      P.rawX = px; P.rawZ = pz;
+      const ek = Math.exp(-dt * 9); P.offX *= ek; P.offZ *= ek;
+      P.grp.position.set(px + P.offX, py, pz + P.offZ);
       P.body.rotation.y = P.yaw;
       const sq = u > 0 && u < 1 ? 1 + Math.sin(u * Math.PI) * 0.14 : 1 + Math.sin(t * 2.4) * 0.012;
       P.body.scale.set(1, sq, 1);
@@ -1852,7 +1859,7 @@ export function createView(scene, world, sim, opts = {}) {
       // resting lantern
       P.lanternK += ((p.resting && !p.spirit ? 1 : 0) - P.lanternK) * Math.min(1, dt * 4);
     } else {
-      P.grp.visible = false; P.fade = 0; P.lastX = null;
+      P.grp.visible = false; P.fade = 0; P.lastX = null; P.rawX = null; P.offX = 0; P.offZ = 0;
       P.lanternK += (0 - P.lanternK) * Math.min(1, dt * 6);
     }
     P.lantern.visible = P.lanternK > 0.02;

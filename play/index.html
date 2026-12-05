@@ -1005,6 +1005,33 @@
     .tg-chip { font: 700 12.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ui-sub); white-space: nowrap; padding-right: 6px; }
     .tg-chip.live { color: #C8375E; } .tg-chip.wait::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #E9A63B; animation: tgBlink 1.2s ease-in-out infinite; vertical-align: 1px; }
     .tg-chip.off { color: color-mix(in srgb, var(--ui-sub) 80%, transparent); }
+    /* «Вместе» lobby: both climbers press Start, then a shared 3-2-1 */
+    .tg-lobby { position: fixed; inset: 0; z-index: 7; display: none; place-items: center; padding: 16px; background: rgba(16,26,48,.28); }
+    .tg-lobby.on { display: grid; }
+    .tl-card { width: min(380px, 100%); padding: 20px 20px 16px; border-radius: 22px; background: #FFFBF5; color: #182744; box-shadow: 0 6px 0 #E3D3BE, 0 24px 48px rgba(16,26,48,.28); font: 600 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-align: center; }
+    .tl-kick { font-weight: 800; font-size: 13px; letter-spacing: .04em; color: #C8375E; }
+    .tl-count { font: 900 64px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 10px 0 4px; color: #182744; animation: tlBeat 1s ease-out infinite; }
+    @keyframes tlBeat { 0% { transform: scale(1.18); opacity: .6; } 30% { transform: scale(1); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+    .tl-rows { display: grid; gap: 8px; margin: 14px 0 10px; text-align: left; }
+    .tl-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: rgba(24,39,68,.06); }
+    .tl-row i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+    .tl-row b { font-weight: 800; }
+    .tl-row span { margin-left: auto; color: rgba(24,39,68,.6); font-size: 13px; }
+    .tl-row.ok span { color: #2E8B57; font-weight: 800; }
+    .tl-hint { margin: 0 0 10px; color: rgba(24,39,68,.72); }
+    .tl-rules { list-style: none; margin: 0 0 14px; padding: 10px 12px; border-radius: 14px; background: rgba(224,87,122,.08); text-align: left; font-size: 12.5px; color: #7A2A3E; display: grid; gap: 4px; }
+    .tl-rules li::before { content: '♥ '; color: #E0577A; }
+    .tl-cancel { border: 0; border-radius: 12px; padding: 10px 22px; background: rgba(24,39,68,.08); color: #182744; font: 800 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; }
+    .tl-cancel:hover { background: rgba(24,39,68,.14); }
+    body[data-theme="after_dark"] .tl-card, body[data-theme="aurora"] .tl-card { background: #15213F; color: #EFF4FC; box-shadow: 0 6px 0 #0A1226, 0 24px 48px rgba(0,0,0,.4); }
+    body[data-theme="after_dark"] .tl-count, body[data-theme="aurora"] .tl-count { color: #EFF4FC; }
+    body[data-theme="after_dark"] .tl-row, body[data-theme="aurora"] .tl-row, body[data-theme="after_dark"] .tl-cancel, body[data-theme="aurora"] .tl-cancel { background: rgba(239,244,252,.08); color: #EFF4FC; }
+    body[data-theme="after_dark"] .tl-row span, body[data-theme="aurora"] .tl-row span, body[data-theme="after_dark"] .tl-hint, body[data-theme="aurora"] .tl-hint { color: rgba(239,244,252,.7); }
+    body[data-theme="after_dark"] .tl-rules, body[data-theme="aurora"] .tl-rules { color: #F8B9C9; background: rgba(224,87,122,.14); }
+    /* partner paused → shared pause banner */
+    .tg-hold { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); z-index: 5; display: none; max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 14px; background: rgba(255,251,245,.96); color: #7A2A3E; box-shadow: 0 4px 0 #E3D3BE; font: 800 14px/1.25 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-align: center; pointer-events: none; }
+    .tg-hold.on { display: block; }
+    .kj-tg { margin-top: 10px; padding: 9px 12px; border-radius: 12px; background: rgba(224,87,122,.1); color: #9A2F4C; font: 700 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     body[data-theme="after_dark"] .tg-chip.live, body[data-theme="aurora"] .tg-chip.live { color: #F48AA4; }
     @keyframes tgBlink { 50% { opacity: .3; } }
 

@@ -12,8 +12,10 @@
 //   pump?(nowMs) (mock only: deliver due messages).
 //
 // Node written by each climber at /tropa/live/<me> (merged with update(), never set()):
-//   { id, mode, outfit, spirit, chirpSeq, chirp:{ s, lane, x }, hop:{ packet }, hb, ping:{ s, t0 }, pong:{ s, t0, th } }
-// Room at /tropa/room: { host, mountain, seed, updatedAt }.
+//   { id, mode, outfit, spirit, chirpSeq, chirp:{ s, lane, x }, hop:{ packet }, hb, ping:{ s, t0 }, pong:{ s, t0, th },
+//     ready:{ band, at } (lobby: pressed Start), run (shared run id I am climbing), end:{ run, cause, maxLane } }
+// Room at /tropa/room: { host, mountain, seed, updatedAt, runId, band, startAt } — the host proposes each shared run
+// (fresh seed + a start moment on the host clock) once both climbers are ready; neither can start alone.
 import { WRAP, moverX, isPlatformLane } from './world.js';
 import { gustDriftOffset } from './k2actions.js';
 
@@ -21,7 +23,10 @@ export const LIVE_PLAYERS = Object.freeze(['arailym', 'kasym']);
 export const LIVE_NAMES = Object.freeze({ arailym: 'Арайлым', kasym: 'Касым' });
 export const LIVE_DB_URL = 'https://tropa-climb-2026-default-rtdb.firebaseio.com'; // same as sync.js SYNC_DB_URL
 export const FIREBASE_SDK_VERSION = '10.14.1';
-export const D_INTERP_MS = 140;          // Gambetta interpolation buffer
+export const D_INTERP_MS = 140;          // Gambetta interpolation buffer (starting value)
+export const D_INTERP_MIN_MS = 110;      // adaptive buffer floor
+export const D_INTERP_MAX_MS = 420;      // adaptive buffer ceiling (RTDB jitter spikes on phones)
+const LATE_SAMPLES = 16;                 // recent hop arrival lateness samples used to size the buffer
 export const STALE_TTL_MS = 12000;       // no packet/heartbeat for this long → stale
 export const HEARTBEAT_MS = 5000;        // slow presence heartbeat, only while actively playing
 export const CLOCK_PINGS = 7;            // Cristian's algorithm samples
@@ -351,7 +356,7 @@ export class FirebaseLiveTransport {
 // ---------- live session ----------
 const SNAPSHOT_OFF = Object.freeze({
   connected: false, stale: false, id: null, name: null, lane: 0, laneInt: 0, x: 0, hopU: 1,
-  mode: 'title', axe: null, spirit: false, chirpSeq: 0, outfit: null, resting: true, hopSeq: 0, placed: false,
+  mode: 'title', axe: null, spirit: false, chirpSeq: 0, outfit: null, resting: true, hopSeq: 0, placed: false, brace: false,
 });
 const HOP_BUFFER = 8;
 
@@ -369,7 +374,9 @@ export function createLiveSession({
 
   let status = 'off', connected = false, room = null, isHost = false, wantRoom = null;
   let writes = 0, mySeq = 0, myChirp = 0, lastWriteAt = -Infinity, lastSyncAt = -Infinity;
-  const mine = { mode: null, outfit: null, spirit: false, axe: null };
+  const mine = { mode: null, outfit: null, spirit: false, axe: null, ready: null, run: null, end: null, brace: null, clk: null };
+  // adaptive interpolation delay: sized from how late recent hop packets arrived (in the synced timeline)
+  let late = [], delayTarget = D_INTERP_MS, delayCur = D_INTERP_MS, lastDelayAt = null;
   // partner
   let pNode = null, lastRecvAt = -Infinity, hops = [], lastHopSeq = 0, lastChirpSeen = null, lastPongSeen = 0, lastPingServed = 0;
   // ping burst (non-host)
@@ -402,6 +409,7 @@ export function createLiveSession({
   // partner (re)joins from scratch: forget their hop sequence and our clock-sync handshake state
   function resetPartnerSession() {
     pNode = null; hops = []; lastHopSeq = 0; lastChirpSeen = null;
+    late = []; delayTarget = D_INTERP_MS; delayCur = D_INTERP_MS; lastDelayAt = null;
     lastPingServed = 0; lastPongSeen = 0; ping = null;
     if (!isHost) clock.reset();
   }
@@ -435,6 +443,15 @@ export function createLiveSession({
     }
     if (h && isNum(h.seq) && h.seq > lastHopSeq && isNum(h.startT)) {
       lastHopSeq = h.seq;
+      if (isHost || clock.locked) {
+        const l = clock.now(t3) - h.startT;
+        if (isNum(l) && l > -500 && l < 5000) {
+          late.push(Math.max(0, l));
+          if (late.length > LATE_SAMPLES) late.shift();
+          const peak = late.reduce((a, b) => (b > a ? b : a), 0);
+          delayTarget = Math.min(D_INTERP_MAX_MS, Math.max(D_INTERP_MIN_MS, peak + 35));
+        }
+      }
       hops.push(h);
       hops.sort((a, b) => a.startT - b.startT);
       if (hops.length > HOP_BUFFER) hops.splice(0, hops.length - HOP_BUFFER);
@@ -492,7 +509,8 @@ export function createLiveSession({
     setStatus(pNode ? 'syncing' : 'waiting');
     if (isHost && tp.setRoom(wantRoom)) writes++;
     mine.mode = mine.mode || 'title';
-    write({ id: me, mode: mine.mode, chirpSeq: myChirp, ...(mine.outfit ? { outfit: mine.outfit } : {}) });
+    write({ id: me, mode: mine.mode, chirpSeq: myChirp, ...(mine.outfit ? { outfit: mine.outfit } : {}),
+      ...(mine.ready ? { ready: mine.ready } : {}), ...(mine.run != null ? { run: mine.run } : {}), ...(mine.end ? { end: mine.end } : {}) });
     if (pNode && !isHost) startPingBurst();
     if (pNode && (isHost || clock.locked)) setStatus('live');
     return true;
@@ -547,6 +565,13 @@ export function createLiveSession({
     if (patch.spirit != null && !!patch.spirit !== mine.spirit) { mine.spirit = !!patch.spirit; out.spirit = mine.spirit; }
     if (patch.axe !== undefined && patch.axe !== mine.axe) { mine.axe = patch.axe; out.axe = patch.axe; }
     if (patch.outfit && JSON.stringify(patch.outfit) !== JSON.stringify(mine.outfit)) { mine.outfit = clone(patch.outfit); out.outfit = mine.outfit; }
+    // lobby + shared-run fields: null clears them on the server
+    for (const k of ['ready', 'run', 'end', 'brace', 'clk']) {
+      if (!(k in patch)) continue;
+      const v = patch[k] ?? null;
+      if (JSON.stringify(v) === JSON.stringify(mine[k] ?? null)) continue;
+      mine[k] = clone(v); out[k] = v;
+    }
     if (!Object.keys(out).length || !connected) return false;
     return write(out);
   }
@@ -571,7 +596,13 @@ export function createLiveSession({
     const stale = partnerActive() && nowMs - lastRecvAt > STALE_TTL_MS;
     const mode = MODES.has(pNode.mode) ? pNode.mode : 'climbing';
     const lt = (n) => (typeof simT === 'function' ? simT(n) : simT);
-    const tR = clock.now(nowMs) - D_INTERP_MS; // render time in the partner's (synced) timeline
+    // slew the adaptive delay: grow at ≤ 0.25 ms/ms (brief slow-mo), shrink at ≤ 0.03 ms/ms (imperceptible)
+    if (lastDelayAt != null) {
+      const dt = Math.max(0, Math.min(100, nowMs - lastDelayAt)), d = delayTarget - delayCur;
+      delayCur += d > 0 ? Math.min(d, dt * 0.25) : Math.max(d, -dt * 0.03);
+    }
+    lastDelayAt = nowMs;
+    const tR = clock.now(nowMs) - delayCur; // render time in the partner's (synced) timeline
     let h = null;
     for (let i = hops.length - 1; i >= 0; i--) if (hops[i].startT <= tR) { h = hops[i]; break; }
     let u = 1;
@@ -599,6 +630,7 @@ export function createLiveSession({
       lane, laneInt, x, hopU: u, mode,
       axe: pNode.axe ?? h?.axe ?? null,
       spirit: !!(pNode.spirit ?? h?.spirit),
+      brace: !!pNode.brace,
       chirpSeq: isNum(pNode.chirpSeq) ? pNode.chirpSeq : 0,
       outfit: pNode.outfit || null,
       resting: mode === 'paused' || mode === 'camp' || mode === 'title',
@@ -607,8 +639,20 @@ export function createLiveSession({
     };
   }
 
+  // host only: propose the next shared run (both climbers start it at startAt on the host clock)
+  function proposeRun({ runId, seed, band = 0, startAt } = {}) {
+    if (!connected || !isHost || !isNum(runId) || seed == null || !isNum(startAt)) return false;
+    const r = { ...(room || {}), host: me, mountain: 'k2', seed: String(seed), band: Number(band) || 0, startAt, runId, updatedAt: Date.now() };
+    const ok = tp.setRoom(r);
+    if (ok) writes++;
+    return ok;
+  }
+
   return {
-    connect, disconnect, sendHop, sendChirp, sendState, tick, samplePartner,
+    connect, disconnect, sendHop, sendChirp, sendState, tick, samplePartner, proposeRun,
+    getPartnerNode: () => pNode,
+    partnerStale: (nowMs = now()) => !!pNode && partnerActive() && nowMs - lastRecvAt > STALE_TTL_MS,
+    getInterpDelay: () => delayCur,
     getStatus: () => status,
     getRoomSeed: () => (room?.seed ?? null),
     getRoom: () => room,

@@ -151,6 +151,16 @@ export function createWorld(seed, opts = {}) {
     ? createK2Adapter(baseSeed, opts)
     : createEverestAdapter(baseSeed, opts);
 
+  // «Вместе» only: the inner K2 wind bands become «Гребни связки» — gusts come faster and last longer,
+  // and a braced partner shelters you from further away. Same seed → same ridges for both climbers.
+  if (opts.coop && opts.mountain === 'k2' && adapter.windZones?.length > 2) {
+    adapter.windZones.forEach((z, i) => {
+      if (i === 0 || i >= adapter.windZones.length - 1 || i % 2 === 0) return;
+      z.coop = true;
+      z.period = Math.max(z.warn + z.gust + 1.4, z.period - 0.5);
+      z.gust += 0.3;
+    });
+  }
   const campByLane = new Map(adapter.camps.map((c) => [c.lane, c]));
   let partnerGifts = { ...(opts.partnerGifts || {}) };
 
@@ -484,13 +494,13 @@ export function zoneWindAt(world, lane, t) {
     const gustId = cycleIdx * 1000 + zi;
     const strength = z.strength || 2;
     if (cyc < calmDur) {
-      return { phase: 'calm', dir: z.dir, k: 0, warnFrac: 0, left: calmDur - cyc, dur: calmDur, gustId, strength, zoneFrom: z.from, zoneTo: z.to };
+      return { phase: 'calm', dir: z.dir, k: 0, warnFrac: 0, left: calmDur - cyc, dur: calmDur, gustId, strength, zoneFrom: z.from, zoneTo: z.to, coop: !!z.coop };
     }
     if (cyc < calmDur + z.warn) {
       const warnFrac = Math.max(0, Math.min(1, (cyc - calmDur) / z.warn));
-      return { phase: 'warn', dir: z.dir, k: 0.25 + 0.45 * warnFrac, warnFrac, left: calmDur + z.warn - cyc, dur: z.warn, gustId, strength, zoneFrom: z.from, zoneTo: z.to };
+      return { phase: 'warn', dir: z.dir, k: 0.25 + 0.45 * warnFrac, warnFrac, left: calmDur + z.warn - cyc, dur: z.warn, gustId, strength, zoneFrom: z.from, zoneTo: z.to, coop: !!z.coop };
     }
-    return { phase: 'gust', dir: z.dir, k: 1, warnFrac: 1, left: z.period - cyc, dur: z.gust, gustId, strength, zoneFrom: z.from, zoneTo: z.to };
+    return { phase: 'gust', dir: z.dir, k: 1, warnFrac: 1, left: z.period - cyc, dur: z.gust, gustId, strength, zoneFrom: z.from, zoneTo: z.to, coop: !!z.coop };
   }
   return null;
 }

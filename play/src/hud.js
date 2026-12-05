@@ -449,6 +449,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'clean_leap' && (e.progressed || e.bonus > 0 || hasO2Breath)) nearPop('⛏ Чисто!' + (e.bonus ? ' +' + e.bonus : '') + (hasO2Breath ? ' · O₂+' : ''));
         if (e.type === 'ice_brake') nearPop(e.clutch ? '❄ Тормоз у края!' : '❄ Тормоз!');
         if (e.type === 'shove_arrest') nearPop('⛏ Упор на ветру!');
+        if (e.type === 'windbreak_give') { nearPop('🫂 Заслон! +1'); popTokens(state); }
         if (e.type === 'serac_brace') nearPop('⛏ Отбил серак!' + (hasO2Breath ? ' · O₂+' : ''));
         if (e.type === 'o2_breath') {
           const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp');
@@ -484,6 +485,7 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'wind_shelter' && isK2) {
           if (e.sail) nearPop(e.boosted ? '🪁 Попутный шаг!' : '🪁 Парус удержал');
           else if (e.rock) nearPop('🪨 Укрытие');
+          else if (e.partner) nearPop(`🫂 За спиной ${e.partnerName ? '· ' + e.partnerName : ''}`);
         } else if (e.type === 'wind_shelter' && e.sail && !sailSeen) { sailSeen = true; toast('⛵ Парус ветра!', e.boosted ? 'порыв подтолкнул вверх по склону' : 'парка поймала ветер — ты на месте', 1500); }
         else if (e.type === 'wind_shelter' && !e.sail && !shelterSeen) { shelterSeen = true; toast(e.anchored ? 'Ледоруб удержал!' : 'Укрытие за скалой!', 'ветер прошёл мимо', 1600); }
         if (e.type === 'fork_choice') {

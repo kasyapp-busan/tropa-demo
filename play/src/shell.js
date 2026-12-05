@@ -171,10 +171,9 @@ export const K2_CAUSE_COPY = {
   hole: 'Под ногами открылся провал во льду. Видишь тёмный просвет? Перепрыгни его кнопкой E / Shift.',
   chasm_shard: 'Льдина задела прямо в прыжке. Пропусти её и прыгай следом, в чистый просвет.',
   wind_hole: 'Шквал снёс к провалу. Когда ветер начинает выть, зажми E / Shift или встань за скалу.',
+  partner: 'Связка: одна жизнь на двоих. Держитесь ближе — касание вытащит из срыва, а упор рядом прикроет от шквала.',
+  partner_lost: 'Связь с напарником оборвалась. В связке идут только вдвоём.',
 };
-const causeRadio = (cause) => (K2_CAUSE_COPY[cause]
-  ? { freq: 'FM 146.5', where: 'БАЗОВЫЙ ЛАГЕРЬ K2', lines: [K2_CAUSE_COPY[cause]] }
-  : null);
 const KIT_CHECK = '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const KIT_PACK = '<svg class="kk-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.2V3a2.5 2.5 0 0 1 5 0v1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="2.8" y="4.2" width="10.4" height="10.3" rx="3" fill="currentColor"/><rect x="5.2" y="8.6" width="5.6" height="3.4" rx="1" fill="none" stroke="var(--card-bg)" stroke-width="1.2"/></svg>';
 const BARS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="8.5" width="3.2" height="6" rx="1" fill="currentColor"/><rect x="6.4" y="5" width="3.2" height="9.5" rx="1" fill="currentColor"/><rect x="11.3" y="1.5" width="3.2" height="13" rx="1" fill="currentColor"/></svg>';
@@ -612,7 +611,7 @@ export function createShell({
               <div class="kj-head"><span class="kj-ch">Глава ${k2.chapter?.n || 1} из 6</span><b>${esc(k2.chapter?.name || '')}</b><span class="kj-of">${fmt(alt)} из 8 611 м</span></div>
               ${k2Track(k2)}
               ${k2Story}
-              ${radioStrip(k2.radio || causeRadio(run.cause))}
+              ${run.together?.line ? `<div class="kj-tg">${esc(run.together.line)}</div>` : ''}
             </div>`);
     const curKitObj = isK2 ? STARTER_KIT_BY_ID.get(d.lastK2Kit) : null;
     root.innerHTML = `

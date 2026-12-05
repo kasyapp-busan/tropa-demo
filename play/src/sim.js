@@ -44,6 +44,8 @@ export const TOUCH_REVIVE_WINDOW = 5.0;  // seconds a fallen K2 climber floats a
 export const TOUCH_REVIVE_RANGE = 5;     // max lane gap for nearby 5 s touch-revive on K2
 const PARTNER_NEAR_RANGE = 4;
 const PARTNER_RECHARGE_MULT = 1.4;
+// «Живой заслон»: a braced partner standing upwind on your row (0–2 tiles) breaks a gust like a rock does
+export const WINDBREAK_REACH = 2.4;
 const SPIRIT_DRIFT_SPEED = 2.2;
 const TOUCH_REVIVE_DIST = 1.25;
 const SHARED_CAMP_RANGE = 3;
@@ -97,6 +99,9 @@ export function createSim(world, opts = {}) {
     giftsClaimed: new Set(),
     partner: null,        // live co-op partner snapshot from live.js (null in solo/offline)
     partnerNear: false,   // true when connected, non-stale partner is within 4 lanes
+    windByPartner: false, // gust cover comes from a braced partner («Живой заслон»), not a rock
+    windbreakGivenId: -1, windbreaks: 0, // gusts I broke for my partner this run
+    ridgesSeen: new Set(), ridgeZone: null, // «Гребни связки» (co-op only wind ridges)
     reviveSpirit: null,   // { active, remaining, cause, startLane, startX, lane, x, targetLane, targetX }
     reviveCd: 0,          // short anti-loop cooldown after a touch-revive
     sharedCamps: new Set(), // camp keys where shared campfire tea bonus already fired this run
@@ -218,6 +223,47 @@ export function createSim(world, opts = {}) {
     s.sharedCamps.add(campKey);
     addTea();
     emit('shared_campfire', { lane: ln, campKey, partnerName: p.name || '' });
+    return true;
+  }
+  // partner (live snapshot) braced on my row, upwind of me by 0..WINDBREAK_REACH tiles
+  function partnerWindbreak(zw) {
+    const p = s.partner;
+    if (!zw || zw.phase !== 'gust' || !p?.connected || p.stale || p.spirit || !p.brace || p.resting) return false;
+    if ((p.laneInt ?? Math.round(p.lane ?? 0)) !== Math.round(s.lane) || (p.hopU ?? 1) < 1) return false;
+    const k = (s.x - (p.x ?? 0)) * zw.dir; // > 0 when the partner stands on the side the wind comes from
+    return k >= -0.3 && k <= WINDBREAK_REACH + (zw.coop ? 1 : 0);
+  }
+  // I am braced and the (unbraced) partner stands in my lee on the same row
+  function partnerInMyLee(zw) {
+    const p = s.partner;
+    if (!zw || !p?.connected || p.stale || p.spirit || p.brace || p.resting) return false;
+    if ((p.laneInt ?? Math.round(p.lane ?? 0)) !== Math.round(s.lane)) return false;
+    const k = ((p.x ?? 0) - s.x) * zw.dir;
+    return k >= -0.3 && k <= WINDBREAK_REACH + (zw.coop ? 1 : 0);
+  }
+  // «Гребень связки» (co-op only): announce on entry; a cache opens once both climbers are past the ridge
+  function stepCoopRidge(zw) {
+    if (zw?.coop && !s.ridgesSeen.has(zw.zoneFrom)) {
+      s.ridgesSeen.add(zw.zoneFrom);
+      s.ridgeZone = { from: zw.zoneFrom, to: zw.zoneTo };
+      emit('ridge_enter', { from: zw.zoneFrom, to: zw.zoneTo });
+    }
+    const rz = s.ridgeZone;
+    if (!rz || Math.round(s.lane) <= rz.to) return;
+    if (Math.round(s.lane) > rz.to + 30) { s.ridgeZone = null; return; } // partner never made it across
+    const p = s.partner;
+    if (!p?.connected || p.stale || p.spirit) return;
+    if ((p.laneInt ?? Math.round(p.lane ?? 0)) <= rz.to) return; // wait for the partner to cross too
+    s.ridgeZone = null;
+    addTea();
+    s.tokens += 3;
+    emit('ridge_cache', { from: rz.from, lane: s.lane, x: s.x, partnerName: p.name || '' });
+  }
+  // «Вместе» shared life: the partner fell or dropped out, so this climber goes down too (no saves, no spirit)
+  function forceDie(cause) {
+    if (!s.alive) return false;
+    s.reviveSpirit = null; s.windShove = null; s.pendingCamp = null;
+    die(cause, { skipSpirit: true });
     return true;
   }
   function setPartner(partner) {
@@ -1293,7 +1339,11 @@ export function createSim(world, opts = {}) {
       const zw = zoneWindAt(world, s.lane, s.t);
       s.zoneWind = zw;
       const windLaneObj = laneObj(s.lane);
-      s.windSheltered = !!(zw && isObstacleBlocking(windLaneObj, s.lane, Math.round(s.x) - zw.dir, s));
+      const rockCover = !!(zw && isObstacleBlocking(windLaneObj, s.lane, Math.round(s.x) - zw.dir, s));
+      const partnerCover = !rockCover && partnerWindbreak(zw);
+      s.windSheltered = rockCover || partnerCover;
+      s.windByPartner = partnerCover;
+      stepCoopRidge(zw);
 
       if (zw?.phase === 'warn' && zw.gustId !== s.windWarnId) {
         s.windWarnId = zw.gustId;
@@ -1312,6 +1362,12 @@ export function createSim(world, opts = {}) {
           if (s.anchor > 0) {
             s.anchorUsed = true;
             s.idle = 0;
+            if (zw.gustId !== s.windbreakGivenId && partnerInMyLee(zw)) {
+              s.windbreakGivenId = zw.gustId;
+              s.windbreaks++;
+              s.tokens += 1;
+              emit('windbreak_give', { lane: s.lane, x: curX, partnerName: s.partner?.name || '', count: s.windbreaks });
+            }
             if (zw.gustId !== s.gustRewardedId) {
               s.gustRewardedId = zw.gustId;
               const braceAge = s.t - s.braceStartedAt;
@@ -1361,7 +1417,9 @@ export function createSim(world, opts = {}) {
           } else if (s.windSheltered) {
             if (zw.gustId !== s.gustRewardedId) {
               s.gustRewardedId = zw.gustId;
-              emit('wind_shelter', { lane: s.lane, x: curX, rock: true });
+              emit('wind_shelter', s.windByPartner
+                ? { lane: s.lane, x: curX, partner: true, partnerName: s.partner?.name || '' }
+                : { lane: s.lane, x: curX, rock: true });
             }
           } else if (zw.gustId !== s.gustShovedId && !s.windShove && !s.leaping && s.leapPoise <= 0) {
             // Releasing Brace early OR stepping out of rock cover mid-gust catches you immediately!
@@ -1573,7 +1631,7 @@ export function createSim(world, opts = {}) {
   function drain() { const e = s.events; s.events = []; return e; }
   return {
     state: s, laneT, input, setAnchor, triggerAction: setAnchor,
-    setPartner, setStarterKit, getModifiers, getActionPrompt,
+    setPartner, setStarterKit, getModifiers, getActionPrompt, forceDie,
     plantSummitFlag, startOnSummit, finishSummit, chooseCampCard, step, drain,
   };
 }
