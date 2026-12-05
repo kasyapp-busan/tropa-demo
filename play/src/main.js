@@ -5,7 +5,7 @@ import { dailySeed } from './rng.js';
 import { createWorld, altitudeAt, checkpointLanes, weatherAt, GATE_LANE, SOUTH_COL_LANE, SUMMIT_LANE, K2_SUNRISE_FROM, COLS, K2_CHAPTERS, isPlatformLane } from './world.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { createSim, ANCHOR_CD, LEAP_CD, BRACE_CD, HOP_TIME, VAULT_TIME, SLIDE_TIME } from './sim.js';
-import { createLiveSession, makeHopPacket, LIVE_NAMES } from './live.js';
+import { createLiveSession, makeHopPacket, LIVE_NAMES, LocalLiveTransport } from './live.js';
 import { createView, SIGNS } from './view.js';
 import { createInput } from './input.js';
 import { createBot } from './bot.js';
@@ -347,7 +347,12 @@ async function boot() {
   // Never connects on boot: the session is created and connected only when «Вместе» is switched on.
   // ?qa=1 always binds NullLiveTransport (zero network, no Firebase SDK); QA injects a synthetic partner instead.
   let live = null, togetherOn = false, liveStatus = 'off', qaPartner = null, partnerNow = null;
-  window.__tropaBusy = () => mode === 'play' || togetherOn; // index.html waits with an update reload while this is true
+  window.__tropaBusy = () => mode === 'play' || togetherOn || vsOn; // index.html waits with an update reload while this is true
+  // «Токсичные отношения»: online race on Everest's 7–8 km sprint (Camp III → South Col). Same core, no saving each
+  // other: the first to fall gives the rival a point, reaching the South Col wins the match outright, first to 5 wins.
+  let vsOn = false, vsRound = null, vsMatch = { me: 0, them: 0, round: 0 }, vsSeedNow = null, vsEl = null, vsPillEl = null, vsTimer = 0;
+  const VS_FROM = 313, VS_FINISH = SOUTH_COL_LANE, VS_TARGET = 5;
+  const liveOn = () => (togetherOn && world?.mountain === 'k2') || (vsOn && world?.mountain === 'everest');
   let lastHopSig = '', lastPlaced = null, lastSpiritSend = 0, lastSpiritPos = null, outfitDirty = true;
   // shared runs: lobby (both press Start) → host proposes seed + start moment → countdown → tgRun (one life on two)
   let tgSeed = null, lobby = null, tgRun = null, lastRoomKey = '', lastResRun = null, partnerHold = false, tgRate = 1, lastClkAt = 0;
@@ -355,15 +360,17 @@ async function boot() {
   const tgOnce = new Set();
   const PARTNER_ACC = { kasym: 'Касыма', arailym: 'Арайлым' };   // коснись / подхвати кого
   const PARTNER_INS = { kasym: 'Касымом', arailym: 'Арайлым' };  // с кем
+  const PARTNER_DAT = { kasym: 'Касыму', arailym: 'Арайлым' };    // кому
   const partnerFem = () => save.rival() !== 'kasym';
   const togetherSeed = () => tgSeed || live?.getRoomSeed?.() || `k2-together-${new Date().toISOString().slice(0, 10)}`;
   const togetherActive = () => togetherOn && world?.mountain === 'k2';
-  const liveUp = () => togetherActive() && !!live?.isConnected?.();
+  const liveUp = () => liveOn() && !!live?.isConnected?.();
   function ensureLive() {
     if (live && live.playerId === save.profile()) return live;
     if (live) { try { live.disconnect(); } catch { /* ignore */ } }
     live = createLiveSession({
       playerId: save.profile(), qaMode: QA_MODE,
+      transport: params.get('live') === 'local' ? new LocalLiveTransport() : null, // dev: two tabs, no database
       onPartnerChirp: onPartnerChirp,
       onRoomChange: (r) => onTogetherRoom(r),
       onStatusChange: (st) => {
@@ -375,7 +382,15 @@ async function boot() {
     liveStatus = live.getStatus();
     return live;
   }
+  function vsInfo() {
+    const name = LIVE_NAMES[save.rival()] || 'соперник';
+    if (!vsOn) return { on: false, label: 'Соло', tone: 'solo' };
+    if ((liveStatus === 'live' || liveStatus === 'syncing')) return { on: true, label: `😈 ${name} в сети`, tone: 'live' };
+    if (liveStatus === 'offline' || liveStatus === 'stale' || liveStatus === 'reconnecting') return { on: true, label: 'Офлайн', tone: 'off' };
+    return { on: true, label: `Ждём ${name}…`, tone: 'wait' };
+  }
   function togetherInfo() {
+    if (world?.mountain === 'everest') return vsInfo();
     const name = LIVE_NAMES[save.rival()] || 'напарник';
     if (!togetherOn) return { on: false, label: 'Соло', tone: 'solo' };
     if (qaPartner || ((liveStatus === 'live' || liveStatus === 'syncing') && partnerNow?.connected)) return { on: true, label: `♥ ${name} в сети`, tone: 'live' };
@@ -386,6 +401,7 @@ async function boot() {
   async function setTogether(on) {
     on = !!on;
     if (on === togetherOn) return;
+    if (on && vsOn) setVersus(false);
     togetherOn = on;
     if (on) {
       const s = ensureLive();
@@ -450,7 +466,7 @@ async function boot() {
   }
   // once per frame: clock/heartbeat, my mode & outfit, then the partner snapshot for sim, view and HUD
   function liveFrame() {
-    if (!togetherOn || world?.mountain !== 'k2') {
+    if (!liveOn()) {
       if (partnerNow) { partnerNow = null; sim?.setPartner?.(null); view?.setPartner?.(null); }
       if (live?.isConnected?.()) live.sendState({ mode: 'title', spirit: false });
       live?.tick(performance.now());
@@ -478,9 +494,9 @@ async function boot() {
     const show = p && p.connected && p.placed ? p : null;
     if (!!show !== !!partnerNow) { partnerNow = show; shell.setTogether?.(togetherInfo()); }
     partnerNow = show;
-    sim.setPartner(show);
+    sim.setPartner(vsOn ? null : show); // a rival is only a ghost: no revive, rope, shelter or shared death
     view.setPartner(show);
-    tgTick(t);
+    if (vsOn) vsTick(t); else tgTick(t);
     lobbyTick(t);
     tgRate = tgClockRate(t);
     return show;
@@ -609,15 +625,17 @@ async function boot() {
 
   // ---------- lobby: «Вместе» never starts alone ----------
   function togetherGate(opts = {}, from = 'title') {
-    if (opts._tg || QA_MODE || bot) return false;
+    if (opts._tg || opts._vs || QA_MODE || bot) return false;
     const m = opts.mountain || world?.mountain;
+    if (vsOn && m === 'everest') { openLobby({ vs: true }, from); return true; }
     if (!togetherOn || m !== 'k2') return false;
     openLobby(opts, from);
     return true;
   }
   function openLobby(opts = {}, from = 'title') {
     const band = Number(opts.band ?? chosenStartBand('k2')) || 0;
-    if (!lobby) lobby = { band, from, readySent: false, proposed: false, count: null };
+    if (!lobby) lobby = { band, from, readySent: false, proposed: false, count: null, vs: !!opts.vs };
+    if (lobby.vs) { clearTimeout(vsTimer); vsEl?.classList.remove('on'); }
     clearTimeout(resultsTimer); resultsTimer = 0;
     if (shell.visible()) shell.hide();
     if (!lobbyEl) {
@@ -640,6 +658,7 @@ async function boot() {
   function cancelLobby() {
     if (!lobby || lobby.count) return; // the countdown is a promise to your partner
     const from = lobby.from;
+    if (lobby.vs) { closeLobby(); if (from === 'title') shell.title(); else vsExit(); return; }
     closeLobby();
     if (from === 'results' && lastResRun) shell.results(lastResRun); else shell.title();
   }
@@ -649,6 +668,7 @@ async function boot() {
     if (key === lastRoomKey) return;
     lastRoomKey = key;
     if (!lobby || !lobby.readySent || lobby.count) return;
+    if (String(r.seed).startsWith('vs-') !== !!lobby.vs) return; // a room for the other mode
     const left = r.startAt - live.clock.now();
     if (left < -800 || left > 10000) return; // an old room left over from an earlier session
     lobby.count = { runId: r.runId, seed: String(r.seed), band: Number(r.band) || 0, startAt: r.startAt };
@@ -656,24 +676,25 @@ async function boot() {
   }
   function lobbyTick(t) {
     if (!lobby) return;
-    if (!togetherActive() || !live) { closeLobby(); return; }
+    if (!liveOn() || !live) { closeLobby(); return; }
     const p = live.getPartnerNode();
     const online = !!p && (liveStatus === 'live' || liveStatus === 'syncing') && !live.partnerStale(t);
     const synced = liveStatus === 'live' && (live.isHost() || live.clock.locked);
-    if (synced && !lobby.readySent) lobby.readySent = live.sendState({ ready: { band: lobby.band, at: Date.now() } });
-    const pReady = online && !!p.ready && (p.mode === 'title' || p.mode === 'paused');
+    if (synced && !lobby.readySent) lobby.readySent = live.sendState({ ready: { band: lobby.band, at: Date.now(), ...(lobby.vs ? { vs: 1 } : {}) } });
+    const pReady = online && !!p.ready && !!p.ready.vs === !!lobby.vs && (p.mode === 'title' || p.mode === 'paused');
     if (!pReady && !lobby.count) lobby.proposed = false;
     if (live.isHost() && lobby.readySent && pReady && !lobby.proposed && !lobby.count) {
       lobby.proposed = true;
       const runId = (Number(live.getRoom()?.runId) || 0) + 1;
-      const seed = `k2-tg-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+      const rnd = `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+      const seed = lobby.vs ? `vs-${vsMatch.me}-${vsMatch.them}-${rnd}` : `k2-tg-${rnd}`; // vs: host's score rides along
       live.proposeRun({ runId, seed, band: Math.min(lobby.band, Number(p.ready.band) || 0), startAt: live.clock.now(t) + 3200 });
     }
     let left = null;
     if (lobby.count) {
       left = lobby.count.startAt - live.clock.now(t);
       if (!pReady && left > 400) { lobby.count = null; lobby.proposed = false; left = null; } // partner backed out
-      else if (left <= 0) { goTogether(); return; }
+      else if (left <= 0) { if (lobby.vs) goVersus(); else goTogether(); return; }
     }
     renderLobby({ online, pReady, synced, left });
   }
@@ -689,9 +710,10 @@ async function boot() {
     const themWord = !online ? 'не в сети' : pReady ? (fem(them) ? 'готова' : 'готов') : 'в сети';
     const counting = left != null;
     const taut = counting || (meSt === 'ok' && themSt === 'ok');
-    const line = counting ? 'Одна жизнь на двоих'
+    const vs = !!lobby?.vs;
+    const line = counting ? (vs ? `😈 Раунд ${vsMatch.round + 1} · ${vsMatch.me} : ${vsMatch.them} · до ${VS_TARGET}` : 'Одна жизнь на двоих')
       : meOff ? 'Нет связи с горой'
-        : !online ? `Ждём ${PARTNER_ACC[them] || 'напарника'} во «Вместе»`
+        : !online ? `Ждём ${PARTNER_ACC[them] || 'напарника'} ${vs ? 'в «Токсичных отношениях»' : 'во «Вместе»'}`
           : !pReady ? `Ждём, когда ${pName()} ${fem(them) ? 'нажмёт' : 'нажмёт'} «Старт»` : 'Связываемся…';
     const num = counting ? `<span class="tl-num">${left > 0 ? Math.ceil(left / 1000) : '↑'}</span>` : '';
     const html = `<div class="tl-card${taut ? ' taut' : ''}${counting ? ' counting' : ''}">
@@ -720,6 +742,155 @@ async function boot() {
     lastClkAt = 0;
     hud.toast('🪢 Связка в пути', 'одна жизнь на двоих · держитесь рядом', 2000);
   }
+  // ---------- «Токсичные отношения»: race to the South Col, first to 5 ----------
+  const myName = () => LIVE_NAMES[save.profile()] || 'Ты';
+  const myFem = () => save.profile() === 'arailym';
+  function setVersus(on) {
+    on = !!on;
+    if (on === vsOn) return;
+    if (on && togetherOn) setTogether(false);
+    vsOn = on;
+    clearTimeout(vsTimer);
+    vsRound = null; vsMatch = { me: 0, them: 0, round: 0 }; vsSeedNow = null;
+    vsEl?.classList.remove('on'); vsPillEl?.classList.remove('on');
+    if (on) {
+      const s = ensureLive();
+      s.connect({ mountain: 'k2', seed: togetherSeed(), isHost: save.profile() === 'arailym' }).then(() => {
+        outfitDirty = true; lastPlaced = null;
+        shell.setTogether?.(togetherInfo());
+      });
+    } else {
+      closeLobby();
+      live?.disconnect();
+      qaPartner = null; partnerNow = null;
+      sim?.setPartner?.(null); view?.setPartner?.(null);
+    }
+    shell.setTogether?.(togetherInfo());
+  }
+  if (params.get('live') === 'local') { // dev hook for the two-tab test (never on the real database)
+    window.__tropaLive = {
+      st: () => ({ mode, lane: sim?.state?.lane, alive: sim?.state?.alive, mtn: world?.mountain, live: liveStatus, vs: { ...vsMatch }, round: vsRound && { id: vsRound.id, mine: vsRound.mine?.cause || null, theirs: vsRound.theirs?.cause || null, resolved: vsRound.resolved }, partner: !!partnerNow, lobby: !!lobby }),
+      fall: () => sim?.forceDie('fall'),
+      finish: () => { if (sim) sim.state.maxLane = VS_FINISH; },
+    };
+  }
+  function vsStartBand() {
+    const cp = runCps.find((c) => c.at === VS_FROM) || runCps.find((c) => Math.abs(c.lane - VS_FROM) <= 6);
+    return cp ? cp.band : 3;
+  }
+  function goVersus() {
+    const c = lobby.count;
+    lobby = null; lobbyHtml = '';
+    lobbyEl?.classList.remove('on');
+    vsSeedNow = c.seed;
+    // the host's score rides in the seed, so both boards always agree
+    const m = /^vs-(\d+)-(\d+)-/.exec(c.seed);
+    if (m) { const h = Number(m[1]), g = Number(m[2]); vsMatch.me = live.isHost() ? h : g; vsMatch.them = live.isHost() ? g : h; }
+    vsMatch.over = false;
+    vsMatch.round++;
+    live.sendState({ ready: null, run: c.runId, end: null });
+    if (world?.mountain !== 'everest') newRun({ mountain: 'everest', ignoreUrlLane: true });
+    const band = vsStartBand();
+    startPlay({ mountain: 'everest', band, _vs: true, _fresh: true });
+    vsRound = { id: c.runId, startAt: c.startAt, startedAt: performance.now(), mine: null, theirs: null, seen: false, resolved: false };
+    vsEl?.classList.remove('on');
+    vsPill();
+    hud.toast(`😈 Раунд ${vsMatch.round}`, `до Южного седла · ${myName()} ${vsMatch.me} : ${vsMatch.them} ${pName()}`, 1800);
+  }
+  function vsPill() {
+    if (!vsPillEl) { vsPillEl = document.createElement('div'); vsPillEl.className = 'vs-pill'; document.body.appendChild(vsPillEl); }
+    vsPillEl.innerHTML = `<b>${myName()}</b><span>${vsMatch.me} : ${vsMatch.them}</span><b>${pName()}</b><small>до ${VS_TARGET}</small>`;
+    vsPillEl.classList.toggle('on', vsOn && !!vsRound);
+  }
+  function vsMyEnd(cause) {
+    if (!vsRound || vsRound.mine) return;
+    const ms = Math.round(live.clock.now() - vsRound.startAt);
+    vsRound.mine = { cause, t: ms, at: performance.now() };
+    live.sendState({ end: { run: vsRound.id, cause, t: ms, maxLane: sim.state.maxLane } });
+    if (sim.state.alive) { // won the round (or reached the col): freeze where I stand
+      mode = 'results'; document.body.classList.remove('playing');
+      game.paused = false; hud.setPaused(false);
+      if (shell.visible()) shell.hide();
+      audio.play(cause === 'finish' ? 'summit' : 'token');
+    }
+  }
+  function vsTick(t) {
+    if (!vsRound || vsRound.resolved || !live) return;
+    const p = live.getPartnerNode();
+    const s = sim.state;
+    if (!vsRound.mine && mode === 'play' && s.alive && s.maxLane >= VS_FINISH) vsMyEnd('finish');
+    if (!vsRound.theirs && p?.end && p.end.run === vsRound.id) {
+      vsRound.theirs = { cause: p.end.cause, t: Number(p.end.t) || 0 };
+      if (!vsRound.mine && s.alive) vsMyEnd('win');
+    }
+    const inRun = !!p && p.run === vsRound.id && p.mode !== 'title';
+    if (inRun) vsRound.seen = true;
+    if (!vsRound.theirs && ((!inRun && (vsRound.seen || t - vsRound.startedAt > 8000)) || (inRun && live.partnerStale(t)) || liveStatus === 'offline')) {
+      vsRound.theirs = { cause: 'gone', t: 1e12 };
+      if (!vsRound.mine && s.alive) vsMyEnd('win');
+    }
+    if (vsRound.mine && (vsRound.theirs || performance.now() - vsRound.mine.at > 6000)) vsResolve();
+  }
+  // both sides run the same rule on the same two ends, so they agree without a referee
+  function vsResolve() {
+    const a = vsRound.mine, b = vsRound.theirs;
+    vsRound.resolved = true;
+    const fin = (e) => e?.cause === 'finish';
+    const dead = (e) => !!e && e.cause !== 'win' && e.cause !== 'finish' && e.cause !== 'gone';
+    let pt = null, champ = null, head = '';
+    if (fin(a) && (!fin(b) || a.t <= b.t)) { champ = 'me'; head = `🏁 ${myName()} ${myFem() ? 'дошла' : 'дошёл'} до Южного седла!`; }
+    else if (fin(b)) { champ = 'them'; head = `🏁 ${pName()} ${verb('дошёл', 'дошла')} до Южного седла!`; }
+    else if (b?.cause === 'gone') { pt = 'me'; head = `📡 ${pName()} ${verb('пропал', 'пропала')} — очко тебе`; }
+    else if (dead(a) && dead(b)) pt = (a.t < b.t || (a.t === b.t && !live.isHost())) ? 'them' : 'me';
+    else if (dead(a)) pt = 'them';
+    else if (dead(b)) pt = 'me';
+    else pt = 'them'; // my end with no word from the rival: my fall stands
+    if (pt) vsMatch[pt]++;
+    if (!head) head = pt === 'me'
+      ? `💀 ${pName()} ${verb('сорвался', 'сорвалась')} — очко тебе`
+      : `💀 ${myFem() ? 'Ты сорвалась' : 'Ты сорвался'} — очко ${PARTNER_DAT[save.rival()] || 'сопернику'}`;
+    if (!champ && vsMatch.me >= VS_TARGET) champ = 'me';
+    if (!champ && vsMatch.them >= VS_TARGET) champ = 'them';
+    vsMatch.over = !!champ;
+    vsPill();
+    vsBoard(head, champ);
+    audio.play(champ === 'me' || (!champ && pt === 'me') ? 'summit' : 'ui');
+    if (!champ) vsTimer = setTimeout(() => { if (vsOn && mode !== 'play') openLobby({ vs: true }, 'results'); }, 2600);
+  }
+  function vsBoard(head, champ) {
+    if (!vsEl) {
+      vsEl = document.createElement('div'); vsEl.className = 'vs-board'; vsEl.setAttribute('role', 'dialog');
+      vsEl.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'vs-again') { audio.play('ui'); vsRematch(); }
+        if (a === 'vs-exit') { audio.play('ui'); vsExit(); }
+      });
+      document.body.appendChild(vsEl);
+    }
+    const winName = champ === 'me' ? myName() : pName();
+    const winFem = champ === 'me' ? myFem() : partnerFem();
+    vsEl.innerHTML = `<div class="vs-card${champ ? ' final' : ''}">
+      <p class="vs-head">${head}</p>
+      <div class="vs-score"><b>${myName()}</b><span>${vsMatch.me}<i>:</i>${vsMatch.them}</span><b>${pName()}</b></div>
+      ${champ ? `<p class="vs-win">🏆 ${winName} ${winFem ? 'победила' : 'победил'} в «Токсичных отношениях»</p>
+        <div class="vs-btns"><button type="button" class="vs-btn main" data-a="vs-again">Реванш</button><button type="button" class="vs-btn" data-a="vs-exit">Выйти</button></div>`
+        : `<p class="vs-next">Следующий раунд через пару секунд…</p>`}
+    </div>`;
+    vsEl.classList.add('on');
+  }
+  function vsRematch() {
+    vsMatch = { me: 0, them: 0, round: 0 };
+    vsRound = null; vsPill();
+    vsEl?.classList.remove('on');
+    openLobby({ vs: true }, 'results');
+  }
+  function vsExit() {
+    vsEl?.classList.remove('on');
+    setVersus(false);
+    mode = 'title'; audio.resumeFromDeath('menu');
+    newRun({ mountain: 'everest', ignoreUrlLane: true });
+    shell.title();
+  }
   function setHoldBanner(on) {
     if (!on && !holdEl) return;
     if (!holdEl) { holdEl = document.createElement('div'); holdEl.className = 'tg-hold'; document.body.appendChild(holdEl); }
@@ -727,14 +898,14 @@ async function boot() {
     holdEl.classList.toggle('on', on);
   }
   function onPartnerChirp(c) {
-    if (!togetherActive() || mode !== 'play') return;
+    if (!liveOn() || mode !== 'play') return;
     const p = partnerNow;
     view.triggerChirp(c?.lane ?? p?.lane ?? sim.state.lane, c?.x ?? p?.x ?? 0, true);
     audio.chirp(true);
     hud.chirpPulse(true);
   }
   function chirp() {
-    if (!togetherActive() || mode !== 'play' || !sim?.state?.alive) return;
+    if (!liveOn() || mode !== 'play' || !sim?.state?.alive) return;
     audio.unlock();
     live?.sendChirp({ lane: sim.state.lane, x: sim.state.x });
     view.triggerChirp(sim.state.lane, sim.state.x, false);
@@ -861,7 +1032,8 @@ async function boot() {
     const m = opts.mountain || (d.mountain === 'k2' ? 'k2' : 'everest');
     const isK2 = m === 'k2';
     const freshTag = Date.now() + '-' + Math.floor(Math.random() * 1e6);
-    const shared = isK2 && togetherOn ? togetherSeed() : null;
+    const vsSeed = !isK2 && opts._vs && vsSeedNow ? vsSeedNow : null;
+    const shared = isK2 && togetherOn ? togetherSeed() : vsSeed;
     tgRun = null; partnerHold = false; lastSpiritPos = null;
     const seed = params.get('seed') || shared || (isK2 ? 'k2-' + freshTag : (d.mode === 'daily' ? dailySeed() : 'free-' + freshTag));
     runSeed = seed;
@@ -872,7 +1044,7 @@ async function boot() {
       incomingGifts.everest_1 = demo;
       incomingGifts.k2_1 = demo;
     }
-    world = createWorld(seed, { mountain: m, nogate: NOGATE, pickupSeed: (params.get('seed') || shared) ? null : seed + ':' + Date.now(), partnerGifts: incomingGifts, coop: !!shared });
+    world = createWorld(seed, { mountain: m, nogate: NOGATE, pickupSeed: (params.get('seed') || shared) ? null : seed + ':' + Date.now(), partnerGifts: vsSeed ? {} : incomingGifts, coop: !!shared && isK2 });
     sky.setMountain(m);
     sim = createSim(world);
     runCps = checkpointLanes(world);
@@ -1010,6 +1182,8 @@ async function boot() {
     getMenuInfo,
     getTogether: () => togetherInfo(),
     onTogether: (on) => setTogether(on),
+    getVersus: () => vsInfo(),
+    onVersus: (on) => setVersus(on),
     getTutorial: () => {
       const d = save.get();
       const seen = (Array.isArray(d.k2TutSeen) ? d.k2TutSeen : []).filter((k) => TUTORIAL_ORDER.includes(k));
@@ -1117,6 +1291,10 @@ async function boot() {
   function quickRestart() {
     if (wardrobe.isOpen) return;
     if (shell.visible() && !['results', 'title'].includes(shell.screen())) return;
+    if (vsOn && world?.mountain === 'everest' && !QA_MODE && !bot) { // versus: rounds chain on their own
+      if (vsMatch.over && mode !== 'play') vsRematch();
+      return;
+    }
     if (togetherOn && world?.mountain === 'k2' && !QA_MODE && !bot) {
       if (mode === 'play' && sim.state.alive) { hud.toast('В связке не перезапустить одному', 'дойдите до конца забега или выйди в меню', 2000); return; }
       openLobby({ mountain: 'k2', band: chosenStartBand('k2') }, 'results');
@@ -1317,6 +1495,12 @@ async function boot() {
   }
 
   function endRun() {
+    if (vsRound && !vsRound.resolved) { // versus: a fall just scores the round; the race board takes over
+      if (!vsRound.mine) vsMyEnd(sim.state.cause || 'fall');
+      mode = 'results'; document.body.classList.remove('playing');
+      audio.pauseAtDeath();
+      return;
+    }
     const s = sim.state; const d = save.get();
     const m = world.mountain;
     const isK2 = m === 'k2';
@@ -1783,7 +1967,10 @@ async function boot() {
     };
   }
 
-  function togglePause(force) { game.paused = force ?? !game.paused; hud.setPaused(game.paused); }
+  function togglePause(force) {
+    if (vsRound && !vsRound.mine && mode === 'play' && (force ?? !game.paused)) { hud.toast('😈 Гонку не поставить на паузу', 'соперник не ждёт', 1400); return; }
+    game.paused = force ?? !game.paused; hud.setPaused(game.paused);
+  }
   document.addEventListener('visibilitychange', () => audio.suspend(document.hidden));
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && sim.state.started && sim.state.alive) togglePause(true); });
 
@@ -2088,7 +2275,7 @@ async function boot() {
       else if (ln - lastEvictLane >= 16) {
         lastEvictLane = ln;
         // keep a band around a placed «Вместе» partner cached so rendering them never regenerates lanes
-        const pl = togetherActive() && partnerNow?.connected && partnerNow?.placed ? partnerNow.laneInt : null;
+        const pl = liveOn() && partnerNow?.connected && partnerNow?.placed ? partnerNow.laneInt : null;
         if (pl != null) world.keepRange?.(pl - 6, pl + 6); else world.keepRange?.(null, null);
         world.evictBefore(ln - 36);
       }
@@ -2152,7 +2339,7 @@ async function boot() {
       const p3 = performance.now(); pf.upd += p1 - p0; pf.view += p2 - p1; pf.render += p3 - p2; pf.n++; pf.worst = Math.max(pf.worst, p3 - p0); pf.calls += renderer.info.render.calls; pf.tris += renderer.info.render.triangles;
       if (pf.n === 120) { const vp = view.perf; console.warn(`PERF upd ${(pf.upd / pf.n).toFixed(2)} view ${(pf.view / pf.n).toFixed(2)} render ${(pf.render / pf.n).toFixed(2)} worst ${pf.worst.toFixed(1)} calls ${(pf.calls / pf.n).toFixed(0)} tris ${(pf.tris / pf.n / 1000).toFixed(0)}k builds ${vp.builds} avgBuild ${(vp.buildMs / Math.max(1, vp.builds)).toFixed(2)} maxBuild ${vp.buildMax.toFixed(1)} geos ${renderer.info.memory.geometries} progs ${renderer.info.programs.length}`); Object.assign(pf, { upd: 0, view: 0, render: 0, n: 0, worst: 0, calls: 0, tris: 0 }); Object.assign(vp, { builds: 0, buildMs: 0, buildMax: 0 }); }
     }
-    if (!covered) hud.update(sim.state, world, togetherActive() && mode === 'play' ? { on: true, partner: partnerSnap, edgePx: partnerEdgePx(partnerSnap), acc: PARTNER_ACC[save.rival()] } : null);
+    if (!covered) hud.update(sim.state, world, liveOn() && mode === 'play' ? { on: true, partner: partnerSnap, edgePx: partnerEdgePx(partnerSnap), acc: PARTNER_ACC[save.rival()] } : null);
     // music: menu theme in menus, trail loop lower down, «Icy Heights» higher up + dramatic altitude score layer!
     const ch = sim.state.chase;
     const climbFrac = Math.min(1, Math.max(0, sim.state.lane / world.summitLane));

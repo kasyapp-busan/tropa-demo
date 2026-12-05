@@ -233,6 +233,61 @@ export class MockLiveTransport {
   pump() { this.hub.pump(); } // hub clock, never the session's local clock (peers' clocks differ)
 }
 
+// Dev only (?live=local&me=…): two tabs of one browser talk over a BroadcastChannel, so «Вместе» and
+// «Токсичные отношения» can be tested end to end without touching the real database.
+export class LocalLiveTransport {
+  constructor(name = 'tropa-live-local') {
+    this.kind = 'local'; this.name = name; this.writes = 0; this.connected = false;
+    this._partner = null; this._room = null; this._status = null; this._mine = null; this._roomVal = null; this.ch = null;
+  }
+  async connect({ playerId, partnerId } = {}) {
+    if (typeof BroadcastChannel === 'undefined' || !playerId) return false;
+    this.id = playerId; this.pid = partnerId;
+    this.ch = new BroadcastChannel(this.name);
+    this.ch.onmessage = (e) => {
+      const m = e.data || {};
+      if (m.type === 'node' && m.id === this.pid) this._partner?.(m.node ? clone(m.node) : null);
+      else if (m.type === 'room') { this._roomVal = m.room; this._room?.(m.room ? clone(m.room) : null); }
+      else if (m.type === 'hello' && m.id === this.pid) {
+        if (this._mine) this.ch.postMessage({ type: 'node', id: this.id, node: this._mine });
+        if (this._roomVal) this.ch.postMessage({ type: 'room', room: this._roomVal });
+      }
+    };
+    this._bye = () => { try { this.ch?.postMessage({ type: 'node', id: this.id, node: null }); } catch { /* ignore */ } };
+    try { addEventListener('pagehide', this._bye); } catch { /* ignore */ }
+    this.connected = true;
+    this.ch.postMessage({ type: 'hello', id: this.id });
+    setTimeout(() => { if (this.connected) this._status?.('connected'); }, 0);
+    return true;
+  }
+  disconnect(silent = false) {
+    if (!this.ch) return;
+    this._bye(); this.ch.close(); this.ch = null; this._mine = null;
+    const was = this.connected; this.connected = false;
+    if (was && !silent) this._status?.('disconnected');
+  }
+  publish(patch) {
+    if (!this.connected || !this.ch) return false;
+    this.writes++;
+    this._mine = mergePatch(this._mine, { ...sanitizeForDb(patch), id: this.id });
+    this.ch.postMessage({ type: 'node', id: this.id, node: this._mine });
+    return true;
+  }
+  setRoom(room) {
+    if (!this.connected || !this.ch) return false;
+    this.writes++;
+    this._roomVal = room ? clone(sanitizeForDb(room)) : null;
+    this.ch.postMessage({ type: 'room', room: this._roomVal });
+    const r = this._roomVal;
+    setTimeout(() => this._room?.(r ? clone(r) : null), 0); // like RTDB: my own room write comes back to me
+    return true;
+  }
+  onPartner(cb) { this._partner = cb; }
+  onRoom(cb) { this._room = cb; }
+  onStatus(cb) { this._status = cb; }
+  pump() {}
+}
+
 export function createMockLiveHub({ now = () => 0, rttMs = 0, jitterMs = 0, seed = 7 } = {}) {
   let rng = seed >>> 0 || 1;
   const rand = () => { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng / 4294967296; };

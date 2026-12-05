@@ -217,7 +217,7 @@ const KASYM_WARDROBE_FREE = new Set([
 export function createShell({
   wardrobe, onStart, onMountain, k2Unlocked, onTheme, onOutfit, onCharacter, onSettings,
   onProfile, getRival, getSyncStatus, getThumb, onCampGiftFromResults, onCheckpoint, onHome,
-  sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap, onSummitCert, getTogether, onTogether,
+  sfx, eggs, onEgg, checkpoint, getMenuInfo, onWardrobe, onRouteMap, onSummitCert, getTogether, onTogether, getVersus, onVersus,
   getTutorial, onTutorial,
 }) {
   let logoTaps = 0, logoT = 0, currentScreen = null;
@@ -365,6 +365,17 @@ export function createShell({
         ${forecast ? `<i class="ks-sep" aria-hidden="true"></i><span class="ks-roll" title="Этот забег: ${esc(forecast)}">${DICE_ICON}<span>${esc(forecast)}</span></span>` : ''}
       </div>` : '';
 
+    // Everest: «Токсичные отношения» — online race on the 7–8 km sprint (Camp III → South Col), first to 5
+    const vsI = !isK2 ? getVersus?.() : null;
+    const evStrip = vsI ? `<div class="k2-strip t-ui" role="group" aria-label="Эверест">
+        <span class="ks-tg">
+          <button type="button" class="ks-sw tg-toggle${vsI.on ? ' on' : ''}" data-a="versus" role="switch" aria-checked="${vsI.on}" title="Токсичные отношения: гонка вдвоём от Лагеря III до Южного седла · кто сорвался — очко сопернику · до 5 очков, дошёл до седла — сразу победа">
+            <span class="tg-track" aria-hidden="true"><i></i></span><span>😈 Токсичные отношения</span>
+          </button>
+          <span class="tg-chip ${esc(vsI.tone)}">${esc(vsI.label)}</span>
+        </span>
+      </div>` : '';
+
     // one crisp record pill; the full journal (map, partner, badges) lives in the Stats modal
     const bestAlt = fmt(altitudeAt(bestLane, m));
     const recPill = `<button type="button" data-a="stats" class="rec-pill t-ui" aria-label="Рекорд ${bestAlt} м · открыть статистику" title="Рекорды, связка и значки">
@@ -403,7 +414,7 @@ export function createShell({
         </header>
 
         <footer class="t-bottom">
-          ${k2Strip}
+          ${k2Strip}${evStrip}
           <div class="t-start t-ui">
             <div class="cp-bar">
               <div class="cp-wrap">
@@ -516,6 +527,7 @@ export function createShell({
         return;
       }
       if (a === 'together') { e.stopPropagation(); sfx?.('ui'); onTogether?.(!getTogether?.()?.on); title(); return; }
+      if (a === 'versus') { e.stopPropagation(); sfx?.('ui'); onVersus?.(!getVersus?.()?.on); title(); return; }
       if (a === 'tutorial') { e.stopPropagation(); sfx?.('ui'); onTutorial?.(!getTutorial?.()?.on); title(); return; }
       if (a) {
         e.stopPropagation(); sfx?.('ui');
