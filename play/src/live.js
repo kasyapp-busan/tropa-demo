@@ -41,7 +41,7 @@ export const ACTIVE_MODES = Object.freeze(['climbing', 'spirit', 'summit']);
 export const RESTING_MODES = Object.freeze(['paused', 'camp', 'title']);
 const MODES = new Set([...ACTIVE_MODES, ...RESTING_MODES]);
 
-const TG_KEYS = ['ready', 'run', 'end', 'brace', 'clk', 'forks'];
+const TG_KEYS = ['ready', 'run', 'end', 'brace', 'clk', 'forks', 'rope', 'took'];
 // Room proposals travel inside the seed string (see header). Plain seeds pass through untouched.
 export function decodeRoom(r) {
   if (!r || typeof r !== 'object') return null;
@@ -393,7 +393,7 @@ export function createLiveSession({
 
   let status = 'off', connected = false, room = null, isHost = false, wantRoom = null;
   let writes = 0, mySeq = 0, myChirp = 0, lastWriteAt = -Infinity, lastSyncAt = -Infinity;
-  const mine = { mode: null, outfit: null, spirit: false, axe: null, ready: null, run: null, end: null, brace: null, clk: null, forks: null };
+  const mine = { mode: null, outfit: null, spirit: false, axe: null, ready: null, run: null, end: null, brace: null, clk: null, forks: null, rope: null, took: null };
   let chirpPos = { lane: 0, x: 0 };
   // the full chirp object (rules require s/lane/x) with the co-op fields riding along in tg
   function chirpNode() {
@@ -658,6 +658,7 @@ export function createLiveSession({
       axe: pNode.axe ?? h?.axe ?? null,
       spirit: !!(pNode.spirit ?? h?.spirit),
       brace: !!pNode.brace,
+      rope: isNum(pNode.rope) ? pNode.rope : 0, // «Вместе» shared rope stack: the partner's share
       chirpSeq: isNum(pNode.chirpSeq) ? pNode.chirpSeq : 0,
       outfit: pNode.outfit || null,
       resting: mode === 'paused' || mode === 'camp' || mode === 'title',

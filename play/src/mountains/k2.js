@@ -423,9 +423,8 @@ const K2_EXTRA_POOLS = {
 
 const K2_PICKUPS = [
   ['token_flag', 0.034, 1],
-  ['tea_thermos', 0.005, 1],
+  ['sherpa_rope', 0.005, 1], // tea merged into the rope: same overall rate the tea had
   ['litter', 0.018, 4],
-  ['sherpa_rope', 0.0036, 16],
   ['crampons', 0.0042, 42],
   ['o2_bottle', 0.01, K2_O2_FROM],
 ];
@@ -662,12 +661,12 @@ function buildK2Layout(baseSeed) {
     {
       idx: 0, chapter: 2, lane: 248, branchFrom: 252, len: 60, chosen: null,
       left:  { id: 'blue_glacier', name: 'Синий разлом', sky: 'glacier', ground: 'deepice', tag: 'верёвка и Поток', flagBonus: 1, bonusGear: true, entryPerk: 'rope_flow', music: 'cold', tint: '#5FB2EC' },
-      right: { id: 'karakoram_ridge', name: 'Скальный кулуар', sky: 'ridge', ground: 'obsidian', tag: 'чай и флажки ×2', flagBonus: 2, entryPerk: 'tea', music: 'bold', tint: '#D2774E' },
+      right: { id: 'karakoram_ridge', name: 'Скальный кулуар', sky: 'ridge', ground: 'obsidian', tag: 'верёвка и флажки ×2', flagBonus: 2, entryPerk: 'tea', music: 'bold', tint: '#D2774E' },
     },
     {
       idx: 1, chapter: 3, lane: 448, branchFrom: 452, len: 60, chosen: null,
       left:  { id: 'serac_field', name: 'Лабиринт сераков', sky: 'glacier', ground: 'ice', tag: 'Поток и тайник', flagBonus: 1, bonusGear: true, entryPerk: 'flow', music: 'cold', tint: '#5FB2EC' },
-      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'чай и флажки ×2', flagBonus: 2, entryPerk: 'tea', music: 'warm', tint: '#E9965A' },
+      right: { id: 'prayer_pass', name: 'Алый перевал', sky: 'golden', ground: 'pass', tag: 'верёвка и флажки ×2', flagBonus: 2, entryPerk: 'tea', music: 'warm', tint: '#E9965A' },
     },
     {
       idx: 2, chapter: 4, lane: 668, branchFrom: 672, len: 60, chosen: null,
@@ -1501,7 +1500,7 @@ export function createK2Adapter(baseSeed, opts = {}) {
         const openLandingCols = free.filter((c) => !prevL.bridges?.has(c));
         if (openLandingCols.length) {
           const targetCol = openLandingCols.includes(path) ? path : pr.pick(openLandingCols);
-          lane.pickups.set(targetCol, pr.chance(0.15) ? 'tea_thermos' : 'token_flag');
+          lane.pickups.set(targetCol, pr.chance(0.15) ? 'sherpa_rope' : 'token_flag');
         }
       }
       // Risky detour tea/flag placement (replaces boring crate walls with genuine risk/reward!)
@@ -1519,12 +1518,12 @@ export function createK2Adapter(baseSeed, opts = {}) {
           spot = offLine.length ? pr.pick(offLine) : free[0];
         }
         if (spot != null) {
-          lane.pickups.set(spot, pr.chance(0.3) ? 'tea_thermos' : 'token_flag');
+          lane.pickups.set(spot, pr.chance(0.3) ? 'sherpa_rope' : 'token_flag');
         }
       }
-      // Supply caches & fork bonus-gear refuges (K2 uses sherpa_rope / crampons / tea_thermos — zero legacy ice_axe_pickup!)
+      // Supply caches & fork bonus-gear refuges (K2 uses sherpa_rope / crampons — zero legacy ice_axe_pickup!)
       if (calm && (k2.cacheLanes.has(n) || k2.forkBonusLanes.has(n)) && !lane.holes.has(path)) {
-        const gear = pr.pick(['sherpa_rope', 'crampons', 'tea_thermos']);
+        const gear = pr.pick(['sherpa_rope', 'crampons', 'sherpa_rope']);
         lane.pickups.set(path, gear);
         for (const dc of [-1, 1]) {
           if (Math.abs(path + dc) <= COLS && !lane.obstacles.has(path + dc) && !lane.holes.has(path + dc)) {

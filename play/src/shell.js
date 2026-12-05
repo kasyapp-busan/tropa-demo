@@ -1138,7 +1138,7 @@ export function createShell({
   function campGift(camp, { fromProfile = save.profile(), existingGift = null, onSend, onCancel }) {
     currentScreen = 'camp_gift';
     const rivGen = rivalGenitive(save.rival());
-    let chosenKind = existingGift?.kind === 'rope' ? 'rope' : 'tea';
+    let chosenKind = 'rope'; // tea merged into the rope: the gift is always a Sherpa rope
     const presets = giftNotePresets(fromProfile);
     const initialNote = existingGift?.note || '';
 
@@ -1149,15 +1149,11 @@ export function createShell({
             <h2 id="gc-title">Подарок для ${rivGen} · ${esc(camp.name)}</h2>
             <p>Свёрток будет ждать прямо у палатки на следующем подъёме</p>
           </div>
-          <div class="gift-seg" role="radiogroup" aria-label="Что положить в подарок">
-            <button type="button" class="gseg-opt${chosenKind === 'tea' ? ' on' : ''}" data-kind="tea" role="radio" aria-checked="${chosenKind === 'tea'}">
-              <span class="gseg-ic" aria-hidden="true">☕</span>
-              <span class="gseg-txt"><b>Горячий чай</b><small>Защитит от одного удара</small></span>
-            </button>
-            <button type="button" class="gseg-opt${chosenKind === 'rope' ? ' on' : ''}" data-kind="rope" role="radio" aria-checked="${chosenKind === 'rope'}">
+          <div class="gift-seg">
+            <div class="gseg-opt on">
               <span class="gseg-ic" aria-hidden="true">🪢</span>
-              <span class="gseg-txt"><b>Верёвка шерпы</b><small>${camp?.key?.startsWith('k2_') ? 'Вытянет из провала или трещины' : 'Вытянет из трещины или ручья'}</small></span>
-            </button>
+              <span class="gseg-txt"><b>Верёвка шерпы</b><small>Спасёт один раз: от срыва или удара</small></span>
+            </div>
           </div>
           <div class="gc-note-wrap">
             <label for="gc-note-in">Короткая записка</label>

@@ -70,9 +70,8 @@ export const EVEREST_RECIPES = {
 
 const EVEREST_PICKUPS = [
   ['token_flag', 0.032, 1],
-  ['tea_thermos', 0.0064, 1],
+  ['sherpa_rope', 0.0064, 1], // tea merged into the rope: same overall rate the tea had
   ['litter', 0.018, 4],
-  ['sherpa_rope', 0.0028, 31],
   ['crampons', 0.004, 111],
   ['o2_bottle', 0.01, O2_FROM],
 ];
@@ -337,7 +336,6 @@ export function createEverestAdapter(baseSeed, opts = {}) {
     const calm = !!staticKinds;
     if (n > 0 && !PLATFORM.has(type) && type !== 'queue' && type !== 'gate_closed') {
       const pr = makeRng(pickSeed ^ Math.imul(n + 104729, 2654435761));
-      const hasVoid = segmentHasVoid(world, n, helpers);
       const k = calm ? 1 : 0.34;
       const flagK = calm ? 0.65 : 1.25;
       const free = []; for (let c = -COLS; c <= COLS; c++) if (!lane.obstacles.has(c)) free.push(c);
@@ -351,7 +349,7 @@ export function createEverestAdapter(baseSeed, opts = {}) {
         let r = pr.next();
         for (const [kind, p, from] of EVEREST_PICKUPS) {
           if (n < from) continue;
-          const effKind = (kind === 'sherpa_rope' && !hasVoid) ? 'tea_thermos' : kind;
+          const effKind = kind;
           const mul = kind === 'token_flag' ? flagK * mood : k;
           const q = p * mul;
           if (r < q) { lane.pickups.set(c, effKind); break; }

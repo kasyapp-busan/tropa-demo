@@ -347,6 +347,7 @@ async function boot() {
   // Never connects on boot: the session is created and connected only when «Вместе» is switched on.
   // ?qa=1 always binds NullLiveTransport (zero network, no Firebase SDK); QA injects a synthetic partner instead.
   let live = null, togetherOn = false, liveStatus = 'off', qaPartner = null, partnerNow = null;
+  window.__tropaBusy = () => mode === 'play' || togetherOn; // index.html waits with an update reload while this is true
   let lastHopSig = '', lastPlaced = null, lastSpiritSend = 0, lastSpiritPos = null, outfitDirty = true;
   // shared runs: lobby (both press Start) → host proposes seed + start moment → countdown → tgRun (one life on two)
   let tgSeed = null, lobby = null, tgRun = null, lastRoomKey = '', lastResRun = null, partnerHold = false, tgRate = 1, lastClkAt = 0;
@@ -466,6 +467,10 @@ async function boot() {
         if (tgRun && !tgRun.ended && mode === 'play' && s.alive && t - lastClkAt > 2000) {
           lastClkAt = t; patch.clk = { t: Math.round(s.t * 1000), at: Math.round(live.clock.now(t)) };
         }
+        // shared rope stack: my share, and how many of the partner's ropes I've used this run
+        const inTg = !!tgRun && !tgRun.ended && mode === 'play';
+        patch.rope = inTg ? (s.rope || 0) : null;
+        patch.took = inTg && s.ropeBorrowed ? { run: tgRun.id, n: s.ropeBorrowed } : null;
         live.sendState(patch);
       }
     }
@@ -518,13 +523,20 @@ async function boot() {
     // shared pause: when one of you stops (pause, camp cards, kit, tutorial), the whole mountain waits
     partnerHold = inRun && (p.mode === 'paused' || p.mode === 'camp');
     if (inRun && p.forks && typeof p.forks === 'object') for (const [k, side] of Object.entries(p.forks)) applyPartnerFork(Number(k), side);
+    // the partner was caught by one of my ropes: my share of the team stack drops
+    if (inRun && p.took && p.took.run === tgRun.id && p.took.n > tgRun.tookSeen) {
+      const d = p.took.n - tgRun.tookSeen; tgRun.tookSeen = p.took.n;
+      sim.state.rope = Math.max(0, (sim.state.rope || 0) - d);
+      audio.play('rope');
+      hud.toast(`🪢 ${name} на твоей верёвке`, 'общая связка удержала · у тебя −1 верёвка', 2000);
+    }
     // partner reached a camp ahead of me
     const pl = partnerNow?.laneInt;
     if (pl != null) {
       for (const c of world.camps || []) {
         if (pl < c.lane || tgRun.camps.has(c.lane)) continue;
         tgRun.camps.add(c.lane);
-        if (sim.state.maxLane < c.lane) hud.toast(`⛺ ${name} ${verb('дошёл', 'дошла')}: ${c.name}`, 'догоняй — у общего костра +1 чай', 2400);
+        if (sim.state.maxLane < c.lane) hud.toast(`⛺ ${name} ${verb('дошёл', 'дошла')}: ${c.name}`, 'догоняй — у общего костра +1 верёвка', 2400);
       }
     }
   }
@@ -540,7 +552,7 @@ async function boot() {
 
   // ---------- K2 route forks: transition card, colour grade, team route ----------
   let routeCardEl = null, routeGradeEl = null, routeLookKey = '', myForks = {};
-  const ROUTE_PERK = { tea: 'горячий чай с собой', rope_flow: 'верёвка и Поток с первого шага', axe_rope: 'верёвка и Поток с первого шага', flow: 'Поток с первого шага', o2: 'кислород 100%' };
+  const ROUTE_PERK = { tea: 'верёвка шерпы с собой', rope_flow: 'верёвка и Поток с первого шага', axe_rope: 'верёвка и Поток с первого шага', flow: 'Поток с первого шага', o2: 'кислород 100%' };
   function forkTransition(e) {
     const b = e.branch;
     if (!b || world?.mountain !== 'k2') return;
@@ -702,7 +714,7 @@ async function boot() {
     live.sendState({ ready: null, run: c.runId, end: null, forks: null });
     startPlay({ mountain: 'k2', band: c.band, _tg: true, _fresh: true });
     tgRun = {
-      id: c.runId, startedAt: performance.now(), seen: false, ended: false, partnerSummit: false, recoAt: null, partnerMax: null,
+      id: c.runId, startedAt: performance.now(), seen: false, ended: false, partnerSummit: false, recoAt: null, partnerMax: null, tookSeen: 0,
       camps: new Set((world.camps || []).filter((k) => k.lane <= runStartLane + 2).map((k) => k.lane)),
     };
     lastClkAt = 0;
@@ -745,10 +757,10 @@ async function boot() {
       if (e.type === 'wind_shelter' && e.partner) once('shelter', () => hud.toast(`🫂 ${pName()} ${verb('прикрыл', 'прикрыла')} тебя`, 'живой заслон от шквала', 2000));
       if (e.type === 'windbreak_give') once('give', () => hud.toast('🫂 Живой заслон!', `${pName()} за твоей спиной — шквал мимо · +1 флажок`, 2200));
       if (e.type === 'ridge_enter') once(`ridge${e.from}`, () => hud.toast('🪢 Гребень связки', 'здесь ветер сильнее — проходите в паре, прикрывая друг друга', 2800));
-      if (e.type === 'ridge_cache') { audio.campTogether(); hud.toast('🎁 Тайник связки', 'гребень пройден вдвоём · +1 чай, +3 флажка', 2600); }
+      if (e.type === 'ridge_cache') { audio.campTogether(); hud.toast('🎁 Тайник связки', 'гребень пройден вдвоём · +1 верёвка, +3 флажка', 2600); }
       if (e.type === 'shared_campfire') {
         audio.campTogether();
-        hud.toast('🔥 Общий привал! +1 чай', `у костра вместе с ${PARTNER_INS[save.rival()] || 'напарником'}`, 2600);
+        hud.toast('🔥 Общий привал! +1 верёвка', `у костра вместе с ${PARTNER_INS[save.rival()] || 'напарником'}`, 2600);
       }
     }
   }
@@ -856,7 +868,7 @@ async function boot() {
     const incomingGifts = { ...(sync?.getIncomingGifts?.() || {}) };
     if (GIFT_DEMO) {
       const from = save.rival();
-      const demo = { from, kind: 'tea', note: 'Держи чай, дальше скользко ♥', at: Date.now(), thanked: false };
+      const demo = { from, kind: 'rope', note: 'Держи верёвку, дальше скользко ♥', at: Date.now(), thanked: false };
       incomingGifts.everest_1 = demo;
       incomingGifts.k2_1 = demo;
     }
@@ -1086,7 +1098,7 @@ async function boot() {
       const who = save.rival() === 'arailym' ? 'Арайлым забрала' : 'Касым забрал';
       const first = list[0];
       const campLbl = GIFT_CAMP_GENITIVE[first.key] || 'лагеря';
-      const sub = first.gift?.kind === 'rope' ? 'Верёвка шерпы пригодилась в пути!' : 'Горячий чай согрел на тропе!';
+      const sub = 'Верёвка шерпы пригодилась в пути!';
       hud.toast(`${who} твой подарок у ${campLbl} ♥`, sub, 3800);
       audio.play('gift');
     },
@@ -1149,7 +1161,7 @@ async function boot() {
   function maybeStartCampDraft() {
     const startCamp = runStartLane > 0 ? (world.camps || []).find((c) => Math.abs(c.lane - runStartLane) <= 4) : null;
     if (startCamp && startCamp.band >= 4) {
-      sim.state.shield = Math.max(1, sim.state.shield); // Death Zone camp starts include a warm tea
+      sim.state.rope = Math.max(1, sim.state.rope || 0); // Death Zone camp starts include a Sherpa rope
     }
     if (startCamp && startCamp.band >= 2 && !sim.state.campCardsDone.has(startCamp.band)) {
       sim.state.campCardsDone.add(startCamp.band);
@@ -1921,7 +1933,7 @@ async function boot() {
     for (const e of events) {
       if (e.type === 'land') audio.play(e.riding ? 'ladder' : 'step', e.ground);
       if (e.type === 'bump') audio.play(e.gate ? 'gate' : 'bump');
-      if (e.type === 'pickup') audio.play({ token_flag: 'token', tea_thermos: 'tea', o2_bottle: 'oxygen', crampons: 'crampons', sherpa_rope: 'rope', ice_axe_pickup: 'crampons' }[e.kind] || 'litter');
+      if (e.type === 'pickup') audio.play({ token_flag: 'token', tea_thermos: 'rope', o2_bottle: 'oxygen', crampons: 'crampons', sherpa_rope: 'rope', ice_axe_pickup: 'crampons' }[e.kind] || 'litter');
       if (e.type === 'near_miss') audio.play('near_miss');
       if (e.type === 'starlight') audio.play('starlight', e.idx);
       if (e.type === 'golden_yak') audio.play('golden_yak');
@@ -1969,7 +1981,12 @@ async function boot() {
       if (e.type === 'weather' && e.phase === 'clear' && e.from) audio.play('prayer_chime');
       if (e.type === 'progress' && e.lane === world.o2From) setTimeout(() => hud.toast('Кислород', 'баллон тает — новые лежат на тропе', 2400), 1900);
       if (e.type === 'progress' && world.queueLanes.size && e.lane === Math.min(...world.queueLanes) - 1) setTimeout(() => hud.toast(world.mountain === 'k2' ? 'Перила штурмового гребня' : 'Пробка на ступени Хиллари', 'проскочи в просвет между связками', 2200), 300);
-      if (e.type === 'shield') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); hud.toast('☕ Чай спас!', e.left > 0 ? `осталось чая: ${e.left}` : 'чай закончился — ищи термос на тропе', 1400); }
+      if (e.type === 'shield') { audio.play('shield'); hitStopT = Math.max(hitStopT, 0.055); }
+      if (e.type === 'shield' || (e.type === 'rope' && e.borrowed)) {
+        const left = e.left > 0 ? `в связке осталось верёвок: ${e.left}` : 'верёвки кончились — ищите новые на тропе';
+        if (e.borrowed) hud.toast(`🪢 ${pName()} ${verb('удержал', 'удержала')} тебя!`, `верёвка из общей связки · ${left}`, 1800);
+        else hud.toast('🪢 Верёвка спасла!', e.left > 0 ? `осталось верёвок: ${e.left}` : 'верёвки кончились — ищи новые на тропе', 1400);
+      }
       if (e.type === 'gust') audio.play('gust');
       if (e.type === 'vulture_warn') audio.play('vulture');
       if (e.type === 'summit') audio.play('summit');

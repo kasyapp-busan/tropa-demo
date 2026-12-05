@@ -1237,8 +1237,16 @@
   <script type="module" src="./src/main.js"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      // reload onto a new version only when it's an update (not the first install), and never mid-run or
+      // during «Вместе»: a reload there drops the live session. Wait until the player is back on a quiet title.
+      const hadController = !!navigator.serviceWorker.controller;
       let reloaded = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+      const reloadWhenIdle = () => {
+        if (reloaded) return;
+        if (window.__tropaBusy?.()) { setTimeout(reloadWhenIdle, 3000); return; }
+        reloaded = true; location.reload();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reloadWhenIdle(); });
       navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
     }
   </script>

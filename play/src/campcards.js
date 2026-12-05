@@ -45,7 +45,7 @@ export const CAMP_CARDS = [
     twist: false,
     icon: '☕',
     name: 'Привал у горелки',
-    desc: 'Горячий чай в термос (до 3), заряд Потока и полный кислород в Зоне смерти.',
+    desc: 'Верёвка шерпы в запас (до 3), заряд Потока и полный кислород в Зоне смерти.',
   },
   {
     id: 'spare_rope',
@@ -53,7 +53,7 @@ export const CAMP_CARDS = [
     twist: false,
     icon: '🪢',
     name: 'Запасная верёвка',
-    desc: 'Шерпа делится страховочной верёвкой, заряжает Поток и освежает ледоруб.',
+    desc: 'Шерпа даёт ещё одну верёвку (до 3), заряжает Поток и освежает ледоруб.',
   },
   // Automatic Tool / Companion (passive & verb-changing twists)
   {
@@ -119,10 +119,10 @@ export const CAMP_CARDS = [
     id: 'lucky_thermos',
     role: 'bold',
     twist: true,
-    icon: '🫖',
-    name: 'Счастливый термос',
-    desc: 'Флажки на опасных рядах сами заваривают свежий горячий чай.',
-    chipTitle: 'Счастливый термос: флажки на риске заваривают чай',
+    icon: '🍀',
+    name: 'Счастливый узел',
+    desc: 'Каждый пятый флажок на опасных рядах приносит верёвку шерпы.',
+    chipTitle: 'Счастливый узел: флажки на риске приносят верёвку',
   },
   {
     id: 'bold_shortcut',
@@ -168,8 +168,8 @@ export const CAMP_CARDS = [
     minLane: 40,
     icon: '🔥',
     name: 'Стальной упор',
-    desc: 'Удержись точно перед началом шквала: серия идеальных упоров заваривает горячий чай.',
-    chipTitle: 'Стальной упор: точный упор на ветру заваривает чай',
+    desc: 'Удержись точно перед началом шквала: серия идеальных упоров приносит верёвку шерпы.',
+    chipTitle: 'Стальной упор: точный упор на ветру приносит верёвку',
   },
   {
     id: 'summit_push',
@@ -178,7 +178,7 @@ export const CAMP_CARDS = [
     minLane: 740,
     icon: '🏔',
     name: 'Штурмовой порыв',
-    desc: 'Сразу включает долгий Поток ×2, наполняет кислород, заваривает чай и даёт верёвку.',
+    desc: 'Сразу включает долгий Поток ×2, наполняет кислород и даёт две верёвки шерпы.',
   },
 ];
 
@@ -223,7 +223,7 @@ export function rollCampCards(state, world, rand = Math.random) {
   const hasVoid = world?.segmentHasVoid ? world.segmentHasVoid(lane) : true;
   const s1 = !hasVoid
     ? CARD_BY_ID.get('campfire_rest')
-    : (state?.shield > 0 && !state?.rope)
+    : !(state?.rope > 0)
       ? CARD_BY_ID.get('spare_rope')
       : pickOne(safetyPool);
   push(s1);
@@ -266,7 +266,7 @@ export const offerCampCards = rollCampCards;
 export function giftNotePresets(fromProfile) {
   const leftVerb = fromProfile === 'kasym' ? 'Оставил' : 'Оставила';
   return [
-    'Держи чай, дальше скользко ♥',
+    'Держи верёвку, дальше скользко ♥',
     'Ты справишься!',
     'Не спеши на ветру, я рядом ♥',
     `${leftVerb} припас на удачу`,

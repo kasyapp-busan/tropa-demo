@@ -2589,7 +2589,7 @@ export function createView(scene, world, sim, opts = {}) {
       }
     }
     // Active Tea Shield protective aura + gentle rising warm steam wisps
-    if (s.shield > 0 && s.alive) {
+    if (s.rope > 0 && s.alive) { // carrying Sherpa ropes (saves left)
       teaAuraMat.opacity = 0.48 + 0.18 * Math.sin(t * 5.2);
       teaAura.scale.setScalar(1 + 0.07 * Math.sin(t * 4.5));
       teaAura.rotation.z = t * 1.4;

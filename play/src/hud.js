@@ -2,7 +2,7 @@
 // weather badge, K2 ice-axe anchor meter, world-projected [E / Shift] action chip, alpine radio strip,
 // night headlamp cone, and avalanche glow. Gameplay flags come from state.modifiers (never state.twists.includes).
 import { altitudeAt, biomeAt, O2_FROM, SUMMIT_LANE } from './world.js';
-import { CRAMPON_ROWS, ANCHOR_MAX, ANCHOR_CD, TEA_MAX } from './sim.js';
+import { CRAMPON_ROWS, ANCHOR_MAX, ANCHOR_CD, ROPE_MAX } from './sim.js';
 import { CARD_BY_ID, STARTER_KIT_BY_ID } from './campcards.js';
 import { PROFILES } from './sync.js';
 
@@ -122,9 +122,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
     <button class="camp-gift-cta" id="hud-camp-gift" type="button">🎁 Оставить подарок партнёру</button>
     <button class="summit-cta" id="hud-summit-cta" type="button">🏔 Водрузить флаги на вершине · <b>Пробел</b></button>
     <div class="hud-items">
-      <span class="it tea empty" id="hud-shield" title="Горячий чай: сколько ударов выдержишь">☕<small id="hud-tea-n">0</small></span>
+      <span class="it tea empty" id="hud-shield" title="Верёвка шерпы: каждая спасёт один раз — от срыва или удара">🪢<small id="hud-tea-n">0</small></span>
       <span class="it" id="hud-crampons" title="Кошки"><b class="cramp"></b><small id="hud-cramp-n"></small></span>
-      <span class="it" id="hud-rope" title="Верёвка шерпа">🪢</span>
       <div class="hud-twists" id="hud-twists" aria-label="Помощь привала"></div>
     </div>
     <div class="tg-edge" id="hud-partner-edge" aria-live="polite"></div>
@@ -217,8 +216,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
   }
   function showGiftBanner(gift, ms = 4400) {
     const fromName = gift.from === 'kasym' ? 'Касыма' : gift.from === 'arailym' ? 'Арайлым' : (PROFILES[gift.from]?.name || 'партнёра');
-    const itemName = gift.kind === 'rope' ? 'Верёвка шерпы' : 'Горячий чай';
-    $('hud-gb-ic').textContent = gift.kind === 'rope' ? '🪢' : '☕';
+    const itemName = 'Верёвка шерпы';
+    $('hud-gb-ic').textContent = '🪢';
     $('hud-gb-head').textContent = `Подарок от ${fromName} · ${itemName}`;
     $('hud-gb-note').textContent = gift.note ? `«${gift.note}»` : 'С тёплыми пожеланиями у палатки ♥';
     $('hud-gift-banner').classList.add('on');
@@ -456,13 +455,13 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         }
         if (e.type === 'alpine_flow_on') nearPop('✨ Поток · ×2!');
         if (e.type === 'near_miss') nearPop('✨ Близко! +' + (e.bonus || 1));
-        if (e.type === 'golden_yak') toast('✨ Золотой як!', '+3 флажка и горячий чай', 2200);
+        if (e.type === 'golden_yak') toast('✨ Золотой як!', '+3 флажка и верёвка шерпы', 2200);
         if (e.type === 'starlight') nearPop('✦ Звёздный свет · O₂ пауза');
         if (e.type === 'balcony') toast('🔥 Балкон · 8 400 м', 'кислород снова 100%', 2400);
         if (e.type === 'guide') toast('🏮 Шерпа с фонарём', 'иди за ним: ряды под фонарём замирают', 2600);
         if (e.type === 'summit_plant') toast('🏔 Флаги на вершине!', isK2 ? '8 611 м · рассвет над Каракорумом' : '8 848 м · открытка с вершины сохранена', 2800);
         if (e.type === 'piton_save') toast('📌 Крюк удержал!', 'страховка вернула на надёжный выступ', 1700);
-        if (e.type === 'thermos_brew') nearPop('☕ Чай заварен!');
+        if (e.type === 'thermos_brew') nearPop(`🪢 +1 верёвка · ${state.rope}/${ROPE_MAX}`);
         if (e.type === 'camp_pick' && e.card) toast(`${e.card.icon} ${e.card.name}`, e.jumped ? 'срез вывел выше · Поток и +8 флажков!' : '', 1900);
         if (e.type === 'partner_gift') showGiftBanner(e, 4400);
         if ((e.type === 'pickup' && e.kind === 'o2_bottle') || (e.type === 'litter_streak' && e.buff === 'o2')) { const o = $('hud-o2'); o.classList.remove('gulp'); void o.offsetWidth; o.classList.add('gulp'); }
@@ -474,12 +473,15 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
           }
         }
         if (e.type === 'crampons_off') toast('Кошки затупились', '', 1100);
-        if (e.type === 'pickup' && e.kind === 'sherpa_rope' && !seenPickups.has('sherpa_rope')) { seenPickups.add('sherpa_rope'); toast('Верёвка шерпа', isK2 ? 'вытащит из провала или трещины' : 'вытащит из одной трещины или ручья', 1900); }
+        if (e.type === 'pickup' && (e.kind === 'sherpa_rope' || e.kind === 'tea_thermos')) {
+          if (!seenPickups.has('sherpa_rope')) { seenPickups.add('sherpa_rope'); toast('Верёвка шерпы', `спасёт один раз: вытянет из провала или примет удар · до ${ROPE_MAX}`, 2200); }
+          else nearPop(`🪢 ${state.rope}/${ROPE_MAX}`);
+        }
         if (e.type === 'pickup' && e.kind === 'ice_axe_pickup') {
           if (!seenPickups.has('ice_axe_pickup')) { seenPickups.add('ice_axe_pickup'); toast('Ледоруб заряжен', 'готов мгновенно и спасёт от срыва', 2000); }
           else nearPop('⛏ Ледоруб ★');
         }
-        if (e.type === 'rope') toast('🪢 Шерпа вытянул!', 'верёвка потрачена', 1500);
+        if (e.type === 'rope' && !e.borrowed) toast('🪢 Шерпа вытянул!', e.left > 0 ? `осталось верёвок: ${e.left}` : 'верёвки кончились — ищи новые', 1500);
         if (e.type === 'axe_save') toast('⛏ Ледоруб спас!', 'самозадержание на склоне', 1600);
         if (e.type === 'crumble_warn' && !crumbleSeen) { crumbleSeen = true; toast('Хрупкий карниз!', 'не стой на треснувшем снегу — прыгай дальше', 2100); }
         if (e.type === 'wind_shelter' && isK2) {
@@ -496,8 +498,6 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
         if (e.type === 'weather' && e.phase && !e.from) toast(isK2 ? 'Переменчивая погода' : 'Женевский отрог', 'смотри прогноз слева · после бурана солнце ×2', 2400);
         else if (e.type === 'weather' && e.phase === 'clear') toast('Солнечное окно!', 'флажки ×2, пока светит солнце', 1500);
         if (e.type === 'pickup' && e.kind === 'token_flag' && e.bonus > 1) { const t = $('hud-tokens').parentElement; t.classList.add('gold'); setTimeout(() => t.classList.remove('gold'), 400); }
-        if (e.type === 'pickup' && e.kind === 'tea_thermos' && !seenPickups.has('tea_thermos')) { seenPickups.add('tea_thermos'); toast('Горячий чай', `каждый термос — один удар не страшен · до ${TEA_MAX}`, 1800); }
-        else if (e.type === 'pickup' && e.kind === 'tea_thermos') nearPop(`☕ ${state.shield}/${TEA_MAX}`);
         if (e.type === 'pickup' && e.kind === 'litter') {
           if (state.litter % 3 !== 0 && !seenPickups.has('litter')) { seenPickups.add('litter'); toast('Чистая гора · +1 флажок', 'каждые 3 штуки дают бонус', 1600); }
           else if (state.litter % 3 !== 0) nearPop('♻ +1');
@@ -561,8 +561,8 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       const curLaneForPlace = world?.getLane ? world.getLane(state.lane) : null;
       const place = curLaneForPlace?.biomeName || bNow.name;
       if (place !== lastPlace) { if (lastPlace) toast(place, `${fmt(world?.altitudeAt ? world.altitudeAt(state.lane) : altitudeAt(state.lane))} м`, 1800); lastPlace = place; placeEl.textContent = place; }
-      // Tea badge: only while there is tea (hits you can still take); hidden at 0 so the right column stays clean
-      const tea = state.shield || 0;
+      // Rope badge: how many saves you carry (falls or hits); greyed out at 0
+      const tea = (state.rope || 0) + (state.partnerRope || 0); // «Вместе»: the team's shared stack
       if (lastShield !== tea) {
         const t = $('hud-shield'); $('hud-tea-n').textContent = tea;
         t.classList.toggle('empty', tea === 0);
@@ -572,7 +572,6 @@ export function createHud({ onPause, onAnchor, onPlantFlag, onCampGift, onMusic 
       }
       set('cr', state.crampons > 0, (v) => $('hud-crampons').classList.toggle('on', v));
       set('crn', state.crampons, (v) => { $('hud-cramp-n').textContent = v || ''; });
-      set('rope', !!state.rope, (v) => $('hud-rope').classList.toggle('on', v));
       // Starter kit chip (own slot) + active K2 campfire twist icon chips (at most 3)
       const kitId = isK2 ? (state.modifiers?.starterKit || null) : null;
       const twistKey = `${kitId || ''}|${(state.twists || []).join(',')}`;

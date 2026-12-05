@@ -33,7 +33,8 @@ export const BRACE_CD = 0.55;            // short brace cooldown (0 on Perfect B
 export const IDLE_VULTURE = 8.0;         // seconds without moving before the lammergeier comes
 export const BACK_LIMIT = 5;             // lanes you may retreat below your best before it comes
 export const SHIELD_INVULN = 1.2;
-export const TEA_MAX = 3;                // hot-tea thermoses you can carry at once
+export const ROPE_MAX = 3;               // Sherpa ropes you can carry at once: each one saves you from one fall or hit
+export const TEA_MAX = ROPE_MAX;         // old name (tea merged into the rope)
 export const SLIDE_TIME = 0.052;         // seconds per cell sliding on glassy ice (crisp, responsive)
 export const CRAMPON_ROWS = 30;          // crampons last this many new rows
 export const ROPE_INVULN = 1.5;
@@ -63,9 +64,9 @@ export function createSim(world, opts = {}) {
   const s = {
     t: 0, x: 0, lane: 0, fromX: 0, fromLane: 0, toX: 0, toLane: 0, hop: -1, facing: 'up',
     riding: null, rideOffset: 0, alive: true, cause: null, maxLane: 0, tokens: 0, litter: 0,
-    shield: 0, invuln: 0, idle: 0, queue: null, events: [], windGust: new Map(), vultureWarned: false,
+    invuln: 0, idle: 0, queue: null, events: [], windGust: new Map(), vultureWarned: false,
     started: false, collected: new Set(), deathT: 0, summited: false,
-    sliding: false, crampons: 0, rope: 0, axe: 0, o2: 1, o2Low: false, o2Pause: 0, o2PausedNow: false, coldBuf: 0,
+    sliding: false, crampons: 0, rope: 0, ropeBorrowed: 0, partnerRope: 0, axe: 0, o2: 1, o2Low: false, o2Pause: 0, o2PausedNow: false, coldBuf: 0,
     anchor: 0, anchorCd: 0, leapCd: 0, braceCd: 0, anchorHeld: false, anchorAction: null, anchorUsed: false, // active K2 ice-axe brace/leap
     braceStartedAt: -99, braceRefunded: false, perfectBraces: 0, cleanLeaps: 0, lastBraceRewardLane: -99, lastLeapRewardLane: -99,
     leaping: false, leapQueued: false, leapDir: 'up', leapGapLane: null, leapGapX: null, leapDeflected: false, leapPoise: 0,
@@ -222,7 +223,7 @@ export function createSim(world, opts = {}) {
     const campKey = L.campKey || (L.campBand != null ? `k2_${L.campBand}` : `camp_${ln}`);
     if (s.sharedCamps.has(campKey)) return false;
     s.sharedCamps.add(campKey);
-    addTea();
+    addRope();
     emit('shared_campfire', { lane: ln, campKey, partnerName: p.name || '' });
     return true;
   }
@@ -256,7 +257,7 @@ export function createSim(world, opts = {}) {
     if (!p?.connected || p.stale || p.spirit) return;
     if ((p.laneInt ?? Math.round(p.lane ?? 0)) <= rz.to) return; // wait for the partner to cross too
     s.ridgeZone = null;
-    addTea();
+    addRope();
     s.tokens += 3;
     emit('ridge_cache', { from: rz.from, lane: s.lane, x: s.x, partnerName: p.name || '' });
   }
@@ -267,8 +268,10 @@ export function createSim(world, opts = {}) {
     die(cause, { skipSpirit: true });
     return true;
   }
+  let borrowTimes = []; // sim times of shared-rope borrows (see partnerRopes)
   function setPartner(partner) {
     s.partner = partner || null;
+    s.partnerRope = partnerRopes();
     updatePartnerNear();
     checkSharedCampfire();
     return s.partner;
@@ -749,9 +752,9 @@ export function createSim(world, opts = {}) {
             s.forksEntered.add(fk.idx);
             if (branch) {
               if (branch.entryPerk === 'tea') {
-                addTea();
+                addRope();
               } else if (branch.entryPerk === 'rope_flow' || branch.entryPerk === 'axe_rope') {
-                s.rope = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+                addRope(); s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
                 const m2 = getModifiers();
                 s.flowStreak = Math.max(s.flowStreak, m2.flowThreshold);
                 s.flowTimer = Math.max(s.flowTimer, m2.flowGraceSec + 3);
@@ -808,8 +811,7 @@ export function createSim(world, opts = {}) {
     if (lane.partnerGift && !s.giftsClaimed.has(lane.partnerGift.key) && rx === lane.partnerGift.col) {
       const g = lane.partnerGift;
       s.giftsClaimed.add(g.key);
-      if (g.kind === 'tea') addTea();
-      else if (g.kind === 'rope') s.rope = 1;
+      if (g.kind === 'tea' || g.kind === 'rope') addRope();
       emit('partner_gift', { ...g, lane: s.lane, x: rx });
     }
     const key = `${s.lane},${s.x}`;
@@ -828,12 +830,12 @@ export function createSim(world, opts = {}) {
         if (risky && mods.riskyFlagsBrewTea) {
           s.riskyFlags++;
           if (s.riskyFlags % 5 === 0) {
-            addTea();
+            addRope();
             emit('thermos_brew', { lane: s.lane, x: s.x, count: s.riskyFlags });
           }
         }
       }
-      if (pk === 'tea_thermos') addTea();
+      if (pk === 'tea_thermos') addRope();
       if (pk === 'litter') {
         s.litter++;
         s.tokens += 1 * flowMul; // +1 flag (×2 in K2 Alpine Flow) for every piece of litter picked up
@@ -866,7 +868,7 @@ export function createSim(world, opts = {}) {
           s.crampons = CRAMPON_ROWS;
         }
       }
-      if (pk === 'sherpa_rope') s.rope = 1;
+      if (pk === 'sherpa_rope') addRope();
       if (pk === 'ice_axe_pickup') { s.axe = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0; }
       emit('pickup', converted ? { kind: pk, lane: s.lane, x: s.x, bonus, converted: true } : { kind: pk, lane: s.lane, x: s.x, bonus });
     }
@@ -962,7 +964,7 @@ export function createSim(world, opts = {}) {
   }
 
   // Sherpa rope: a fall is caught and she's pulled back onto the nearest solid ground behind
-  function rescue() {
+  function rescue() { // caller checked hasRope()
     const want = Math.max(-COLS, Math.min(COLS, Math.round(s.x)));
     const curL = laneObj(s.lane);
     const startOffset = (isPlatformLane(curL.type) || isChasmLane(curL.type)) ? 1 : 0;
@@ -972,10 +974,10 @@ export function createSim(world, opts = {}) {
       for (const dx of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
         const x = want + dx;
         if (Math.abs(x) > COLS || isObstacleBlocking(L, k, x, s) || isHoleAt(L, x) || s.collapsed.has(`${k},${x}`)) continue;
-        s.rope = 0; s.invuln = ROPE_INVULN; s.riding = null; s.hop = -1; s.sliding = false;
+        const borrowed = spendRope(); s.invuln = ROPE_INVULN; s.riding = null; s.hop = -1; s.sliding = false;
         s.leaping = false; s.vaulting = false; s.hooking = false; s.shoving = false; s.windShove = null; s.queue = null;
         s.lane = k; s.x = x; s.idle = 0;
-        emit('rope', { lane: k, x });
+        emit('rope', { lane: k, x, left: teamRopes(), borrowed });
         return true;
       }
     }
@@ -1001,8 +1003,25 @@ export function createSim(world, opts = {}) {
     return false;
   }
 
-  // Tea stacks: each thermos saves you from one hit, up to TEA_MAX carried at once.
-  function addTea() { s.shield = Math.min(TEA_MAX, (s.shield || 0) + 1); }
+  // Sherpa ropes stack: each one saves you once (a fall pulls you back, a hit is absorbed), up to ROPE_MAX carried.
+  // «Вместе»: the rope team shares one stack — the cap counts both climbers' ropes, and when you have none
+  // left your partner's rope catches you (their count drops when they see it).
+  function partnerRopes() {
+    const p = s.partner;
+    if (world.mountain !== 'k2' || !p?.connected || p.stale || !(p.rope > 0)) return 0;
+    borrowTimes = borrowTimes.filter((t) => s.t - t < 3); // borrows the partner hasn't counted yet
+    return Math.max(0, Math.min(ROPE_MAX, p.rope | 0) - borrowTimes.length);
+  }
+  function addRope() { s.rope = Math.max(s.rope || 0, Math.min(ROPE_MAX - partnerRopes(), (s.rope || 0) + 1)); }
+  function teamRopes() { return (s.rope || 0) + partnerRopes(); }
+  function hasRope() { return s.rope > 0 || partnerRopes() > 0; }
+  // spend one rope: mine first, else the partner's; true when it was the partner's
+  function spendRope() {
+    if (s.rope > 0) { s.rope -= 1; return false; }
+    s.ropeBorrowed++; borrowTimes.push(s.t);
+    s.partnerRope = partnerRopes();
+    return true;
+  }
 
   function findSafeReviveSpot(targetLaneInt, targetX) {
     const minSafeLane = Math.max(0, s.maxLane - BACK_LIMIT + 1);
@@ -1135,11 +1154,13 @@ export function createSim(world, opts = {}) {
     if (!opts.skipSpirit) {
       if (s.axe && (cause === 'crumble' || cause === 'wind' || cause === 'wind_hole') && axeArrest(cause)) return;
       if (world.mountain === 'k2' && getModifiers().pitonTether && !s.pitonUsedInSeg && FALLS.has(cause) && pitonRescue()) return;
-      if (s.rope && FALLS.has(cause) && rescue()) return;
-      if (s.shield && !FALLS.has(cause) && !['vulture', 'avalanche', 'oxygen'].includes(cause)) {
-        s.shield -= 1; s.invuln = SHIELD_INVULN;
+      // Sherpa rope: a fall is caught and pulled back to solid ground; any other hit is absorbed.
+      // It can't outrun the avalanche, the lammergeier or empty oxygen.
+      if (hasRope() && FALLS.has(cause) && rescue()) return;
+      if (hasRope() && !FALLS.has(cause) && !['vulture', 'avalanche', 'oxygen'].includes(cause)) {
+        const borrowed = spendRope(); s.invuln = SHIELD_INVULN;
         if (world.mountain === 'k2') resetFlow();
-        emit('shield', { left: s.shield });
+        emit('shield', { left: teamRopes(), borrowed });
         return;
       }
       // K2 Climb Together: 5 s nearby Touch-Revive floating spirit when partner is connected within TOUCH_REVIVE_RANGE
@@ -1197,17 +1218,16 @@ export function createSim(world, opts = {}) {
     getModifiers();
     let jumped = false;
     if (card.id === 'campfire_rest') {
-      addTea(); s.o2 = 1; s.o2Low = false; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+      addRope(); s.o2 = 1; s.o2Low = false; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
       if (s.lane < 740) addFlowCharge('campfire_rest');
     } else if (card.id === 'spare_rope') {
-      s.rope = 1; s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
+      addRope(); s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
       addFlowCharge('spare_rope');
     } else if (card.id === 'sherpa_scout') {
       startGuide();
     } else if (card.id === 'summit_push') {
       s.o2 = 1; s.o2Low = false; s.o2Pause = Math.max(s.o2Pause, 3.5);
-      addTea();
-      s.rope = 1; s.pitonUsedInSeg = false;
+      addRope(); addRope(); s.pitonUsedInSeg = false;
       s.leapCd = 0; s.braceCd = 0; s.anchorCd = 0;
       const mNow = getModifiers();
       s.flowStreak = Math.max(s.flowStreak, mNow.flowThreshold);
@@ -1389,7 +1409,7 @@ export function createSim(world, opts = {}) {
                   addFlowCharge('perfect_brace');
                   gainDeathZoneO2('perfect_brace');
                   if (mods.perfectBraceCard && s.perfectBraces % 3 === 0) {
-                    addTea();
+                    addRope();
                     emit('thermos_brew', { lane: s.lane, x: curX, count: s.perfectBraces, perfectBrace: true });
                   }
                 }
@@ -1585,7 +1605,7 @@ export function createSim(world, opts = {}) {
       const gx = ((((gy.x0 + gy.dir * gy.speed * s.t + WRAP / 2) % WRAP) + WRAP) % WRAP) - WRAP / 2;
       if (Math.abs(s.x - gx) < 1.15) {
         s.goldenYakCaught = true;
-        addTea();
+        addRope();
         s.tokens += 3;
         emit('golden_yak', { lane: curLane, x: s.x, bonus: 3 });
       }
